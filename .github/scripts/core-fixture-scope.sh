@@ -23,6 +23,7 @@ while IFS= read -r -d '' path; do
     core/dotnet/DeviceControl.Graph/*|tests/DeviceControl.Graph/*) suites+=(Graph) ;;
     core/dotnet/DeviceControl.Intune/*) suites+=(Intune) ;;
     core/dotnet/DeviceControl.Intune.Adapters/*) suites+=(Intune.Adapters) ;;
+    core/dotnet/DeviceControl.Intune.Bridge/*) suites+=(Intune Intune.Adapters Intune.Bridge) ;;
     core/dotnet/*|tests/DeviceControl.*)
       printf 'No fixture suite registered for changed path: %q\n' "$path" >&2
       exit 1 ;;
@@ -30,7 +31,7 @@ while IFS= read -r -d '' path; do
 done < "$changes"
 
 if [[ "$shared" == true ]]; then
-  for suite in Hunting Projects Formats Graph Intune Intune.Adapters; do
+  for suite in Hunting Projects Formats Graph Intune Intune.Adapters Intune.Bridge; do
     if [[ -d "core/dotnet/DeviceControl.$suite" ]]; then
       suites+=("$suite")
     fi
