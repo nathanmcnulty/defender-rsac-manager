@@ -108,7 +108,18 @@ var blankDefinition = validLeaf.DeepClone();
 blankDefinition["settingDefinitionId"] = " ";
 var unknownInstance = validLeaf.DeepClone();
 unknownInstance["@odata.type"] = "#microsoft.graph.futureSettingInstance";
-foreach (var (instance, scenario) in new (JsonNode Instance, string Scenario)[]
+var nestedInstance = SettingInstance("GroupSettingCollection", "groupSettingCollectionValue",
+    new JsonArray(new JsonObject
+    {
+        ["@odata.type"] = "#microsoft.graph.deviceManagementConfigurationGroupSettingValue",
+        ["children"] = new JsonArray(SettingInstance("ChoiceSetting", "choiceSettingValue", new JsonObject
+        {
+            ["@odata.type"] = "microsoft.graph.deviceManagementConfigurationChoiceSettingValue",
+            ["value"] = "fixture-option",
+            ["children"] = new JsonArray(validLeaf.DeepClone())
+        }))
+    }));
+var malformedInstances = new List<(JsonNode Instance, string Scenario)>
 {
     (new JsonObject(), "empty setting instance"),
     (blankDefinition, "blank definition ID"),
@@ -119,11 +130,37 @@ foreach (var (instance, scenario) in new (JsonNode Instance, string Scenario)[]
     (SettingInstance("SimpleSetting", "simpleSettingValue",
         JsonNode.Parse("""{"@odata.type":"#microsoft.graph.deviceManagementConfigurationIntegerSettingValue","value":"1"}""")),
         "string in place of an integer value"),
-    (SettingInstance("ChoiceSetting", "choiceSettingValue", new JsonObject { ["value"] = "option" }), "omitted choice children"),
+    (SettingInstance("ChoiceSetting", "choiceSettingValue", new JsonObject
+    {
+        ["@odata.type"] = "#microsoft.graph.deviceManagementConfigurationChoiceSettingValue",
+        ["value"] = "option"
+    }), "omitted choice children"),
     (SettingInstance("GroupSettingCollection", "groupSettingCollectionValue", new JsonObject()), "object in place of a collection"),
     (SettingInstance("GroupSettingCollection", "groupSettingCollectionValue",
-        new JsonArray(new JsonObject { ["children"] = new JsonArray(new JsonObject()) })), "empty nested instance")
-})
+        new JsonArray(new JsonObject
+        {
+            ["@odata.type"] = "#microsoft.graph.deviceManagementConfigurationGroupSettingValue",
+            ["children"] = new JsonArray(new JsonObject())
+        })), "empty nested instance")
+};
+foreach (var valueKind in new[] { "group", "choice" })
+{
+    foreach (var missing in new[] { true, false })
+    {
+        var instance = nestedInstance.DeepClone();
+        var groupValue = instance["groupSettingCollectionValue"]![0]!.AsObject();
+        var value = valueKind == "group"
+            ? groupValue
+            : groupValue["children"]![0]!["choiceSettingValue"]!.AsObject();
+        if (missing)
+            value.Remove("@odata.type");
+        else
+            value["@odata.type"] = "#microsoft.graph.futureSettingValue";
+        malformedInstances.Add((instance, $"{(missing ? "missing" : "unknown")} {valueKind} value discriminator"));
+    }
+}
+
+foreach (var (instance, scenario) in malformedInstances)
 {
     var setting = Change(incompleteSetting, "settingInstance", instance.DeepClone());
     responses[settingsPath] = JsonSerializer.SerializeToElement(new { value = new[] { setting } });
@@ -138,18 +175,10 @@ foreach (var (instance, scenario) in new (JsonNode Instance, string Scenario)[]
         impact with { Group = Change(malformedGroup, "displayName", "Renamed") }, "Renamed"),
         $"Windows group verification rejects matching {scenario}");
 }
-responses[Windows.Group("fixture-group").AbsoluteUri] = group;
 
-var nestedInstance = SettingInstance("GroupSettingCollection", "groupSettingCollectionValue",
-    new JsonArray(new JsonObject
-    {
-        ["children"] = new JsonArray(SettingInstance("ChoiceSetting", "choiceSettingValue", new JsonObject
-        {
-            ["value"] = "fixture-option",
-            ["children"] = new JsonArray(validLeaf.DeepClone())
-        }))
-    }));
-var nestedSetting = Change(incompleteSetting, "settingInstance", nestedInstance);
+var nestedSetting = Change(incompleteSetting, "settingInstance", nestedInstance.DeepClone());
+var nestedGroup = Change(group, "settingInstance", nestedInstance.DeepClone());
+responses[Windows.Group("fixture-group").AbsoluteUri] = nestedGroup;
 var assignmentsPath = Windows.ProfileAssignments("fixture-policy").Endpoint.AbsoluteUri;
 responses[settingsPath] = JsonSerializer.SerializeToElement(new { value = new[] { nestedSetting } });
 responses[assignmentsPath] = Parse("""
@@ -164,10 +193,11 @@ var completeImpact = await Windows.ReadImpactAsync(Get, "fixture-group");
 var completeProfile = completeImpact.ReferencingProfiles[0];
 Require(completeProfile.Assignments.Count == 4 &&
     Windows.VerifyProfileRename(completeProfile, completeProfile with { Resource = renamed.Resource }, "Renamed") &&
-    Windows.VerifyGroupRename(completeImpact, completeImpact with { Group = Change(group, "displayName", "Renamed") }, "Renamed"),
+    Windows.VerifyGroupRename(completeImpact, completeImpact with { Group = Change(nestedGroup, "displayName", "Renamed") }, "Renamed"),
     "Windows reads and verifies nested instances, group inclusion and exclusion, all devices, and all licensed users");
 responses[settingsPath] = fixture.GetProperty("settings");
 responses[assignmentsPath] = fixture.GetProperty("assignments");
+responses[Windows.Group("fixture-group").AbsoluteUri] = group;
 
 var otherAssignmentsPath = Windows.ProfileAssignments("fixture-other").Endpoint.AbsoluteUri;
 var nextAssignments = otherAssignmentsPath + "?%24skiptoken=synthetic-assignment-cursor";

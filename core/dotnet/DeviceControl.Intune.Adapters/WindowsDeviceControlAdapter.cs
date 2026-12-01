@@ -190,8 +190,7 @@ public static class WindowsDeviceControlAdapter
         HasValueShape(value, SettingType + "GroupSettingValue") && ValidArray(value, "children", ValidSettingInstance);
 
     private static bool HasValueShape(JsonElement value, string type) =>
-        value.ValueKind == JsonValueKind.Object &&
-        (!value.TryGetProperty("@odata.type", out _) || ODataType(value) == type);
+        value.ValueKind == JsonValueKind.Object && ODataType(value) == type;
 
     private static bool ValidArray(JsonElement item, string property, Func<JsonElement, bool> validElement) =>
         item.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array &&
