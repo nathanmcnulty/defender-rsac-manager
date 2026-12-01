@@ -208,16 +208,23 @@ internal sealed class GroupsView : UserControl
 
     private async Task ImportCsv()
     {
-        if (Group is not { } group)
+        if (Group is not { } group || session.Current is not { } project)
             return;
         var csv = await owner.ReadInventoryCsv();
         if (csv is null)
             return;
-        if (await new CsvWindow(session, group, csv).ShowDialog<int>(owner) is var count && count > 0)
+        if (!SameContext())
+        {
+            owner.Report(CsvWindow.ContextChanged);
+            return;
+        }
+        if (await new CsvWindow(session, group, csv, SameContext).ShowDialog<int>(owner) is var count && count > 0)
         {
             owner.RefreshContext();
             owner.Report($"Imported {count} selected CSV {(count == 1 ? "row" : "rows")} into {group.Name}.");
         }
+
+        bool SameContext() => ReferenceEquals(project, session.Current) && owner.ActivePlatform == group.Platform;
     }
 
     private void Commit(Project project, string status, Guid? groupId = null, Guid? deviceId = null)

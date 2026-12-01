@@ -8,12 +8,14 @@ namespace DeviceControl.Desktop;
 
 internal sealed class CsvWindow : Window
 {
+    internal const string ContextChanged = "Project or platform changed. Start the CSV import again.";
+
     private readonly ListBox rows = new();
     private readonly HashSet<long> selected = [];
     private readonly TextBlock status = Ui.Text("");
     private ImportPreview? preview;
 
-    internal CsvWindow(ProjectSession session, PeripheralGroup group, string csv)
+    internal CsvWindow(ProjectSession session, PeripheralGroup group, string csv, Func<bool> sameContext)
     {
         Title = "Map and preview inventory CSV";
         Width = 800;
@@ -30,6 +32,7 @@ internal sealed class CsvWindow : Window
                 return;
             Run(() =>
             {
+                RequireCurrentContext();
                 session.Apply(preview, selected, group.Platform, group.Id);
                 Close(selected.Count);
             });
@@ -70,6 +73,7 @@ internal sealed class CsvWindow : Window
             Reset();
             Run(() =>
             {
+                RequireCurrentContext();
                 if (name.SelectedItem is not string n || vendor.SelectedItem is not string v ||
                     product.SelectedItem is not string p)
                     throw new InvalidOperationException("Map the name, vendor ID and product ID before previewing.");
@@ -95,6 +99,12 @@ internal sealed class CsvWindow : Window
         cancel.IsCancel = true;
         layout.Place(Ui.Actions(apply, cancel), 5);
         Content = layout;
+
+        void RequireCurrentContext()
+        {
+            if (!sameContext())
+                throw new InvalidOperationException(ContextChanged);
+        }
 
         void Reset()
         {

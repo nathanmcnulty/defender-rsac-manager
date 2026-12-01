@@ -443,6 +443,43 @@ internal sealed class FixtureApp : Application
         List("Workspace navigation").SelectedItem = "Groups";
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         SelectGroup("Windows", windowsGroup);
+        var copyPath = Path.Combine(root, "groups-csv-copy.dcproject");
+        File.Copy(projectPath, copyPath);
+        var pendingCsv = pickers.HoldNextOpen();
+        Click(window, "Import _CSV");
+        await Open(copyPath);
+        var copy = window.Session.RequireProject();
+        Require(copy.Id == original.Id && copy.Groups.Any(group => group.Id == windowsGroup.Id),
+            "The replacement project must share the CSV destination IDs.");
+        pendingCsv.SetResult(csvPath);
+        const string contextChanged = "Project or platform changed. Start the CSV import again.";
+        await WaitFor(() => Status(window, contextChanged) || desktop.Windows.OfType<CsvWindow>().Any());
+        Require(!desktop.Windows.OfType<CsvWindow>().Any(), "A late CSV picker opened a dialog for the replacement project.");
+        Require(ReferenceEquals(copy, window.Session.Current) && !window.Session.IsDirty &&
+            originalBytes.SequenceEqual(File.ReadAllBytes(copyPath)), "The late CSV picker changed the replacement project.");
+
+        SelectGroup("Windows", windowsGroup);
+        var pendingProject = pickers.HoldNextOpen();
+        Click(window, "_Open project");
+        var staleDialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid");
+        Row(staleDialog, "Line 2 · Ready").IsChecked = true;
+        pendingProject.SetResult(projectPath);
+        await WaitFor(() => Status(window, "Opened groups-csv.dcproject"));
+        var replacement = window.Session.RequireProject();
+        Click(staleDialog, "Apply selected");
+        Require(staleDialog.IsVisible && Status(staleDialog, contextChanged),
+            "Apply did not report that the import context had changed.");
+        Require(ReferenceEquals(replacement, window.Session.Current) && !window.Session.IsDirty &&
+            originalBytes.SequenceEqual(File.ReadAllBytes(projectPath)), "Stale CSV Apply changed the replacement project.");
+        Click(staleDialog, "Preview rows");
+        Require(Status(staleDialog, contextChanged) &&
+            !staleDialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Apply selected")).IsEnabled,
+            "The stale CSV dialog allowed a fresh preview against the replacement project.");
+        Click(staleDialog, "Cancel");
+        await WaitFor(() => !staleDialog.IsVisible);
+        Console.WriteLine("UI_FIXTURE_OK GroupsCsvContext");
+
+        SelectGroup("Windows", windowsGroup);
         var dialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid");
         Row(dialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
         Require(Row(dialog, "Line 3 · Duplicate").IsEnabled &&
@@ -503,11 +540,12 @@ internal sealed class FixtureApp : Application
             groups.SelectedItem = groups.Items.Cast<PeripheralGroup>().Single(item => item.Id == group.Id);
         }
 
-        async Task Open()
+        async Task Open(string? path = null)
         {
-            pickers.OpenPath = projectPath;
+            path ??= projectPath;
+            pickers.OpenPath = path;
             Click(window, "_Open project");
-            await WaitFor(() => Status(window, "Opened groups-csv.dcproject"));
+            await WaitFor(() => Status(window, $"Opened {Path.GetFileName(path)}"));
         }
 
         async Task<CsvWindow> Preview(string platform, PeripheralGroup group, string summary)
@@ -796,6 +834,7 @@ internal sealed class FixtureApp : Application
 
     private sealed class ScriptedPicker
     {
+        private TaskCompletionSource<string?>? nextOpen;
         internal string? IntuneFixture { get; set; }
         internal Task<Stream?> OpenIntune() => Task.FromResult<Stream?>(
             IntuneFixture is { } json ? new MemoryStream(Encoding.UTF8.GetBytes(json)) : null);
@@ -833,7 +872,15 @@ internal sealed class FixtureApp : Application
             throw new IOException("Injected second publication failure.");
         }
 
-        internal Task<string?> Open() => Task.FromResult(OpenPath);
+        internal TaskCompletionSource<string?> HoldNextOpen() =>
+            nextOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Task<string?> Open()
+        {
+            var pending = nextOpen;
+            nextOpen = null;
+            return pending?.Task ?? Task.FromResult(OpenPath);
+        }
 
         internal Task<string?> Save(FilePickerSaveOptions options) => Task.FromResult(Destinations.Dequeue());
     }
