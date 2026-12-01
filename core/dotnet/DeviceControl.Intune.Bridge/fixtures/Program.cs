@@ -1,0 +1,219 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DeviceControl.Intune;
+using DeviceControl.Intune.Adapters;
+using DeviceControl.Intune.Bridge;
+using Mac = DeviceControl.Intune.Adapters.MacCustomConfigurationAdapter;
+using Windows = DeviceControl.Intune.Adapters.WindowsDeviceControlAdapter;
+
+var tenant = new TenantScope("fixture-tenant");
+var otherTenant = new TenantScope("other-tenant");
+var transport = new FixtureGraph(tenant);
+var bridge = new IntuneBridge(tenant, transport.GetAsync);
+var journal = new FixtureJournal();
+var macWriter = new FixtureMacWriter(bridge, transport);
+var orchestrator = new IntuneWriteOrchestrator(bridge, macWriter, journal);
+var ct = CancellationToken.None;
+
+const string groupId = "group";
+const string macId = "mac";
+var macEndpoint = Mac.Profile(macId);
+var macAssignments = Mac.Assignments(macId).Endpoint;
+var groupEndpoint = Windows.Group(groupId);
+var references = Windows.References(groupId).Endpoint;
+var profileEndpoint = Windows.Profile("p1");
+var profileAssignments = Windows.ProfileAssignments("p1").Endpoint;
+var profileSettings = Windows.ProfileSettings("p1").Endpoint;
+var next = new Uri(references + "?%24skiptoken=fixture");
+var group = FixtureGraph.Json("""
+    {"id":"group","displayName":"Reusable group","roleScopeTagIds":["t2","t1"],
+     "settingDefinitionId":"fixture-definition","referencingConfigurationPolicyCount":2,
+     "settingInstance":{"@odata.type":"#fixture.group","settingDefinitionId":"fixture-definition","values":[]}}
+    """);
+transport[groupEndpoint] = group;
+transport[references] = FixtureGraph.Json($$"""{"value":[{"id":"p1"}],"@odata.nextLink":"{{next}}"}""");
+transport[next] = FixtureGraph.Json("""{"value":[{"id":"p2"}]}""");
+transport[profileEndpoint] = FixtureGraph.Json("""
+    {"id":"p1","name":"Device Control","platforms":"windows10","templateReference":{"templateId":"fixture-template"},
+     "settingCount":1,"roleScopeTagIds":["t2","t1"],"metadata":{"z":1,"a":{"z":2,"a":3}}}
+    """);
+transport[profileSettings] = FixtureGraph.Json("""
+    {"value":[{"id":"s","settingInstance":{"@odata.type":"#fixture.reference","fixtureSlot":"slot","fixtureGroup":"group"}}]}
+    """);
+transport[Windows.Profile("p2")] = FixtureGraph.Json("""
+    {"id":"p2","name":"Other template","platforms":"windows10","settingCount":1,"roleScopeTagIds":[]}
+    """);
+transport[Windows.ProfileSettings("p2").Endpoint] = transport[profileSettings];
+var assignments = FixtureGraph.Json("""
+    {"value":[{"id":"b","target":{"@odata.type":"#fixture.target","groupId":"target",
+     "deviceAndAppManagementAssignmentFilterId":"filter","deviceAndAppManagementAssignmentFilterType":"exclude"}},
+     {"id":"A","target":{"@odata.type":"#fixture.allDevices"}}]}
+    """);
+transport[profileAssignments] = assignments;
+transport[Windows.ProfileAssignments("p2").Endpoint] = FixtureGraph.Json("""{"value":[]}""");
+
+var impact = await bridge.ImportImpactAsync(tenant, groupId);
+Check(impact.Tenant == tenant && impact.Data.ReferencingProfiles.Count == 2 &&
+    impact.Data.ReferencingProfiles[0].Assignments.Count == 2 && transport.Reads.Contains(next),
+    "typed Windows impact follows all pages and includes other templates and configured assignments");
+Check((await bridge.ImportWindowsProfileAsync(tenant, "p1", "fixture-template")).Tenant == tenant &&
+    (await bridge.ImportWindowsGroupAsync(tenant, groupId, "fixture-definition")).Tenant == tenant,
+    "typed Windows imports use confirmed catalog identities");
+await Reject<InvalidDataException>(() => bridge.ImportWindowsProfileAsync(tenant, "p2", "fixture-template"),
+    "Windows import rejects a different template");
+var readCount = transport.Reads.Count;
+await Reject<InvalidOperationException>(() => bridge.ImportMacAsync(otherTenant, macId),
+    "tenant mismatch fails before transport");
+Check(transport.Reads.Count == readCount, "tenant mismatch made zero reads");
+
+var groupRequest = new ChangeRequest(tenant, new(ResourceKind.WindowsReusableGroup, groupId),
+    WriteMode.InPlace, [new("settingInstance", """{"fixture":"preview"}""")]);
+await Reject<InvalidDataException>(() => bridge.PreviewAsync(groupRequest, journal),
+    "reverse relationship does not stand in for unknown reference slots");
+var mapped = new IntuneBridge(tenant, transport.GetAsync, FixtureSlots);
+var groupPreview = await mapped.PreviewAsync(groupRequest, journal);
+var profile = groupPreview.SafetyPreview.ImpactedResources[0];
+Check(groupPreview.SafetyPreview.ImpactedResources.Length == 2 &&
+    profile.Assignments.Keys.SequenceEqual(new[] { "A", "b" }) &&
+    profile.Assignments["b"].Contains("\"filter\"", StringComparison.Ordinal) &&
+    profile.ScopeTags.SequenceEqual(new[] { "t1", "t2" }) &&
+    profile.ReusableReferences["slot"] == groupId &&
+    profile.Metadata["metadata"] == """{"a":{"a":3,"z":2},"z":1}""",
+    "authoritative fixture slots yield ordinal complete Windows impact and preserve unknown metadata");
+
+var cloneRequest = groupRequest with
+{
+    Mode = WriteMode.CloneForProfile, ProfileId = "p1", ReferenceSlot = "slot", CloneName = "Synthetic clone"
+};
+var clonePreview = await mapped.PreviewAsync(cloneRequest, journal);
+Check(clonePreview.SafetyPreview.Clone is not null && clonePreview.SafetyPreview.ImpactedResources.Length == 1 &&
+    clonePreview.WriteUnavailableReason.Contains("correlation", StringComparison.Ordinal),
+    "clone preview exposes its missing create correlation");
+var cloneIntent = Guid.NewGuid();
+var cloneOrchestrator = new IntuneWriteOrchestrator(mapped, macWriter, journal);
+Check((await cloneOrchestrator.ApplyAsync(clonePreview.SafetyPreview, cloneIntent)).Status == ApplyStatus.Stopped,
+    "Windows clone apply fails closed before mutation");
+await Reject<NotSupportedException>(() => cloneOrchestrator.ReconcileCloneAsync(tenant, cloneIntent),
+    "recovery rejects unavailable authoritative correlation");
+await Reject<InvalidOperationException>(() => mapped.PreviewAsync(cloneRequest with { ReferenceSlot = "unknown" }, journal),
+    "clone rejects a slot missing from the authoritative map");
+
+transport[groupEndpoint] = FixtureGraph.Change(group, "referencingConfigurationPolicyCount", 3);
+await Reject<InvalidDataException>(() => bridge.ImportImpactAsync(tenant, groupId),
+    "impact rejects partial reference pagination");
+transport[groupEndpoint] = FixtureGraph.Change(group, "roleScopeTagIds", null);
+await Reject<InvalidDataException>(() => mapped.PreviewAsync(groupRequest, journal), "unknown group tags fail closed");
+transport[groupEndpoint] = group;
+transport[profileAssignments] = FixtureGraph.Json("""{"value":[{"id":"b","target":{}}]}""");
+await Reject<InvalidDataException>(() => mapped.ReadProfileAsync(tenant, "p1", ct), "assignment target type is required");
+transport[profileAssignments] = assignments;
+var goodSettings = transport[profileSettings];
+transport[profileSettings] = FixtureGraph.Json("""{"value":[{"id":"s"}]}""");
+await Reject<InvalidDataException>(() => mapped.ReadProfileAsync(tenant, "p1", ct), "setting instance is required");
+transport[profileSettings] = goodSettings;
+
+var payload = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "device-control.mobileconfig"));
+var macCreate = Mac.Create("Synthetic Mac", "", "Fixture policy", "fixture.mobileconfig", payload);
+var original = FixtureGraph.Change(macCreate.Body!.Value, "id", macId);
+transport[macAssignments] = assignments;
+transport[macEndpoint] = original;
+Check((await bridge.ImportMacAsync(tenant, macId)).Data.Payload.SequenceEqual(payload),
+    "typed macOS import retains payload bytes when scope tags are unavailable");
+
+var request = new ChangeRequest(tenant, new(ResourceKind.MacCustomConfig, macId), WriteMode.InPlace,
+    [new(IntuneBridge.MacPolicyKey, """{ "rules": [], "groups": [], "extra": { "b": 2, "a": 1 } }""")]);
+await Reject<InvalidDataException>(() => bridge.PreviewAsync(request, journal), "unknown macOS tags block safety preview");
+original = FixtureGraph.Change(original, "roleScopeTagIds", new JsonArray("t2", "t1"));
+transport[macEndpoint] = original;
+await Reject<NotSupportedException>(() => bridge.PreviewAsync(request with { Edits = [new("unknown", "{}")] }, journal),
+    "unknown macOS edit key is rejected");
+await Reject<NotSupportedException>(() => bridge.PreviewAsync(request with { Edits = [new(IntuneBridge.MacPolicyKey, null)] }, journal),
+    "macOS policy removal is rejected");
+await Reject<InvalidDataException>(() => bridge.PreviewAsync(request with
+    { Edits = [new(IntuneBridge.MacPolicyKey, """{"a":1,"a":2}""")] }, journal), "ambiguous JSON is rejected");
+
+transport[macEndpoint] = FixtureGraph.Change(original, "@odata.etag", "fixture-etag");
+var conditional = await bridge.PreviewAsync(request, journal);
+Check(conditional.WriteUnavailableReason.Contains("Conditional", StringComparison.Ordinal) &&
+    (await orchestrator.ApplyAsync(conditional.SafetyPreview, Guid.NewGuid())).Status == ApplyStatus.Stopped &&
+    transport.Patches == 0, "observed version blocks conditional apply before PATCH");
+
+transport[macEndpoint] = original;
+var preview = await bridge.PreviewAsync(request, journal);
+Check(preview.SafetyPreview.Diff.Single().After == """{"extra":{"a":1,"b":2},"groups":[],"rules":[]}""" &&
+    preview.WriteUnavailableReason.Contains("disabled", StringComparison.Ordinal) && transport.Patches == 0,
+    "macOS safety preview canonicalizes the policy and makes live write status visible");
+
+var direct = new IntuneWriteOrchestrator(bridge, bridge, journal);
+Check((await direct.ApplyAsync(preview.SafetyPreview, Guid.NewGuid())).Status == ApplyStatus.Stopped &&
+    transport.Patches == 0, "normal composition has no mutation path");
+
+transport[macAssignments] = FixtureGraph.Json("""{"value":[]}""");
+Check((await orchestrator.ApplyAsync(preview.SafetyPreview, Guid.NewGuid())).Status == ApplyStatus.Drift &&
+    transport.Patches == 0, "pre-apply assignment drift blocks mutation");
+transport[macAssignments] = JsonSerializer.SerializeToElement(new
+{
+    value = assignments.GetProperty("value").EnumerateArray().Reverse().ToArray()
+});
+transport[macEndpoint] = FixtureGraph.Change(original, "roleScopeTagIds", new JsonArray("t1", "t2"));
+Check((await orchestrator.ApplyAsync(preview.SafetyPreview, Guid.NewGuid())).Status == ApplyStatus.Verified &&
+    transport.Patches == 1 && macWriter.LastPlanVerified, "fake PATCH verifies payload and preserved state despite row and tag reordering");
+
+var noChange = await bridge.PreviewAsync(request, journal);
+Check((await orchestrator.ApplyAsync(noChange.SafetyPreview, Guid.NewGuid())).Status == ApplyStatus.NoChanges &&
+    transport.Patches == 1, "equivalent JSON is a no-op");
+
+transport[macEndpoint] = original;
+transport.OnNextPatch = () => transport[macEndpoint] = FixtureGraph.Change(original, "payload",
+    Convert.ToBase64String(payload.Append((byte)'\n').ToArray()));
+Check((await orchestrator.ApplyAsync(preview.SafetyPreview, Guid.NewGuid())).Status == ApplyStatus.Stopped &&
+    transport.Patches == 1, "fake PATCH refuses an exact source payload mismatch");
+
+transport[macEndpoint] = original;
+transport.OnNextPatch = () => transport[macAssignments] = FixtureGraph.Json("""{"value":[]}""");
+Check((await orchestrator.ApplyAsync(preview.SafetyPreview, Guid.NewGuid())).Status == ApplyStatus.Stopped &&
+    transport.Patches == 2, "read-back detects assignment drift during fake PATCH");
+
+transport[macEndpoint] = original;
+transport[macAssignments] = assignments;
+transport.LoseNextReply = true;
+var uncertain = Guid.NewGuid();
+Check((await orchestrator.ApplyAsync(preview.SafetyPreview, uncertain)).Status == ApplyStatus.Stopped &&
+    transport.Patches == 3, "lost PATCH response stops and leaves the operation recorded");
+var restarted = new IntuneWriteOrchestrator(bridge, macWriter, journal);
+var snapshot = await journal.ReadAsync(uncertain, ct);
+var observed = await bridge.ReadCustomConfigAsync(tenant, macId, ct);
+Check(snapshot?.Before.Tenant == tenant && snapshot.Before.Assignments.SequenceEqual(observed.Assignments) &&
+    snapshot.Before.ScopeTags.SetEquals(observed.ScopeTags) && snapshot.Before.Metadata.SequenceEqual(observed.Metadata) &&
+    observed.Settings[IntuneBridge.MacPolicyKey] == preview.SafetyPreview.Diff.Single().After &&
+    (await restarted.ApplyAsync(preview.SafetyPreview, uncertain)).Status == ApplyStatus.AlreadyRecorded &&
+    transport.Patches == 3, "read-only inspection and repeat operation ID never replay the uncertain PATCH");
+
+static ImmutableSortedDictionary<string, string>? FixtureSlots(WindowsProfile profile)
+{
+    var slots = ImmutableSortedDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+    foreach (var row in profile.Settings)
+    {
+        if (!row.TryGetProperty("settingInstance", out var instance) ||
+            !instance.TryGetProperty("fixtureSlot", out var slot) ||
+            !instance.TryGetProperty("fixtureGroup", out var group))
+            return null;
+        slots.Add(slot.GetString()!, group.GetString()!);
+    }
+    return slots.ToImmutable();
+}
+
+static void Check(bool passed, string name)
+{
+    if (!passed)
+        throw new Exception($"Fixture failed: {name}");
+    Console.WriteLine($"PASS {name}");
+}
+
+static async Task Reject<TException>(Func<Task> operation, string name) where TException : Exception
+{
+    try { await operation(); }
+    catch (TException) { Check(true, name); return; }
+    Check(false, name);
+}
