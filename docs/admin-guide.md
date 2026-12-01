@@ -28,8 +28,17 @@ Create or open a `.dcproject` file. Pick Windows or macOS explicitly in each
 workflow. Version 1 projects open in place and upgrade to version 2 when saved.
 Keep a backup before upgrading.
 
-1. In **Groups**, choose a platform group and import CSV. Map Name, Vendor and
-   Product, plus Serial when available. Review invalid and duplicate rows.
+1. In **Groups**, choose a platform group and import CSV. Leave **CSV origin**
+   set to **Unclassified** unless you know the file came from independent
+   inventory. Hunting exports with the reserved provenance header retain
+   their Hunting restrictions under either choice. Hunting and unclassified
+   rows require macOS field validation before import. If a serial may have
+   been spreadsheet-escaped, use the original source value.
+   Unclassified CSV and CSV with the Hunting provenance header require unique
+   column names, including unmapped columns. Header comparison trims surrounding
+   whitespace and uses ordinal case-insensitive matching. Unmarked independent
+   inventory requires uniqueness only for the columns you map.
+   Map Name, Vendor and Product, plus Serial when available. Review invalid and duplicate rows.
    Select the rows to apply. A selected duplicate reuses the inventory identity
    and adds group membership once.
 2. In **Policies**, import a Windows Groups and PolicyRules XML pair, macOS

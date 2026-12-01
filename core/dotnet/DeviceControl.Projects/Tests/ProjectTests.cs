@@ -72,6 +72,21 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public void RecordMappingChecksHeadersBeforeReadingRows()
+    {
+        var project = MakeProject();
+        var duplicate = Assert.Throws<FormatException>(() => CsvImport.Preview(project,
+            new StringReader("Label,VID,PID,Serial,Notes,Notes"), Mapping,
+            (_, _, _, _) => throw new InvalidOperationException("Unexpected record mapping.")));
+        Assert.Contains("Duplicate CSV header 'Notes'", duplicate.Message);
+
+        var mapped = Assert.Throws<ArgumentException>(() => CsvImport.Preview(project,
+            new StringReader("Label,VID,PID,Serial,\" vid \""), Mapping,
+            (_, _, _, _) => throw new InvalidOperationException("Unexpected record mapping.")));
+        Assert.Equal("CSV column 'VID' must match exactly one header.", mapped.Message);
+    }
+
+    [Fact]
     public void SourceNeutralPreviewUsesTheSameValidationAndDuplicateRules()
     {
         var project = MakeProject();

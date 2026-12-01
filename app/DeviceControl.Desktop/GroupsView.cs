@@ -211,15 +211,14 @@ internal sealed class GroupsView : UserControl
         if (Group is not { } group || session.Current is null)
             return;
         var openInstance = session.OpenInstance;
-        var csv = await owner.ReadInventoryCsv();
-        if (csv is null)
+        if (await owner.ReadInventoryCsv() is not { } csv)
             return;
         if (ResolveDestination() is not { } destination)
         {
             owner.Report(CsvWindow.ContextChanged);
             return;
         }
-        var count = await new CsvWindow(session, destination, csv, ResolveDestination).ShowDialog<int>(owner);
+        var count = await new CsvWindow(session, destination, csv.Source, csv.Text, ResolveDestination).ShowDialog<int>(owner);
         if (count > 0)
         {
             owner.RefreshContext();

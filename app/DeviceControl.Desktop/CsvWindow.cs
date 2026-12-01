@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
+using DeviceControl.Hunting;
 using DeviceControl.Projects;
 
 namespace DeviceControl.Desktop;
@@ -15,13 +16,21 @@ internal sealed class CsvWindow : Window
     private readonly TextBlock status = Ui.Text("");
     private ImportPreview? preview;
 
-    internal CsvWindow(ProjectSession session, PeripheralGroup group, string csv, Func<PeripheralGroup?> resolveDestination)
+    internal CsvWindow(ProjectSession session, PeripheralGroup group, string source, string csv,
+        Func<PeripheralGroup?> resolveDestination)
     {
         Title = "Map and preview inventory CSV";
         Width = 800;
         Height = 610;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var headers = CsvImport.ReadHeaders(new StringReader(csv));
+        var marked = headers.Any(HuntingResults.IsCsvSourceHeader);
+        var origin = new ComboBox
+        {
+            ItemsSource = new[] { "Unclassified", "Independent inventory" },
+            SelectedIndex = 0
+        };
+        Avalonia.Automation.AutomationProperties.SetName(origin, "CSV origin");
         var name = Picker(headers);
         var vendor = Picker(headers);
         var product = Picker(headers);
@@ -74,31 +83,41 @@ internal sealed class CsvWindow : Window
             Reset();
             Run(() =>
             {
-                RequireDestination();
+                var destination = RequireDestination();
                 if (name.SelectedItem is not string n || vendor.SelectedItem is not string v ||
                     product.SelectedItem is not string p)
                     throw new InvalidOperationException("Map the name, vendor ID and product ID before previewing.");
-                preview = CsvImport.Preview(session.RequireProject(), new StringReader(csv),
-                    new(n, v, p, serial.SelectedIndex > 0 ? (string?)serial.SelectedItem : null));
+                var mapping = new CsvMapping(n, v, p, serial.SelectedIndex > 0 ? (string?)serial.SelectedItem : null);
+                var project = session.RequireProject();
+                using var reader = new StringReader(csv);
+                var independent = origin.SelectedIndex == 1;
+                preview = independent && !marked
+                    ? CsvImport.Preview(project, reader, mapping)
+                    : CsvImport.Preview(project, reader, mapping, (line, sourceHeaders, values, sourceMapping) =>
+                        MapRecord(destination.Platform, source, line, sourceHeaders, values, sourceMapping,
+                            independent ? CsvOrigin.IndependentInventory : CsvOrigin.Unclassified));
                 rows.ItemsSource = preview.Rows;
                 status.Text = $"{preview.Rows.Count(r => r.Status == ImportStatus.Ready)} ready · " +
                     $"{preview.Rows.Count(r => r.Status == ImportStatus.Duplicate)} duplicate · " +
                     $"{preview.Rows.Count(r => r.Status == ImportStatus.Invalid)} invalid. Select rows to apply.";
             });
         });
-        foreach (var picker in new[] { name, vendor, product, serial })
+        foreach (var picker in new[] { name, vendor, product, serial, origin })
             picker.SelectionChanged += (_, _) => { Reset(); status.Text = ""; };
 
-        var layout = new Grid { RowDefinitions = new("Auto,Auto,Auto,*,Auto,Auto"), Margin = new Thickness(20), RowSpacing = 10 };
+        var layout = new Grid { RowDefinitions = new("Auto,Auto,Auto,Auto,*,Auto,Auto"), Margin = new Thickness(20), RowSpacing = 10 };
         layout.Place(destinationLabel, 0);
         layout.Place(Ui.Actions(Ui.Stack(Ui.Text("Name"), name), Ui.Stack(Ui.Text("Vendor ID"), vendor),
             Ui.Stack(Ui.Text("Product ID"), product), Ui.Stack(Ui.Text("Serial number"), serial)), 1);
-        layout.Place(previewButton, 2);
-        layout.Place(rows, 3);
-        layout.Place(status, 4);
+        layout.Place(Ui.Actions(Ui.Stack(Ui.Text("CSV origin"), origin),
+            Ui.Text(marked ? "Hunting provenance detected. Hunting restrictions apply."
+                : "Choose Independent inventory only when you know the file’s origin.")), 2);
+        layout.Place(previewButton, 3);
+        layout.Place(rows, 4);
+        layout.Place(status, 5);
         var cancel = Ui.Button("Cancel", () => Close(0));
         cancel.IsCancel = true;
-        layout.Place(Ui.Actions(apply, cancel), 5);
+        layout.Place(Ui.Actions(apply, cancel), 6);
         Content = layout;
 
         PeripheralGroup RequireDestination()
@@ -115,6 +134,32 @@ internal sealed class CsvWindow : Window
             selected.Clear();
             apply.IsEnabled = false;
         }
+    }
+
+    private static (PeripheralCandidate? Candidate, ValidationIssue? Error) MapRecord(
+        Platform platform, string source, long line, IReadOnlyList<string> headers, IReadOnlyList<string> values,
+        CsvMapping mapping, CsvOrigin origin)
+    {
+        var fields = new Dictionary<string, string?>(StringComparer.Ordinal);
+        for (var i = 0; i < headers.Count; i++)
+            fields.Add(headers[i], values[i]);
+
+        var input = MappingInput.FromCsv(platform == Platform.Windows ? DevicePlatform.Windows : DevicePlatform.MacOS,
+            new CsvEvidence(source, checked((int)line), fields, origin), key => key switch
+            {
+                "MediaName" => mapping.Name,
+                "MediaVendorId" => mapping.VendorId,
+                "MediaProductId" => mapping.ProductId,
+                "MediaSerialNumber" => mapping.SerialNumber,
+                _ => null
+            });
+        if (input.ToPeripheralCandidate() is { } candidate)
+            return (new(candidate.Name, candidate.VendorId, candidate.ProductId, candidate.SerialNumber), null);
+        if (input.RequiresPlatformValidation)
+            return (null, new("csv", "Hunting and unclassified CSV require macOS field validation before import."));
+        if (input.HasAmbiguousCsvSerial)
+            return (null, new("serialNumber", "The serial may be spreadsheet-escaped. Use the original source value."));
+        return (null, new("csv", "This row requires a name, four-digit hex IDs, and a literal serial if mapped."));
     }
 
     private static string DestinationText(PeripheralGroup group) =>

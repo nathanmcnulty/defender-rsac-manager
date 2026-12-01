@@ -78,6 +78,10 @@ public sealed record MappingInput
     public bool RequiresPlatformValidation =>
         Platform == DevicePlatform.MacOS && Evidence is not CsvEvidence { IsIndependentInventory: true };
 
+    public bool HasAmbiguousCsvSerial =>
+        Evidence is CsvEvidence { IsIndependentInventory: false } &&
+        HuntingResults.CouldBeFormulaEscaped(Media.SerialNumber);
+
     public long SourceRowNumber => Evidence switch
     {
         HuntingEvidence hunting => hunting.Row.RowNumber,
@@ -89,8 +93,7 @@ public sealed record MappingInput
     {
         if (RequiresPlatformValidation || string.IsNullOrWhiteSpace(Name) ||
             !MediaFields.IsHexId(Media.VendorId) || !MediaFields.IsHexId(Media.ProductId) ||
-            (Evidence is CsvEvidence { IsIndependentInventory: false } &&
-                HuntingResults.CouldBeFormulaEscaped(Media.SerialNumber)) ||
+            HasAmbiguousCsvSerial ||
             (!string.IsNullOrEmpty(Media.SerialNumber) && !MediaFields.IsLiteral(Media.SerialNumber)))
             return null;
 

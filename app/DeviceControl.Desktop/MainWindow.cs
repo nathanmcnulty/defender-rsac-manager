@@ -205,10 +205,10 @@ internal sealed class MainWindow : Window
         return files.Count == 0 ? null : LocalPath(files[0]);
     }
 
-    internal async Task<string?> ReadInventoryCsv()
+    internal async Task<(string Source, string Text)?> ReadInventoryCsv()
     {
         if (pickOpenPath is not null)
-            return await pickOpenPath() is { } path ? await File.ReadAllTextAsync(path) : null;
+            return await pickOpenPath() is { } path ? (Path.GetFileName(path), await File.ReadAllTextAsync(path)) : null;
 
         var files = await StorageProvider.OpenFilePickerAsync(new()
         {
@@ -219,7 +219,7 @@ internal sealed class MainWindow : Window
             return null;
         using var file = files[0];
         using var reader = new StreamReader(await file.OpenReadAsync());
-        return await reader.ReadToEndAsync();
+        return (file.Name, await reader.ReadToEndAsync());
     }
 
     internal async Task<string?> PickExportPath(FilePickerSaveOptions options)
