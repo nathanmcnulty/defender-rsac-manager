@@ -142,7 +142,7 @@ public sealed class ProjectStore
         else
         {
             var temporary = OperatingSystem.IsMacOS()
-                ? CreateMacOSTemporaryFile(temporaryPath, unixMode)
+                ? CreateMacOSTemporaryFile(temporaryPath, unixMode, restoreMode: replacing)
                 : new FileStream(temporaryPath, new FileStreamOptions
                 {
                     Mode = FileMode.CreateNew,
@@ -155,12 +155,15 @@ public sealed class ProjectStore
                 using (temporary)
                 {
                     // Restore owner bits masked by umask before writing project bytes.
-                    if (replacing)
+                    if (replacing && !OperatingSystem.IsMacOS())
                         File.SetUnixFileMode(temporary.SafeFileHandle, unixMode);
-                    temporary.Write(bytes);
-                    temporary.Flush(flushToDisk: true);
                     if (OperatingSystem.IsMacOS() && replacing)
-                        RestoreMacOSAcl(temporary.SafeFileHandle);
+                        ReplaceMacOSProject(temporary, bytes);
+                    else
+                    {
+                        temporary.Write(bytes);
+                        temporary.Flush(flushToDisk: true);
+                    }
                 }
 
                 File.Move(temporaryPath, Path, overwrite: replacing);
@@ -175,15 +178,14 @@ public sealed class ProjectStore
     }
 
     private const string Darwin = "libSystem.B.dylib";
-    private const int AclTypeExtended = 0x100;
+    private const int FileSecMode = 4;
+    private const int FileSecAcl = 5;
     private const int NoEntry = 2;
 
     [SupportedOSPlatform("macos")]
-    internal static FileStream CreateMacOSTemporaryFile(string path, UnixFileMode mode)
+    internal static FileStream CreateMacOSTemporaryFile(string path, UnixFileMode mode, bool restoreMode = false)
     {
         const int aclNoInherit = 1 << 17;
-        const int filesecMode = 4;
-        const int filesecAcl = 5;
         const int openWriteExclusive = 0x1 | 0x200 | 0x800 | 0x1000000; // WRONLY | CREAT | EXCL | CLOEXEC
 
         var acl = acl_init(0);
@@ -200,8 +202,8 @@ public sealed class ProjectStore
                 var permissions = (ushort)mode;
                 if (acl_get_flagset_np(acl, out var flags) != 0 ||
                     acl_add_flag_np(flags, aclNoInherit) != 0 ||
-                    filesec_set_mode(security, filesecMode, ref permissions) != 0 ||
-                    filesec_set_acl(security, filesecAcl, ref acl) != 0)
+                    filesec_set_mode(security, FileSecMode, ref permissions) != 0 ||
+                    filesec_set_acl(security, FileSecAcl, ref acl) != 0)
                     throw NativeError("Could not prepare private project file security.");
 
                 var fd = openx_np(path, openWriteExclusive, security);
@@ -211,19 +213,21 @@ public sealed class ProjectStore
                 var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
                 try
                 {
-                    var actual = acl_get_fd(handle);
-                    if (actual == IntPtr.Zero)
-                        throw NativeError("Could not verify the temporary project ACL.");
+                    if (restoreMode)
+                        File.SetUnixFileMode(handle, mode);
+                    var actual = ReadMacOSAcl(handle, out var actualMode);
                     try
                     {
                         var emptySize = acl_size(acl);
-                        if (emptySize < 0 || acl_size(actual) != emptySize ||
-                            (File.GetUnixFileMode(handle) & ~mode) != 0)
+                        var modeMatches = restoreMode ? actualMode == mode : (actualMode & ~mode) == 0;
+                        if (!modeMatches || emptySize < 0 ||
+                            (actual != IntPtr.Zero && acl_size(actual) != emptySize))
                             throw new IOException("The filesystem did not honor private project file creation.");
                     }
                     finally
                     {
-                        acl_free(actual);
+                        if (actual != IntPtr.Zero)
+                            acl_free(actual);
                     }
 
                     return new FileStream(handle, FileAccess.Write);
@@ -246,35 +250,74 @@ public sealed class ProjectStore
         }
     }
 
-    private void RestoreMacOSAcl(SafeFileHandle temporary)
+    private void ReplaceMacOSProject(FileStream temporary, byte[] bytes)
     {
-        var acl = acl_get_file(Path, AclTypeExtended);
-        if (acl == IntPtr.Zero)
-        {
-            if (Marshal.GetLastPInvokeError() == NoEntry)
-                return;
-            throw NativeError("Could not read the project ACL.");
-        }
-
+        using var original = File.OpenHandle(Path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        var acl = ReadMacOSAcl(original, out _);
         try
         {
-            if (acl_set_fd(temporary, acl) != 0)
+            temporary.Write(bytes);
+            temporary.Flush(flushToDisk: true);
+            if (acl != IntPtr.Zero && acl_set_fd(temporary.SafeFileHandle, acl) != 0)
                 throw NativeError("Could not restore the project ACL.");
         }
         finally
         {
-            acl_free(acl);
+            if (acl != IntPtr.Zero)
+                acl_free(acl);
         }
     }
 
+    private static IntPtr ReadMacOSAcl(SafeFileHandle handle, out UnixFileMode mode)
+    {
+        var security = filesec_init();
+        if (security == IntPtr.Zero)
+            throw NativeError("Could not allocate project file security.");
+        try
+        {
+            // Only FILESEC_ACL lookup after a successful stat can report an absent ACL.
+            var result = RuntimeInformation.ProcessArchitecture == Architecture.X64
+                ? fstatx_np_inode64(handle, out _, security)
+                : fstatx_np(handle, out _, security);
+            if (result != 0)
+                throw NativeError("Could not read project file security.");
+            // A successful extended stat populates MODE even when there is no ACL.
+            // Require it so an unpopulated filesec is never mistaken for an absent ACL.
+            if (filesec_get_mode(security, FileSecMode, out var nativeMode) != 0)
+                throw NativeError("Could not read project file mode.");
+            mode = (UnixFileMode)(nativeMode & 0xFFF); // Darwin ALLPERMS
+            if (filesec_get_acl(security, FileSecAcl, out var acl) == 0)
+                return acl;
+            if (Marshal.GetLastPInvokeError() == NoEntry)
+                return IntPtr.Zero;
+            throw NativeError("Could not read the project ACL.");
+        }
+        finally
+        {
+            filesec_free(security);
+        }
+    }
+
+    // The 64-bit-inode Darwin stat layout is 144 bytes on arm64 and x64.
+    // fstatx populates the filesec object separately, so we need no stat fields here.
+    [StructLayout(LayoutKind.Sequential, Size = 144)]
+    private struct DarwinStat;
+
     [DllImport(Darwin, SetLastError = true)]
-    private static extern IntPtr acl_get_file([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int type);
+    private static extern int fstatx_np(SafeFileHandle file, out DarwinStat stat, IntPtr security);
+
+    [DllImport(Darwin, EntryPoint = "fstatx_np$INODE64", SetLastError = true)]
+    private static extern int fstatx_np_inode64(SafeFileHandle file, out DarwinStat stat, IntPtr security);
+
+    [DllImport(Darwin, EntryPoint = "filesec_get_property", SetLastError = true)]
+    private static extern int filesec_get_mode(IntPtr security, int property, out ushort mode);
+
+    [DllImport(Darwin, EntryPoint = "filesec_get_property", SetLastError = true)]
+    private static extern int filesec_get_acl(IntPtr security, int property, out IntPtr acl);
 
     [DllImport(Darwin, SetLastError = true)]
     private static extern IntPtr acl_init(int count);
-
-    [DllImport(Darwin, SetLastError = true)]
-    private static extern IntPtr acl_get_fd(SafeFileHandle file);
 
     [DllImport(Darwin, SetLastError = true)]
     private static extern nint acl_size(IntPtr acl);
@@ -363,8 +406,7 @@ public sealed class ProjectStore
                     {
                         // The exclusive handle blocks data opens during the DACL transition.
                         temporary.SetAccessControl(restore);
-                        if (temporary.GetAccessControl().GetSecurityDescriptorSddlForm(sections) !=
-                            original.GetSecurityDescriptorSddlForm(sections))
+                        if (!WindowsDescriptorMatches(original, temporary.GetAccessControl()))
                             throw new IOException("The filesystem could not preserve the project security descriptor.");
                         RenameWindowsFile(temporary.SafeFileHandle, Path, replacing);
                         published = true;
@@ -392,6 +434,31 @@ public sealed class ProjectStore
             if (!published)
                 File.Delete(temporaryPath);
         }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool WindowsDescriptorMatches(FileSecurity original, FileSecurity observed)
+    {
+        var expected = new RawSecurityDescriptor(original.GetSecurityDescriptorBinaryForm(), 0);
+        var actual = new RawSecurityDescriptor(observed.GetSecurityDescriptorBinaryForm(), 0);
+        var expectedAcl = expected.DiscretionaryAcl;
+        var actualAcl = actual.DiscretionaryAcl;
+        var expectedFlags = expected.ControlFlags;
+        var actualFlags = actual.ControlFlags;
+
+        // NTFS can add this propagation marker when setting a protected file DACL.
+        // The protection flag and the complete ordered ACEs must still match.
+        if (original.AreAccessRulesProtected && observed.AreAccessRulesProtected &&
+            (expectedFlags & ControlFlags.DiscretionaryAclAutoInherited) == 0)
+        {
+            actualFlags &= ~ControlFlags.DiscretionaryAclAutoInherited;
+        }
+
+        return expectedFlags == actualFlags &&
+            Equals(expected.Owner, actual.Owner) && Equals(expected.Group, actual.Group) &&
+            original.AreAccessRulesCanonical == observed.AreAccessRulesCanonical &&
+            expectedAcl is not null && actualAcl is not null && expectedAcl.Revision == actualAcl.Revision &&
+            expectedAcl.Cast<GenericAce>().SequenceEqual(actualAcl.Cast<GenericAce>());
     }
 
     [SupportedOSPlatform("windows")]

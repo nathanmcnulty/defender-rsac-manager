@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsTestProject>true</IsTestProject>
+    <VSTestLogger>console%3Bverbosity=normal</VSTestLogger>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>

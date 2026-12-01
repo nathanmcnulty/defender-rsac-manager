@@ -205,12 +205,10 @@ public sealed class ProjectTests : IDisposable
         Assert.Equal(saved.Revision, store.Load().Revision);
     }
 
-    [Fact]
+    [NativeAclFact("macos")]
+    [SupportedOSPlatform("macos")]
     public void MacOSStagingRejectsInheritedAclAtCreation()
     {
-        if (!OperatingSystem.IsMacOS())
-            return;
-
         RunMacOSTool("/bin/chmod", "+a", "everyone allow read,file_inherit,only_inherit", directory);
         var ordinary = Path.Combine(directory, "ordinary.txt");
         File.WriteAllText(ordinary, "");
@@ -218,14 +216,37 @@ public sealed class ProjectTests : IDisposable
 
         var staging = Path.Combine(directory, "staging.tmp");
         const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        using (ProjectStore.CreateMacOSTemporaryFile(staging, privateMode))
+        using (var stream = ProjectStore.CreateMacOSTemporaryFile(staging, privateMode))
+        {
+            Assert.Equal(0, stream.Length);
+            Assert.Equal((UnixFileMode)0, File.GetUnixFileMode(stream.SafeFileHandle) & ~privateMode);
             Assert.DoesNotContain("everyone", RunMacOSTool("/bin/ls", "-le", staging));
+        }
 
         var store = MakeStore();
         var initial = store.Create(MakeProject());
         Assert.DoesNotContain("everyone", RunMacOSTool("/bin/ls", "-le", store.Path));
         store.Save(initial, initial.Project with { Name = "Private edit" });
         Assert.DoesNotContain("everyone", RunMacOSTool("/bin/ls", "-le", store.Path));
+    }
+
+    [NativeAclFact("macos")]
+    [SupportedOSPlatform("macos")]
+    public void MacOSReplacementPreservesExplicitAcl()
+    {
+        var store = MakeStore();
+        var initial = store.Create(MakeProject());
+        const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        File.SetUnixFileMode(store.Path, privateMode);
+        RunMacOSTool("/bin/chmod", "+a", "everyone allow read", store.Path);
+        var expected = RunMacOSTool("/bin/ls", "-le", store.Path).Split('\n').Skip(1).ToArray();
+        Assert.Contains(expected, line => line.Contains("everyone allow read", StringComparison.Ordinal));
+
+        var saved = store.Save(initial, initial.Project with { Name = "Explicit ACL edit" });
+
+        Assert.Equal(expected, RunMacOSTool("/bin/ls", "-le", store.Path).Split('\n').Skip(1).ToArray());
+        Assert.Equal(privateMode, File.GetUnixFileMode(store.Path));
+        Assert.Equal(saved.Revision, store.Load().Revision);
     }
 
     private static string RunMacOSTool(string tool, params string[] arguments)
@@ -246,12 +267,10 @@ public sealed class ProjectTests : IDisposable
         return output;
     }
 
-    [Fact]
+    [NativeAclFact("windows")]
+    [SupportedOSPlatform("windows")]
     public void WindowsInheritedGrantRemainsRevocableAfterSave()
     {
-        if (!OperatingSystem.IsWindows())
-            return;
-
         var store = MakeStore();
         store.Create(MakeProject());
         var projectBytes = File.ReadAllBytes(store.Path);
@@ -275,6 +294,9 @@ public sealed class ProjectTests : IDisposable
         parent.SetAccessControl(parentSecurity);
 
         Assert.Empty(ReadGrantsFor(file.GetAccessControl(AccessControlSections.Access), reader));
+        parentSecurity.AddAccessRule(grant);
+        parent.SetAccessControl(parentSecurity);
+        AssertInheritedReadGrant(file, reader);
         Assert.Equal(saved.Revision, store.Load().Revision);
     }
 
@@ -293,12 +315,36 @@ public sealed class ProjectTests : IDisposable
                 rule.AccessControlType == AccessControlType.Allow &&
                 (rule.FileSystemRights & FileSystemRights.ReadData) != 0);
 
-    [Fact]
+    [NativeAclFact("windows")]
+    [SupportedOSPlatform("windows")]
+    public void WindowsProtectedProjectPreservesOwnerGroupAndOrderedAces()
+    {
+        const AccessControlSections sections =
+            AccessControlSections.Access | AccessControlSections.Owner | AccessControlSections.Group;
+        var store = MakeStore();
+        var initial = store.Create(MakeProject());
+        var file = new FileInfo(store.Path);
+        var before = file.GetAccessControl(sections);
+        var expected = new RawSecurityDescriptor(before.GetSecurityDescriptorBinaryForm(), 0);
+
+        var saved = store.Save(initial, initial.Project with { Name = "Protected edit" });
+
+        var after = file.GetAccessControl(sections);
+        var actual = new RawSecurityDescriptor(after.GetSecurityDescriptorBinaryForm(), 0);
+        Assert.True(after.AreAccessRulesProtected);
+        Assert.True(after.AreAccessRulesCanonical);
+        Assert.Equal(expected.Owner, actual.Owner);
+        Assert.Equal(expected.Group, actual.Group);
+        Assert.Equal(expected.ControlFlags, actual.ControlFlags &
+            ~(ControlFlags.DiscretionaryAclAutoInherited & ~expected.ControlFlags));
+        Assert.Equal(expected.DiscretionaryAcl!.Cast<GenericAce>(), actual.DiscretionaryAcl!.Cast<GenericAce>());
+        Assert.Equal(saved.Revision, store.Load().Revision);
+    }
+
+    [NativeAclFact("windows")]
+    [SupportedOSPlatform("windows")]
     public void WindowsProjectIsCreatedPrivateAndSaveKeepsCustomAccessRules()
     {
-        if (!OperatingSystem.IsWindows())
-            return;
-
         var store = MakeStore();
         var initial = store.Create(MakeProject());
         var file = new FileInfo(store.Path);
@@ -360,4 +406,13 @@ public sealed class ProjectTests : IDisposable
     };
 
     public void Dispose() => Directory.Delete(directory, recursive: true);
+}
+
+internal sealed class NativeAclFactAttribute : FactAttribute
+{
+    public NativeAclFactAttribute(string platform)
+    {
+        if (!OperatingSystem.IsOSPlatform(platform))
+            Skip = $"Requires {platform}.";
+    }
 }
