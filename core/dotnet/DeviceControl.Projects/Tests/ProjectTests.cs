@@ -292,6 +292,24 @@ public sealed class ProjectTests : IDisposable
 
     [NativeAclFact("windows")]
     [SupportedOSPlatform("windows")]
+    public void WindowsCanSaveFileCopyOfCreatedProject()
+    {
+        var source = MakeStore();
+        source.Create(MakeProject());
+        var originalBytes = File.ReadAllBytes(source.Path);
+        var copy = new ProjectStore(Path.Combine(directory, "copied.project.json"));
+        File.Copy(source.Path, copy.Path);
+        var initial = copy.Load();
+
+        var saved = copy.Save(initial, initial.Project with { Name = "Copied edit" });
+
+        Assert.Equal(saved.Revision, copy.Load().Revision);
+        Assert.Equal("Copied edit", copy.Load().Project.Name);
+        Assert.Equal(originalBytes, File.ReadAllBytes(source.Path));
+    }
+
+    [NativeAclFact("windows")]
+    [SupportedOSPlatform("windows")]
     public void WindowsInheritedGrantRemainsRevocableAfterSave()
     {
         var store = MakeStore();
