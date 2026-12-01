@@ -15,6 +15,7 @@ public static class WindowsDeviceControlAdapter
     private const string TemplatesPath = "beta/deviceManagement/configurationPolicyTemplates";
     private const string PolicyType = "#microsoft.graph.deviceManagementConfigurationPolicy";
     private const string GroupType = "#microsoft.graph.deviceManagementReusablePolicySetting";
+    private const string SettingType = "microsoft.graph.deviceManagementConfiguration";
 
     public static GraphCollection Profiles => new(GraphRead.Uri(PoliciesPath));
     public static GraphCollection Groups => new(GraphRead.Uri(GroupsPath));
@@ -62,7 +63,7 @@ public static class WindowsDeviceControlAdapter
         var group = (await get(Group(id), ct)).Clone();
         GraphRead.RequireId(group, id);
         if (!HasSettingInstance(group))
-            throw new InvalidDataException("Reusable setting response omitted the setting instance.");
+            throw new InvalidDataException("Reusable setting has an incomplete or unsupported setting instance.");
         return group;
     }
 
@@ -140,12 +141,88 @@ public static class WindowsDeviceControlAdapter
 
     private static bool HasSettingInstance(JsonElement item) =>
         item.ValueKind == JsonValueKind.Object &&
-        item.TryGetProperty("settingInstance", out var instance) && instance.ValueKind == JsonValueKind.Object;
+        item.TryGetProperty("settingInstance", out var instance) && ValidSettingInstance(instance);
 
-    private static bool HasAssignmentTarget(JsonElement assignment) =>
-        assignment.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.Object &&
-        target.TryGetProperty("@odata.type", out var type) && type.ValueKind == JsonValueKind.String &&
-        !string.IsNullOrWhiteSpace(type.GetString());
+    private static bool ValidSettingInstance(JsonElement instance)
+    {
+        if (instance.ValueKind != JsonValueKind.Object || !HasNonblankString(instance, "settingDefinitionId"))
+            return false;
+
+        return ODataType(instance) switch
+        {
+            SettingType + "SimpleSettingInstance" =>
+                instance.TryGetProperty("simpleSettingValue", out var simple) && ValidSimpleValue(simple),
+            SettingType + "SimpleSettingCollectionInstance" =>
+                ValidArray(instance, "simpleSettingCollectionValue", ValidSimpleValue),
+            SettingType + "ChoiceSettingInstance" =>
+                instance.TryGetProperty("choiceSettingValue", out var choice) && ValidChoiceValue(choice),
+            SettingType + "ChoiceSettingCollectionInstance" =>
+                ValidArray(instance, "choiceSettingCollectionValue", ValidChoiceValue),
+            SettingType + "GroupSettingInstance" =>
+                instance.TryGetProperty("groupSettingValue", out var group) && ValidGroupValue(group),
+            SettingType + "GroupSettingCollectionInstance" =>
+                ValidArray(instance, "groupSettingCollectionValue", ValidGroupValue),
+            _ => false
+        };
+    }
+
+    private static bool ValidSimpleValue(JsonElement setting)
+    {
+        if (setting.ValueKind != JsonValueKind.Object || !setting.TryGetProperty("value", out var value))
+            return false;
+
+        return ODataType(setting) switch
+        {
+            SettingType + "StringSettingValue" => value.ValueKind == JsonValueKind.String,
+            SettingType + "IntegerSettingValue" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
+            SettingType + "SecretSettingValue" => HasNonblankString(setting, "value") &&
+                setting.TryGetProperty("valueState", out var state) && state.ValueKind == JsonValueKind.String &&
+                state.GetString() is "notEncrypted" or "encryptedValueToken",
+            _ => false
+        };
+    }
+
+    private static bool ValidChoiceValue(JsonElement value) =>
+        HasValueShape(value, SettingType + "ChoiceSettingValue") && HasNonblankString(value, "value") &&
+        ValidArray(value, "children", ValidSettingInstance);
+
+    private static bool ValidGroupValue(JsonElement value) =>
+        HasValueShape(value, SettingType + "GroupSettingValue") && ValidArray(value, "children", ValidSettingInstance);
+
+    private static bool HasValueShape(JsonElement value, string type) =>
+        value.ValueKind == JsonValueKind.Object &&
+        (!value.TryGetProperty("@odata.type", out _) || ODataType(value) == type);
+
+    private static bool ValidArray(JsonElement item, string property, Func<JsonElement, bool> validElement) =>
+        item.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array &&
+        array.EnumerateArray().All(validElement);
+
+    private static bool HasNonblankString(JsonElement item, string property) =>
+        item.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(value.GetString());
+
+    private static string? ODataType(JsonElement item)
+    {
+        if (!item.TryGetProperty("@odata.type", out var type) || type.ValueKind != JsonValueKind.String)
+            return null;
+
+        var name = type.GetString()!;
+        return name.StartsWith('#') ? name[1..] : name;
+    }
+
+    private static bool HasAssignmentTarget(JsonElement assignment)
+    {
+        if (!assignment.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.Object)
+            return false;
+
+        return ODataType(target) switch
+        {
+            "microsoft.graph.groupAssignmentTarget" or "microsoft.graph.exclusionGroupAssignmentTarget" =>
+                HasNonblankString(target, "groupId"),
+            "microsoft.graph.allDevicesAssignmentTarget" or "microsoft.graph.allLicensedUsersAssignmentTarget" => true,
+            _ => false
+        };
+    }
 
     private static WritePlan Rename(Uri endpoint, string type, string property, string name) =>
         new("PATCH", endpoint, RenameBody(type, property, name), endpoint);

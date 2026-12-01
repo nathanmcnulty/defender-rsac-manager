@@ -96,6 +96,79 @@ Require(!Windows.VerifyProfileRename(before with { Settings = [incompleteSetting
     renamed with { Settings = [incompleteSetting] }, "Renamed"),
     "Windows profile verification rejects matching incomplete settings");
 
+static JsonObject SettingInstance(string type, string property, JsonNode? value) => new()
+{
+    ["@odata.type"] = $"#microsoft.graph.deviceManagementConfiguration{type}Instance",
+    ["settingDefinitionId"] = "fixture-definition",
+    [property] = value
+};
+
+var validLeaf = JsonNode.Parse(before.Settings[0].GetProperty("settingInstance").GetRawText())!;
+var blankDefinition = validLeaf.DeepClone();
+blankDefinition["settingDefinitionId"] = " ";
+var unknownInstance = validLeaf.DeepClone();
+unknownInstance["@odata.type"] = "#microsoft.graph.futureSettingInstance";
+foreach (var (instance, scenario) in new (JsonNode Instance, string Scenario)[]
+{
+    (new JsonObject(), "empty setting instance"),
+    (blankDefinition, "blank definition ID"),
+    (unknownInstance, "unknown setting instance type"),
+    (SettingInstance("SettingGroupCollection", "groupSettingCollectionValue", new JsonArray()), "unsupported setting group type"),
+    (SettingInstance("SimpleSetting", "simpleSettingValue", null), "null simple value"),
+    (SettingInstance("SimpleSetting", "simpleSettingValue", new JsonObject()), "empty simple value"),
+    (SettingInstance("SimpleSetting", "simpleSettingValue",
+        JsonNode.Parse("""{"@odata.type":"#microsoft.graph.deviceManagementConfigurationIntegerSettingValue","value":"1"}""")),
+        "string in place of an integer value"),
+    (SettingInstance("ChoiceSetting", "choiceSettingValue", new JsonObject { ["value"] = "option" }), "omitted choice children"),
+    (SettingInstance("GroupSettingCollection", "groupSettingCollectionValue", new JsonObject()), "object in place of a collection"),
+    (SettingInstance("GroupSettingCollection", "groupSettingCollectionValue",
+        new JsonArray(new JsonObject { ["children"] = new JsonArray(new JsonObject()) })), "empty nested instance")
+})
+{
+    var setting = Change(incompleteSetting, "settingInstance", instance.DeepClone());
+    responses[settingsPath] = JsonSerializer.SerializeToElement(new { value = new[] { setting } });
+    await Reject(() => Windows.ReadProfileAsync(Get, "fixture-policy"), $"Windows profile read rejects {scenario}");
+    Require(!Windows.VerifyProfileRename(before with { Settings = [setting] },
+        renamed with { Settings = [setting] }, "Renamed"), $"Windows profile verification rejects matching {scenario}");
+
+    var malformedGroup = Change(group, "settingInstance", instance.DeepClone());
+    responses[Windows.Group("fixture-group").AbsoluteUri] = malformedGroup;
+    await Reject(() => Windows.ReadGroupAsync(Get, "fixture-group"), $"Windows reusable setting read rejects {scenario}");
+    Require(!Windows.VerifyGroupRename(impact with { Group = malformedGroup },
+        impact with { Group = Change(malformedGroup, "displayName", "Renamed") }, "Renamed"),
+        $"Windows group verification rejects matching {scenario}");
+}
+responses[Windows.Group("fixture-group").AbsoluteUri] = group;
+
+var nestedInstance = SettingInstance("GroupSettingCollection", "groupSettingCollectionValue",
+    new JsonArray(new JsonObject
+    {
+        ["children"] = new JsonArray(SettingInstance("ChoiceSetting", "choiceSettingValue", new JsonObject
+        {
+            ["value"] = "fixture-option",
+            ["children"] = new JsonArray(validLeaf.DeepClone())
+        }))
+    }));
+var nestedSetting = Change(incompleteSetting, "settingInstance", nestedInstance);
+var assignmentsPath = Windows.ProfileAssignments("fixture-policy").Endpoint.AbsoluteUri;
+responses[settingsPath] = JsonSerializer.SerializeToElement(new { value = new[] { nestedSetting } });
+responses[assignmentsPath] = Parse("""
+    {"value":[
+        {"id":"include","target":{"@odata.type":"#microsoft.graph.groupAssignmentTarget","groupId":"included"}},
+        {"id":"exclude","target":{"@odata.type":"#microsoft.graph.exclusionGroupAssignmentTarget","groupId":"excluded"}},
+        {"id":"devices","target":{"@odata.type":"#microsoft.graph.allDevicesAssignmentTarget"}},
+        {"id":"users","target":{"@odata.type":"#microsoft.graph.allLicensedUsersAssignmentTarget"}}
+    ]}
+    """);
+var completeImpact = await Windows.ReadImpactAsync(Get, "fixture-group");
+var completeProfile = completeImpact.ReferencingProfiles[0];
+Require(completeProfile.Assignments.Count == 4 &&
+    Windows.VerifyProfileRename(completeProfile, completeProfile with { Resource = renamed.Resource }, "Renamed") &&
+    Windows.VerifyGroupRename(completeImpact, completeImpact with { Group = Change(group, "displayName", "Renamed") }, "Renamed"),
+    "Windows reads and verifies nested instances, group inclusion and exclusion, all devices, and all licensed users");
+responses[settingsPath] = fixture.GetProperty("settings");
+responses[assignmentsPath] = fixture.GetProperty("assignments");
+
 var otherAssignmentsPath = Windows.ProfileAssignments("fixture-other").Endpoint.AbsoluteUri;
 var nextAssignments = otherAssignmentsPath + "?%24skiptoken=synthetic-assignment-cursor";
 var idOnlyAssignment = Parse("""{"id":"fixture-incomplete-assignment"}""");
@@ -107,7 +180,12 @@ Require(calls.Contains(next) && calls.Contains(nextAssignments), "Malformed cons
 
 foreach (var malformed in new[] { idOnlyAssignment, Change(idOnlyAssignment, "target", "invalid"),
     Change(idOnlyAssignment, "target", new JsonObject()),
-    Change(idOnlyAssignment, "target", new JsonObject { ["@odata.type"] = " " }) })
+    Change(idOnlyAssignment, "target", new JsonObject { ["@odata.type"] = " " }),
+    Change(idOnlyAssignment, "target", JsonNode.Parse("""{"@odata.type":"#microsoft.graph.groupAssignmentTarget"}""")),
+    Change(idOnlyAssignment, "target", JsonNode.Parse("""{"@odata.type":"#microsoft.graph.exclusionGroupAssignmentTarget"}""")),
+    Change(idOnlyAssignment, "target", JsonNode.Parse("""{"@odata.type":"#microsoft.graph.groupAssignmentTarget","groupId":" "}""")),
+    Change(idOnlyAssignment, "target", JsonNode.Parse("""{"@odata.type":"#microsoft.graph.exclusionGroupAssignmentTarget","groupId":42}""")),
+    Change(idOnlyAssignment, "target", JsonNode.Parse("""{"@odata.type":"#microsoft.graph.futureAssignmentTarget","groupId":"fixture"}""")) })
 {
     responses[nextAssignments] = JsonSerializer.SerializeToElement(new { value = new[] { malformed } });
     await Reject(() => Windows.ReadImpactAsync(Get, "fixture-group"), "Reject malformed assignment target in a complete Windows snapshot");
