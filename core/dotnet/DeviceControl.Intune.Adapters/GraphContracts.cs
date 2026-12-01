@@ -16,14 +16,16 @@ public sealed record WritePlan
     public Uri? Endpoint { get; }
     public JsonElement? Body { get; }
     public Uri? ReadBack { get; }
+    internal string? SourcePayloadHash { get; }
 
-    internal WritePlan(string method, Uri endpoint, JsonObject body, Uri? readBack)
+    internal WritePlan(string method, Uri endpoint, JsonObject body, Uri? readBack, string? sourcePayloadHash = null)
     {
         Status = ContractStatus.Documented;
         Method = method;
         Endpoint = endpoint;
         Body = JsonSerializer.SerializeToElement(body);
         ReadBack = readBack;
+        SourcePayloadHash = sourcePayloadHash;
     }
 
     internal WritePlan(string reason)
@@ -97,6 +99,14 @@ public static class GraphRead
         if (items.Select(item => String(item, "id")).Distinct(StringComparer.Ordinal).Count() != items.Count)
             throw new InvalidDataException("Graph returned duplicate resource IDs.");
         return items;
+    }
+
+    internal static bool ValidRows(IReadOnlyList<JsonElement> items, Func<JsonElement, bool> validRow)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        return items.All(item => item.ValueKind == JsonValueKind.Object &&
+            item.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(id.GetString()) && ids.Add(id.GetString()!) && validRow(item));
     }
 
     internal static bool Equal(JsonElement left, JsonElement right) =>

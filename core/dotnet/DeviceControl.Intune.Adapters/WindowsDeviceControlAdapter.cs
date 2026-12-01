@@ -48,11 +48,12 @@ public static class WindowsDeviceControlAdapter
     {
         var profile = (await get(Profile(id), ct)).Clone();
         GraphRead.RequireId(profile, id);
-        var settings = GraphRead.Unique(await GraphRead.AllAsync(get, ProfileSettings(id), ct));
-        if (!profile.TryGetProperty("settingCount", out var count) ||
-            count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out var expected) || expected != settings.Count)
-            throw new InvalidDataException("Policy setting count disagrees with the paged settings.");
-        var assignments = GraphRead.Unique(await GraphRead.AllAsync(get, ProfileAssignments(id), ct));
+        var settings = await GraphRead.AllAsync(get, ProfileSettings(id), ct);
+        if (!CompleteSettings(profile, settings))
+            throw new InvalidDataException("Policy has incomplete or invalid settings.");
+        var assignments = await GraphRead.AllAsync(get, ProfileAssignments(id), ct);
+        if (!GraphRead.ValidRows(assignments, HasAssignmentTarget))
+            throw new InvalidDataException("Policy has incomplete or invalid assignments.");
         return new(profile, settings, assignments);
     }
 
@@ -60,7 +61,7 @@ public static class WindowsDeviceControlAdapter
     {
         var group = (await get(Group(id), ct)).Clone();
         GraphRead.RequireId(group, id);
-        if (!group.TryGetProperty("settingInstance", out var instance) || instance.ValueKind != JsonValueKind.Object)
+        if (!HasSettingInstance(group))
             throw new InvalidDataException("Reusable setting response omitted the setting instance.");
         return group;
     }
@@ -111,17 +112,40 @@ public static class WindowsDeviceControlAdapter
     public static bool VerifyProfileRename(WindowsProfile before, WindowsProfile after, string name) =>
         GraphRead.VerifyFields(GraphRead.Apply(before.Resource, JsonSerializer.SerializeToElement(RenameBody(PolicyType, "name", name))), after.Resource,
             "@odata.type", "@odata.context", "@odata.etag", "lastModifiedDateTime") &&
-        GraphRead.SameRows(before.Settings, after.Settings) && GraphRead.SameRows(before.Assignments, after.Assignments);
+        SameProfileRows(before, after);
 
     public static bool VerifyGroupRename(WindowsGroupImpact before, WindowsGroupImpact after, string name) =>
+        HasSettingInstance(before.Group) && HasSettingInstance(after.Group) &&
         GraphRead.VerifyFields(GraphRead.Apply(before.Group, JsonSerializer.SerializeToElement(RenameBody(GroupType, "displayName", name))), after.Group,
             "@odata.type", "@odata.context", "@odata.etag", "lastModifiedDateTime", "version") &&
         before.ReferencingProfiles.Count == after.ReferencingProfiles.Count &&
         before.ReferencingProfiles.OrderBy(x => GraphRead.String(x.Resource, "id"), StringComparer.Ordinal)
             .Zip(after.ReferencingProfiles.OrderBy(x => GraphRead.String(x.Resource, "id"), StringComparer.Ordinal))
             .All(pair => GraphRead.Equal(pair.First.Resource, pair.Second.Resource) &&
-                GraphRead.SameRows(pair.First.Settings, pair.Second.Settings) &&
-                GraphRead.SameRows(pair.First.Assignments, pair.Second.Assignments));
+                SameProfileRows(pair.First, pair.Second));
+
+    private static bool SameProfileRows(WindowsProfile before, WindowsProfile after) =>
+        CompleteProfileRows(before) && CompleteProfileRows(after) &&
+        GraphRead.SameRows(before.Settings, after.Settings) &&
+        GraphRead.SameRows(before.Assignments, after.Assignments);
+
+    private static bool CompleteProfileRows(WindowsProfile profile) =>
+        CompleteSettings(profile.Resource, profile.Settings) &&
+        GraphRead.ValidRows(profile.Assignments, HasAssignmentTarget);
+
+    private static bool CompleteSettings(JsonElement resource, IReadOnlyList<JsonElement> settings) =>
+        resource.TryGetProperty("settingCount", out var count) &&
+        count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var expected) &&
+        expected == settings.Count && GraphRead.ValidRows(settings, HasSettingInstance);
+
+    private static bool HasSettingInstance(JsonElement item) =>
+        item.ValueKind == JsonValueKind.Object &&
+        item.TryGetProperty("settingInstance", out var instance) && instance.ValueKind == JsonValueKind.Object;
+
+    private static bool HasAssignmentTarget(JsonElement assignment) =>
+        assignment.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.Object &&
+        target.TryGetProperty("@odata.type", out var type) && type.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(type.GetString());
 
     private static WritePlan Rename(Uri endpoint, string type, string property, string name) =>
         new("PATCH", endpoint, RenameBody(type, property, name), endpoint);
