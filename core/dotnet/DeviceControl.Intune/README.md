@@ -9,15 +9,29 @@ projections and an in-memory transport.
 - Clone-for-profile creates a reusable group from the source's settings, scope tags
   and preserved metadata, then changes exactly one reference slot on the selected
   Windows profile. The preview still shows every source consumer. The apply checks
-  the clone before attempting the reference update.
+  the clone before attempting the reference update and again after verifying the
+  updated profile.
 - Apply rereads the previewed state, forwards the latest precondition when supplied
-  and persists the before state before mutation. Read-back compares intended settings
+  and persists the before state before mutation. A no-op preview also undergoes drift
+  checks and skips journaling. Read-back compares intended settings
   and preserved state. A failure stops the operation at the current step, with no
   automatic rollback or follow-on mutation.
 
 Generate and retain an operation ID when accepting a preview. Reuse that ID when
 checking or resubmitting the same operation. Keep journal entries and claims in a
-private local directory because snapshots contain tenant data. A recorded ID stays
+private local directory because snapshots contain tenant data. Keep the directory and
+its ancestors stable and protected from renames or deletion while using the journal.
+
+The built-in file journal accepts writes on Linux x64 with procfs available and
+ext-family filesystems along the journal path. It flushes file contents and then
+syncs the publication directory and its ancestors before permitting a mutation.
+Unsupported filesystems and sync errors prevent mutation. This relies on the
+filesystem, mount configuration, and backing storage honoring flushes across host
+failure. The fixture suite verifies application behavior and concurrent claims.
+Power-loss recovery requires validation on the deployment storage stack. Other
+platforms can supply an `IOperationJournal` that provides equivalent guarantees.
+
+A recorded ID stays
 claimed across process restarts. After an uncertain create, reconcile using the same
 tenant and operation ID. Reconciliation is read-only and accepts a single
 authoritatively correlated group with the exact planned state. It reports clone
