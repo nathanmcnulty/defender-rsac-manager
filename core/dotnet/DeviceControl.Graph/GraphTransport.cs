@@ -43,6 +43,8 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
     private static readonly TimeSpan TerminationTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ProfileReadTimeout = TimeSpan.FromMinutes(5);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    // The bundle adds one object around the depth-64 Graph responses.
+    private static readonly JsonDocumentOptions BundleBodyOptions = new() { MaxDepth = 65 };
     private static readonly UTF8Encoding Utf8 = new(false);
 
     public async Task<JsonElement> SendAsync(GraphRequest request, CancellationToken cancellationToken = default)
@@ -137,7 +139,7 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
             cancellationToken.ThrowIfCancellationRequested();
             if (process.ExitCode != 0)
                 throw new GraphTransportException(GraphFailure.ProtocolError);
-            return Decode(await output.ConfigureAwait(false));
+            return Decode(await output.ConfigureAwait(false), request.Operation);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -200,7 +202,7 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
         catch (Win32Exception) { }
     }
 
-    private static JsonElement Decode(string output)
+    private static JsonElement Decode(string output, GraphOperation operation)
     {
         try
         {
@@ -212,7 +214,9 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
             switch (root.GetProperty("code").GetString())
             {
                 case "Ok":
-                    using (var data = JsonDocument.Parse(root.GetProperty("body").GetString()!))
+                    // The protocol envelope carries the body as a string, so its depth is independent.
+                    var bodyOptions = operation == GraphOperation.ReadWindowsProfileBundle ? BundleBodyOptions : default;
+                    using (var data = JsonDocument.Parse(root.GetProperty("body").GetString()!, bodyOptions))
                     {
                         if (data.RootElement.ValueKind == JsonValueKind.Object)
                             return data.RootElement.Clone();

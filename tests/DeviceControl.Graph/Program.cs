@@ -48,6 +48,23 @@ foreach (var id in new[] { "oversized", "aggregate", "stdout-overflow" })
 }
 
 var bundle = new GraphRequest(tenant, GraphOperation.ReadWindowsProfileBundle, "bundle");
+var oneShot = new GraphRequest(tenant, GraphOperation.ReadWindowsProfile, "profile-depth-64");
+var deepProfile = await transport.SendAsync(oneShot);
+var deepBundle = await transport.SendAsync(bundle with { ResourceId = oneShot.ResourceId });
+Assert(deepBundle.GetProperty("profile").GetRawText() == deepProfile.GetRawText());
+var leaf = deepProfile;
+for (var depth = 0; depth < 64; depth++)
+    leaf = leaf.GetProperty("nested");
+Assert(leaf.GetString() == "leaf");
+
+foreach (var request in new[] { oneShot, bundle })
+{
+    foreach (var id in new[] { "profile-depth-65", "profile-malformed" })
+        await AssertFailure(transport, request with { ResourceId = id }, GraphFailure.RequestFailed);
+    foreach (var id in new[] { "stdout-malformed", "stdout-too-deep" })
+        await AssertFailure(transport, request with { ResourceId = id }, GraphFailure.ProtocolError);
+}
+
 var bundledProfile = await transport.SendAsync(bundle);
 Assert(bundledProfile.GetProperty("profile").GetProperty("id").GetString() == "sentinel-profile");
 Assert(bundledProfile.GetProperty("settings").GetProperty("value").GetArrayLength() == 2);

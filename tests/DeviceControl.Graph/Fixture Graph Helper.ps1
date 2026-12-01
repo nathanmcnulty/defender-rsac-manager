@@ -20,6 +20,12 @@ function New-FixturePage($Body, $Status = 200) {
     return @{ Status = $Status; Body = $Body; Bytes = [Text.Encoding]::UTF8.GetByteCount($Body) }
 }
 
+function New-FixtureProfilePage($Id) {
+    if ($Id -ceq 'profile-malformed') { return New-FixturePage '{"nested":' }
+    $depth = if ($Id -ceq 'profile-depth-65') { 65 } else { 64 }
+    return New-FixturePage (('{"nested":' * $depth) + '"leaf"' + ('}' * $depth))
+}
+
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
@@ -87,6 +93,10 @@ function Send-GraphPage($Client, $Plan, $Uri, $Token, $ByteLimit) {
         if ($Uri.Query -ceq '') { return New-FixturePage $fixture.first }
         if ($Uri.Query -ceq '?%24skiptoken=second') { return New-FixturePage $fixture.second }
     }
+    if ($request['resourceId'] -cin @('profile-depth-64', 'profile-depth-65', 'profile-malformed') -and
+        $Uri.PathAndQuery -ceq "/beta/deviceManagement/configurationPolicies/$($request['resourceId'])") {
+        return New-FixtureProfilePage $request['resourceId']
+    }
     if ($Uri.AbsolutePath -ceq '/beta/deviceManagement/configurationPolicies/blocked/settings') {
         if ($script:pageCount -eq 1) { return New-FixturePage $fixture.foreignLink }
         # A successful second response would reveal unintended navigation in the caller test.
@@ -125,6 +135,9 @@ function Send-FixtureBundlePage($Plan, $Uri, $Token, $ByteLimit) {
     }
 
     if ($pageCount -eq 1 -and $Uri.PathAndQuery -ceq $path) {
+        if ($id -cin @('profile-depth-64', 'profile-depth-65', 'profile-malformed')) {
+            return New-FixtureProfilePage $id
+        }
         $body = '{"id":"sentinel-profile"}'
     } elseif ($pageCount -eq 4 -and $id -cnotin @('bundle-pages', 'bundle-bytes') -and $Uri.PathAndQuery -ceq "$path/assignments") {
         if ($id -ceq 'bundle-denied') { return New-FixturePage $Token 403 }
@@ -172,6 +185,19 @@ function Wait-FixtureCancellation($Signal) {
 # Use a single stdin read so the same fixture exercises the actual stdio writer.
 $inputJson = [Console]::In.ReadToEnd()
 $request = ConvertFrom-Json $inputJson -AsHashtable
+if ($request['resourceId'] -ceq 'stdout-malformed') {
+    [Console]::Out.WriteLine('{"version":1,"code":"Ok","body":"{\"nested\":"}')
+    exit
+}
+if ($request['resourceId'] -ceq 'stdout-too-deep') {
+    # Bypass Graph page validation to exercise the decoder's own depth limit.
+    $body = (New-FixtureProfilePage 'profile-depth-65').Body
+    if ($request['operation'] -ceq 'ReadWindowsProfileBundle') {
+        $body = '{"profile":' + $body + ',"settings":{"value":[]},"assignments":{"value":[]}}'
+    }
+    [Console]::Out.WriteLine((ConvertTo-Json @{ version = 1; code = 'Ok'; body = $body } -Compress))
+    exit
+}
 if ($request['resourceId'] -ceq 'stdout-overflow') {
     $chunk = 'sentinel' * 1024
     for ($index = 0; $index -le 1024; $index++) { [Console]::Out.Write($chunk) }
