@@ -1,0 +1,11 @@
+{
+  "scopes": [
+    "https://graph.microsoft.com/ThreatHunting.Read.All",
+    "https://graph.microsoft.com/DeviceManagementConfiguration.Read.All"
+  ],
+  "query": "DeviceEvents\n| where ActionType == \"é 日本語 $('\"",
+  "hunting": "{\"results\":[{\"Timestamp\":\"2026-01-01T00:00:00.000Z\"}],\"schema\":[]}",
+  "first": "{\"value\":[{\"id\":\"a\"}],\"@odata.nextLink\":\"https://graph.microsoft.com/beta/deviceManagement/configurationPolicies?%24skiptoken=second\"}",
+  "second": "{\"value\":[{\"id\":\"b\"}]}",
+  "foreignLink": "{\"value\":[{\"id\":\"a\"}],\"@odata.nextLink\":\"https://example.invalid/beta/deviceManagement/configurationPolicies/blocked/settings?$skiptoken=second\"}"
+}
