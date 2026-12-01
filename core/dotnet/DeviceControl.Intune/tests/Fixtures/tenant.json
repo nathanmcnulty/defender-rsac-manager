@@ -1,0 +1,103 @@
+[
+  {
+    "Tenant": {
+      "TenantId": "fixture-tenant"
+    },
+    "Key": {
+      "Kind": 1,
+      "Id": "source-group"
+    },
+    "Name": "source-group",
+    "Settings": {
+      "rule": "original",
+      "untouched": "keep"
+    },
+    "Assignments": {},
+    "ScopeTags": [
+      "fixture-scope"
+    ],
+    "ReusableReferences": {},
+    "Metadata": {
+      "description": "fixture description"
+    },
+    "Version": "group-1"
+  },
+  {
+    "Tenant": {
+      "TenantId": "fixture-tenant"
+    },
+    "Key": {
+      "Kind": 0,
+      "Id": "profile-a"
+    },
+    "Name": "profile-a",
+    "Settings": {
+      "audit": "keep"
+    },
+    "Assignments": {
+      "assignment-a": "include fixture team with filter"
+    },
+    "ScopeTags": [
+      "fixture-scope"
+    ],
+    "ReusableReferences": {
+      "selected": "source-group",
+      "other": "other-group"
+    },
+    "Metadata": {
+      "description": "fixture description"
+    },
+    "Version": "a-1"
+  },
+  {
+    "Tenant": {
+      "TenantId": "fixture-tenant"
+    },
+    "Key": {
+      "Kind": 0,
+      "Id": "profile-b"
+    },
+    "Name": "profile-b",
+    "Settings": {
+      "audit": "keep"
+    },
+    "Assignments": {
+      "assignment-b": "exclude fixture team"
+    },
+    "ScopeTags": [
+      "fixture-scope"
+    ],
+    "ReusableReferences": {
+      "slot": "source-group"
+    },
+    "Metadata": {
+      "description": "fixture description"
+    },
+    "Version": "b-1"
+  },
+  {
+    "Tenant": {
+      "TenantId": "fixture-tenant"
+    },
+    "Key": {
+      "Kind": 2,
+      "Id": "mac-config"
+    },
+    "Name": "mac-config",
+    "Settings": {
+      "payload": "original synthetic payload",
+      "payloadLabel": "keep"
+    },
+    "Assignments": {
+      "mac-target": "include fixture mac team"
+    },
+    "ScopeTags": [
+      "fixture-scope"
+    ],
+    "ReusableReferences": {},
+    "Metadata": {
+      "description": "fixture description"
+    },
+    "Version": null
+  }
+]
