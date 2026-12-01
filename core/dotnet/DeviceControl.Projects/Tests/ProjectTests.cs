@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -146,6 +148,12 @@ public sealed class ProjectTests : IDisposable
     [InlineData("\"version\": 1", "\"version\": 1, \"version\": 1", typeof(JsonException))]
     [InlineData("\"platform\": \"windows\"", "\"platform\": \"windows\", \"future\": true", typeof(JsonException))]
     [InlineData("\"platform\": \"windows\",", "", typeof(JsonException))]
+    [InlineData("\"platform\": \"windows\"", "\"platform\": \"Windows, MacOS\"", typeof(JsonException))]
+    [InlineData("\"platform\": \"windows\"", "\"platform\": \"Windows, Windows\"", typeof(JsonException))]
+    [InlineData("\"platform\": \"windows\"", "\"platform\": \"0\"", typeof(JsonException))]
+    [InlineData("\"platform\": \"windows\"", "\"platform\": \"1\"", typeof(JsonException))]
+    [InlineData("\"platform\": \"windows\"", "\"platform\": 0", typeof(JsonException))]
+    [InlineData("\"platform\": \"windows\"", "\"platform\": 1", typeof(JsonException))]
     public void UnsupportedOrAmbiguousDocumentsCannotBeOverwritten(string from, string to, Type error)
     {
         var store = MakeStore();
@@ -157,6 +165,69 @@ public sealed class ProjectTests : IDisposable
         Assert.Throws<IOException>(() => store.Create(MakeProject()));
         Assert.Equal(edited, File.ReadAllText(store.Path));
         Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
+    }
+
+    [Fact]
+    public void ReadsExistingPlatformNamesAndKeepsTheirWireFormat()
+    {
+        var store = MakeStore();
+        store.Create(MakeProject());
+        var json = File.ReadAllText(store.Path);
+        Assert.Contains("\"platform\": \"windows\"", json);
+        Assert.Contains("\"platform\": \"macOS\"", json);
+        File.WriteAllText(store.Path, json
+            .Replace("\"platform\": \"windows\"", "\"platform\": \"Windows\"")
+            .Replace("\"platform\": \"macOS\"", "\"platform\": \"MacOS\""));
+
+        var loaded = store.Load();
+        Assert.Equal(new[] { Platform.Windows, Platform.MacOS }, loaded.Project.Groups.Select(group => group.Platform));
+        store.Save(loaded, loaded.Project);
+        Assert.Equal(json, File.ReadAllText(store.Path));
+    }
+
+    [Fact]
+    public void UnixProjectIsCreatedPrivateAndSavePreservesOwnerOnlyMode()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var store = MakeStore();
+        var initial = store.Create(MakeProject());
+        Assert.Equal((UnixFileMode)0, File.GetUnixFileMode(store.Path) & ~privateMode);
+
+        File.SetUnixFileMode(store.Path, privateMode);
+        var saved = store.Save(initial, initial.Project with { Name = "Private edit" });
+        Assert.Equal(privateMode, File.GetUnixFileMode(store.Path));
+        Assert.Equal(saved.Revision, store.Load().Revision);
+    }
+
+    [Fact]
+    public void WindowsProjectIsCreatedPrivateAndSaveKeepsCustomAccessRules()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var store = MakeStore();
+        var initial = store.Create(MakeProject());
+        var file = new FileInfo(store.Path);
+        var security = file.GetAccessControl(AccessControlSections.Access);
+        using var identity = WindowsIdentity.GetCurrent();
+        var ownerRule = Assert.Single(security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>());
+        Assert.Equal(identity.User, ownerRule.IdentityReference);
+        Assert.True(security.AreAccessRulesProtected);
+
+        var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+        security.AddAccessRule(new FileSystemAccessRule(everyone, FileSystemRights.Read, AccessControlType.Allow));
+        file.SetAccessControl(security);
+        var expected = file.GetAccessControl(AccessControlSections.Access)
+            .GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+
+        var saved = store.Save(initial, initial.Project with { Name = "Private edit" });
+        Assert.Equal(expected, file.GetAccessControl(AccessControlSections.Access)
+            .GetSecurityDescriptorSddlForm(AccessControlSections.Access));
+        Assert.Equal(saved.Revision, store.Load().Revision);
     }
 
     [Fact]
