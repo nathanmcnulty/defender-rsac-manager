@@ -82,6 +82,13 @@ Run these from an elevated PowerShell session with the current Defender platform
 .\MpCmdRun.exe -DeviceControl -TestPolicyXml "C:\Policies\PolicyRules.xml" -Rules
 ```
 
+The private Hosted Windows XML qualification workflow records the runner image,
+Defender path and version, existing token privileges, and any reason it had to
+skip. When the native parser runs, the job summary records the checkout SHA,
+the SHA-256 of each synthetic product export, and the two parser results.
+A hosted pass covers syntax validation for that fixture pair. Qualification on
+the authorized lab device and any enforcement evidence remain open for manager review.
+
 Extract the policy JSON from the exported profile and run validation on the onboarded disposable Mac. After loading the profile, verify the effective rules and groups, then attempt the intended operations on separate allowed and blocked test peripherals. Capture the actual results with the profile's checksum. [Microsoft macOS validation and verification](https://learn.microsoft.com/en-us/defender-endpoint/mac-device-control-manual)
 
 ```bash
