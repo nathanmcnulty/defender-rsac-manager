@@ -15,7 +15,7 @@ internal sealed class CsvWindow : Window
     private readonly TextBlock status = Ui.Text("");
     private ImportPreview? preview;
 
-    internal CsvWindow(ProjectSession session, PeripheralGroup group, string csv, Func<bool> sameContext)
+    internal CsvWindow(ProjectSession session, PeripheralGroup group, string csv, Func<PeripheralGroup?> resolveDestination)
     {
         Title = "Map and preview inventory CSV";
         Width = 800;
@@ -26,14 +26,15 @@ internal sealed class CsvWindow : Window
         var vendor = Picker(headers);
         var product = Picker(headers);
         var serial = Picker(headers, optional: true);
+        var destinationLabel = Ui.Text(DestinationText(group), 17, true);
         var apply = Ui.Button("Apply selected", () =>
         {
             if (preview is null || selected.Count == 0)
                 return;
             Run(() =>
             {
-                RequireCurrentContext();
-                session.Apply(preview, selected, group.Platform, group.Id);
+                var destination = RequireDestination();
+                session.Apply(preview, selected, destination.Platform, destination.Id);
                 Close(selected.Count);
             });
         });
@@ -73,7 +74,7 @@ internal sealed class CsvWindow : Window
             Reset();
             Run(() =>
             {
-                RequireCurrentContext();
+                RequireDestination();
                 if (name.SelectedItem is not string n || vendor.SelectedItem is not string v ||
                     product.SelectedItem is not string p)
                     throw new InvalidOperationException("Map the name, vendor ID and product ID before previewing.");
@@ -89,7 +90,7 @@ internal sealed class CsvWindow : Window
             picker.SelectionChanged += (_, _) => { Reset(); status.Text = ""; };
 
         var layout = new Grid { RowDefinitions = new("Auto,Auto,Auto,*,Auto,Auto"), Margin = new Thickness(20), RowSpacing = 10 };
-        layout.Place(Ui.Text($"Destination · {MainWindow.PlatformLabel(group.Platform)} / {group.Name}", 17, true), 0);
+        layout.Place(destinationLabel, 0);
         layout.Place(Ui.Actions(Ui.Stack(Ui.Text("Name"), name), Ui.Stack(Ui.Text("Vendor ID"), vendor),
             Ui.Stack(Ui.Text("Product ID"), product), Ui.Stack(Ui.Text("Serial number"), serial)), 1);
         layout.Place(previewButton, 2);
@@ -100,10 +101,11 @@ internal sealed class CsvWindow : Window
         layout.Place(Ui.Actions(apply, cancel), 5);
         Content = layout;
 
-        void RequireCurrentContext()
+        PeripheralGroup RequireDestination()
         {
-            if (!sameContext())
-                throw new InvalidOperationException(ContextChanged);
+            var destination = resolveDestination() ?? throw new InvalidOperationException(ContextChanged);
+            destinationLabel.Text = DestinationText(destination);
+            return destination;
         }
 
         void Reset()
@@ -114,6 +116,9 @@ internal sealed class CsvWindow : Window
             apply.IsEnabled = false;
         }
     }
+
+    private static string DestinationText(PeripheralGroup group) =>
+        $"Destination · {MainWindow.PlatformLabel(group.Platform)} / {group.Name}";
 
     private static ComboBox Picker(IEnumerable<string> headers, bool optional = false) => new()
     {

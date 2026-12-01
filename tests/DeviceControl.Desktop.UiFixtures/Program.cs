@@ -480,11 +480,45 @@ internal sealed class FixtureApp : Application
         Console.WriteLine("UI_FIXTURE_OK GroupsCsvContext");
 
         SelectGroup("Windows", windowsGroup);
-        var dialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid");
+        pendingCsv = pickers.HoldNextOpen();
+        Click(window, "Import _CSV");
+        SelectGroup("Windows", unrelated);
+        Click(window, "_Rename");
+        var renameDialog = desktop.Windows.Single(dialog => dialog.Title == "Rename group");
+        const string editedUnrelatedName = "Edited unrelated group";
+        renameDialog.GetVisualDescendants().OfType<TextBox>().Single().Text = editedUnrelatedName;
+        Click(renameDialog, "Apply");
+        await WaitFor(() => Status(window, "Group updated."));
+        Click(window, "_Save");
+        await WaitFor(() => Status(window, "Saved groups-csv.dcproject"));
+        var editedBytes = File.ReadAllBytes(projectPath);
+
+        pendingCsv.SetResult(csvPath);
+        const string windowsSummary = "3 ready · 1 duplicate · 1 invalid";
+        var dialog = await MapPreview("Windows", windowsGroup, windowsSummary);
         Row(dialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
         Require(Row(dialog, "Line 3 · Duplicate").IsEnabled &&
             Status(dialog, "Reuses line 2"), "The CSV preview did not identify the earlier duplicate row.");
-        await Apply(dialog, "Imported 1 selected CSV row into Windows destination.");
+
+        var beforeRename = window.Session.RequireProject();
+        var currentDestination = beforeRename.Groups.Single(group => group.Id == windowsGroup.Id);
+        const string editedDestinationName = "Renamed Windows destination";
+        window.Session.Update(beforeRename with
+        {
+            Groups = beforeRename.Groups.Replace(currentDestination, currentDestination with { Name = editedDestinationName })
+        });
+        var afterRename = window.Session.RequireProject();
+        Click(dialog, "Apply selected");
+        Require(dialog.IsVisible && Status(dialog, "The project changed. Generate a new import preview.") &&
+            ReferenceEquals(afterRename, window.Session.Current),
+            "A same-session edit after preview did not reject stale Apply without changing the project.");
+        Click(dialog, "Preview rows");
+        Require(Status(dialog, windowsSummary) && Status(dialog, $"Destination · Windows / {editedDestinationName}"),
+            "A fresh preview did not use the current destination.");
+        await WaitFor(() => dialog.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
+        Row(dialog, "Line 2 · Ready").IsChecked = true;
+        await Apply(dialog, $"Imported 1 selected CSV row into {editedDestinationName}.");
+        Console.WriteLine("UI_FIXTURE_OK GroupsCsvSameSessionEdits");
 
         SelectGroup("macOS", macGroup);
         dialog = await Preview("macOS", macGroup, "2 ready · 2 duplicate · 1 invalid");
@@ -492,7 +526,7 @@ internal sealed class FixtureApp : Application
         Row(dialog, "Line 2 · Duplicate · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
         Row(dialog, "Line 5 · Ready · Mac reader · 12AB:00A3 · MAC-01").IsChecked = true;
         await Apply(dialog, "Imported 2 selected CSV rows into Mac destination.");
-        Require(Status(window, "Unsaved changes") && originalBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
+        Require(Status(window, "Unsaved changes") && editedBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
             "Applying selected rows did not leave the file unchanged until Save.");
 
         Click(window, "_Save");
@@ -509,7 +543,7 @@ internal sealed class FixtureApp : Application
         var win = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Windows reader");
         var mac = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Mac reader");
         inventory.SelectedItem = win;
-        Require(Status(window, "Memberships · Windows destination (Windows), Mac destination (macOS)"),
+        Require(Status(window, $"Memberships · {editedDestinationName} (Windows), Mac destination (macOS)"),
             "The reopened Groups view did not show both memberships for the shared device.");
         inventory.SelectedItem = mac;
         Require(Status(window, "Memberships · Mac destination (macOS)"),
@@ -518,7 +552,7 @@ internal sealed class FixtureApp : Application
         var reopened = window.Session.RequireProject();
         var reopenedUnrelated = reopened.Groups.Single(group => group.Id == unrelated.Id);
         Require(reopened.Id == original.Id && reopened.Name == original.Name && reopened.Inventory.Contains(existing) &&
-            reopened.Groups.Length == 3 && reopenedUnrelated.Name == unrelated.Name &&
+            reopened.Groups.Length == 3 && reopenedUnrelated.Name == editedUnrelatedName &&
             reopenedUnrelated.Platform == unrelated.Platform && reopenedUnrelated.MemberIds.SequenceEqual(unrelated.MemberIds),
             "CSV import changed unrelated project data.");
         Require(reopened.Groups.Single(group => group.Id == windowsGroup.Id).MemberIds.SequenceEqual(new[] { existing.Id, win.Id }) &&
@@ -552,6 +586,11 @@ internal sealed class FixtureApp : Application
         {
             pickers.OpenPath = csvPath;
             Click(window, "Import _CSV");
+            return await MapPreview(platform, group, summary);
+        }
+
+        async Task<CsvWindow> MapPreview(string platform, PeripheralGroup group, string summary)
+        {
             CsvWindow? csv = null;
             await WaitFor(() => (csv = desktop.Windows.OfType<CsvWindow>().SingleOrDefault()) is not null);
             var preview = csv!;
