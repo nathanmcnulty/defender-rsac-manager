@@ -9,12 +9,12 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.8.0",
+    "@tauri-apps/api": "2.13.0",
     "svelte": "5.38.10"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "5.1.1",
-    "@tauri-apps/cli": "2.8.4",
+    "@tauri-apps/cli": "2.13.0",
     "svelte-check": "4.3.1",
     "typescript": "5.9.2",
     "vite": "6.4.1"
