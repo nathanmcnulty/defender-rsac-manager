@@ -45,7 +45,7 @@ internal sealed class MainWindow : Window
 
     internal MainWindow(Func<Task<string?>>? pickOpenPath = null,
         Func<FilePickerSaveOptions, Task<string?>>? pickExportPath = null, PolicyExport? policyExport = null,
-        Func<Task<Stream?>>? openIntuneFixture = null)
+        Func<Task<Stream?>>? openIntuneFixture = null, Func<string, Task<string?>>? pickPolicyPath = null)
     {
         this.pickOpenPath = pickOpenPath;
         this.pickExportPath = pickExportPath;
@@ -56,7 +56,7 @@ internal sealed class MainWindow : Window
         MinHeight = 560;
 
         offlinePolicies = new(session);
-        policies = new(this, session, offlinePolicies, policyExport ?? new(), openIntuneFixture);
+        policies = new(this, session, offlinePolicies, policyExport ?? new(), openIntuneFixture, pickPolicyPath);
         hunting = new(new HuntingEditorOptions
         {
             GetDraftTargets = () => offlinePolicies.Targets(ActivePlatform),
