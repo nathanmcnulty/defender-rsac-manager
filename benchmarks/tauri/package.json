@@ -1,0 +1,22 @@
+{
+  "name": "tauri-desktop-benchmark",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "svelte": "5.38.10"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "5.1.1",
+    "@tauri-apps/cli": "2.13.0",
+    "svelte-check": "4.3.1",
+    "typescript": "5.9.2",
+    "vite": "6.4.1"
+  }
+}

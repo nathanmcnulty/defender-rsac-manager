@@ -1,0 +1,139 @@
+name: Desktop benchmark
+
+on:
+  pull_request:
+    paths:
+      - 'benchmarks/**'
+      - '.github/workflows/desktop-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    name: Benchmark on ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+            rid: linux-x64
+            suffix: ''
+          - os: windows
+            runner: windows-2025
+            rid: win-x64
+            suffix: .exe
+          - os: macos
+            runner: macos-15
+            rid: osx-arm64
+            suffix: ''
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: benchmarks
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        id: dotnet
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v4
+        id: node
+        if: '!cancelled()'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: benchmarks/tauri/package-lock.json
+      - name: Install Linux desktop prerequisites
+        id: linux
+        if: '!cancelled() && matrix.os == ''linux'''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libice6 libsm6 libfontconfig1 xvfb xauth dbus-daemon
+      - name: Build and package Avalonia
+        id: avalonia
+        if: '!cancelled() && steps.dotnet.outcome == ''success'''
+        run: |
+          mkdir -p out/results
+          dotnet publish avalonia -c Release -r "${{ matrix.rid }}" --self-contained true -o out/avalonia
+          python package.py avalonia "${{ matrix.os }}" out/avalonia out/avalonia.zip > out/avalonia.entry
+          python -c "from pathlib import Path; print(Path('out/avalonia.zip').stat().st_size)" > "out/results/${{ matrix.os }}-avalonia.bytes"
+      - name: Build and package Tauri
+        id: tauri
+        if: '!cancelled() && steps.node.outcome == ''success'' && (matrix.os != ''linux'' || steps.linux.outcome == ''success'')'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/benchmarks/out/rust
+        run: |
+          mkdir -p out/results
+          (
+            cd tauri
+            npm ci
+            npm run check
+            rustup update stable --no-self-update
+            rustup default stable
+            npm run tauri -- build --no-bundle -- --locked
+          )
+          python package.py tauri "${{ matrix.os }}" "out/rust/release/tauri-desktop-benchmark${{ matrix.suffix }}" out/tauri.zip > out/tauri.entry
+          python -c "from pathlib import Path; print(Path('out/tauri.zip').stat().st_size)" > "out/results/${{ matrix.os }}-tauri.bytes"
+      - name: Install measurement dependency
+        id: measurement
+        if: '!cancelled()'
+        run: python -m pip install -r requirements.txt
+      - name: Measure Avalonia
+        if: '!cancelled() && steps.avalonia.outcome == ''success'' && steps.measurement.outcome == ''success'''
+        run: |
+          command=(python run.py out/avalonia.zip "$(cat out/avalonia.entry)" "out/results/${{ matrix.os }}-avalonia.json")
+          if [[ "${{ matrix.os }}" == linux ]]; then command=(xvfb-run -a "${command[@]}"); fi
+          "${command[@]}"
+      - name: Measure Tauri
+        if: '!cancelled() && steps.tauri.outcome == ''success'' && steps.measurement.outcome == ''success'''
+        run: |
+          command=(python run.py out/tauri.zip "$(cat out/tauri.entry)" "out/results/${{ matrix.os }}-tauri.json")
+          if [[ "${{ matrix.os }}" == linux ]]; then command=(xvfb-run -a "${command[@]}"); fi
+          "${command[@]}"
+      - name: Remeasure Linux clients with an isolated session bus
+        if: '!cancelled() && matrix.os == ''linux'' && steps.measurement.outcome == ''success'''
+        run: |
+          failed=0
+          for client in avalonia tauri; do
+            if [[ -f "out/$client.zip" ]]; then
+              dbus-run-session -- xvfb-run -a python run.py "out/$client.zip" "$(cat "out/$client.entry")" "out/results/linux-dbus-$client.json" || failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Upload results
+        if: '!cancelled()'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-benchmark-${{ matrix.os }}
+          path: benchmarks/out/results
+          if-no-files-found: warn
+          retention-days: 14
+
+  compare:
+    name: Compare desktop benchmark results
+    needs: paired
+    if: '!cancelled()'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: desktop-benchmark-*
+          path: benchmarks/out/results
+          merge-multiple: true
+      - name: Test the decision rule
+        run: python3 -m unittest discover -s benchmarks
+      - run: python3 benchmarks/compare.py benchmarks/out/results --report-only | tee -a "$GITHUB_STEP_SUMMARY"
