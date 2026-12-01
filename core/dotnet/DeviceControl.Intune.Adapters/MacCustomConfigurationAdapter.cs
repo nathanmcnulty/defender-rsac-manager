@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -71,14 +72,15 @@ public static class MacCustomConfigurationAdapter
         if (!IsCustomConfiguration(before.Resource))
             return new("The update target is outside the macOS custom configuration contract.");
         RequirePolicyJson(policyJson);
-        var (document, policy) = ReadPolicy(before.Payload);
+        var sourcePayload = before.Payload;
+        var (document, policy) = ReadPolicy(sourcePayload);
         policy.ReplaceNodes(new XText(policyJson));
         var endpoint = Profile(GraphRead.String(before.Resource, "id"));
         return new("PATCH", endpoint, new()
         {
             ["@odata.type"] = Type,
             ["payload"] = Convert.ToBase64String(Utf8.GetBytes(document.ToString(SaveOptions.DisableFormatting)))
-        }, endpoint);
+        }, endpoint, PayloadHash(sourcePayload));
     }
 
     public static Uri CreatedProfile(JsonElement createResponse)
@@ -102,13 +104,16 @@ public static class MacCustomConfigurationAdapter
     public static bool VerifyUpdate(WritePlan plan, MacCustomConfiguration before, MacCustomConfiguration after)
     {
         if (plan.Method != "PATCH" || plan.Body is not { } patch ||
-            plan.ReadBack != Profile(GraphRead.String(before.Resource, "id")))
+            plan.ReadBack != Profile(GraphRead.String(before.Resource, "id")) ||
+            plan.SourcePayloadHash != PayloadHash(before.Payload))
             return false;
         return IsCustomConfiguration(after.Resource) &&
             GraphRead.VerifyFields(GraphRead.Apply(before.Resource, patch), after.Resource,
                 "@odata.context", "@odata.etag", "lastModifiedDateTime", "version") &&
             GraphRead.SameRows(before.Assignments, after.Assignments);
     }
+
+    private static string PayloadHash(byte[] payload) => Convert.ToHexString(SHA256.HashData(payload));
 
     internal static (XDocument Document, XElement Policy) ReadPolicy(byte[] payload)
     {

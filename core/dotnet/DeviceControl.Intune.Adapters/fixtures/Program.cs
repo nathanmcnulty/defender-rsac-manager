@@ -85,6 +85,43 @@ await Reject(() => GraphRead.AllAsync((_, _) => Task.FromResult(Parse(
     Windows.Profiles), "Reject repeated continuation");
 responses[Windows.Group("fixture-group").AbsoluteUri] = Change(group, "referencingConfigurationPolicyCount", 3);
 await Reject(() => Windows.ReadImpactAsync(Get, "fixture-group"), "Reject incomplete reference walk");
+responses[Windows.Group("fixture-group").AbsoluteUri] = group;
+
+var settingsPath = Windows.ProfileSettings("fixture-policy").Endpoint.AbsoluteUri;
+var incompleteSetting = Parse("""{"id":"fixture-setting"}""");
+responses[settingsPath] = JsonSerializer.SerializeToElement(new { value = new[] { incompleteSetting } });
+await Reject(() => Windows.ReadProfileAsync(Get, "fixture-policy"), "Reject ID-only setting even when the setting count matches");
+responses[settingsPath] = fixture.GetProperty("settings");
+Require(!Windows.VerifyProfileRename(before with { Settings = [incompleteSetting] },
+    renamed with { Settings = [incompleteSetting] }, "Renamed"),
+    "Windows profile verification rejects matching incomplete settings");
+
+var otherAssignmentsPath = Windows.ProfileAssignments("fixture-other").Endpoint.AbsoluteUri;
+var nextAssignments = otherAssignmentsPath + "?%24skiptoken=synthetic-assignment-cursor";
+var idOnlyAssignment = Parse("""{"id":"fixture-incomplete-assignment"}""");
+responses[otherAssignmentsPath] = Change(fixture.GetProperty("assignments"), "@odata.nextLink", nextAssignments);
+responses[nextAssignments] = JsonSerializer.SerializeToElement(new { value = new[] { idOnlyAssignment } });
+calls.Clear();
+await Reject(() => Windows.ReadImpactAsync(Get, "fixture-group"), "Reject ID-only assignment on the second assignment page of the second consumer");
+Require(calls.Contains(next) && calls.Contains(nextAssignments), "Malformed consumer assignment regression reaches both continuations");
+
+foreach (var malformed in new[] { idOnlyAssignment, Change(idOnlyAssignment, "target", "invalid"),
+    Change(idOnlyAssignment, "target", new JsonObject()),
+    Change(idOnlyAssignment, "target", new JsonObject { ["@odata.type"] = " " }) })
+{
+    responses[nextAssignments] = JsonSerializer.SerializeToElement(new { value = new[] { malformed } });
+    await Reject(() => Windows.ReadImpactAsync(Get, "fixture-group"), "Reject malformed assignment target in a complete Windows snapshot");
+    Require(!Windows.VerifyProfileRename(before with { Assignments = [malformed] },
+        renamed with { Assignments = [malformed] }, "Renamed"),
+        "Windows profile verification rejects matching malformed assignments");
+    var incompleteImpact = impact with
+    {
+        ReferencingProfiles = [before, impact.ReferencingProfiles[1] with { Assignments = [malformed] }]
+    };
+    Require(!Windows.VerifyGroupRename(incompleteImpact,
+        incompleteImpact with { Group = Change(group, "displayName", "Renamed") }, "Renamed"),
+        "Windows group verification rejects matching malformed consumer assignments");
+}
 
 var payload = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "device-control.mobileconfig"));
 var create = Mac.Create("Synthetic Mac", "", "Synthetic payload", "fixture.mobileconfig", payload);
@@ -110,3 +147,21 @@ Require(update.Method == "PATCH" && update.Body!.Value.EnumerateObject().Count()
     !Mac.VerifyUpdate(update, mac, updated with { Resource = Change(updated.Resource, "roleScopeTagIds", new JsonArray()) }) &&
     !Mac.VerifyUpdate(update, mac, updated with { Assignments = before.Assignments }),
     "macOS policy-only edit preserves unrelated plist settings, scope tags and assignments");
+
+var concurrentXml = Encoding.UTF8.GetString(mac.Payload)
+    .Replace("<string>enabled</string>", "<string>disabled</string>", StringComparison.Ordinal);
+responses[Mac.Profile("fixture-mac").AbsoluteUri] =
+    Change(mac.Resource, "payload", Convert.ToBase64String(Encoding.UTF8.GetBytes(concurrentXml)));
+var concurrent = await Mac.ReadAsync(Get, "fixture-mac");
+Require(!concurrent.Payload.SequenceEqual(mac.Payload) && concurrent.DeviceControlPolicy == mac.DeviceControlPolicy &&
+    !Mac.VerifyUpdate(update, concurrent, updated),
+    "macOS verification rejects a stale plan after a DLP-only baseline change");
+var refreshedUpdate = Mac.UpdatePolicy(concurrent, policy);
+var refreshed = concurrent with
+{
+    Resource = Change(concurrent.Resource, "payload", refreshedUpdate.Body!.Value.GetProperty("payload").GetString())
+};
+Require(Mac.VerifyUpdate(refreshedUpdate, concurrent, refreshed) &&
+    !Mac.VerifyUpdate(refreshedUpdate, mac, refreshed) &&
+    Encoding.UTF8.GetString(refreshed.Payload).Contains("<string>disabled</string>", StringComparison.Ordinal),
+    "macOS verification accepts the refreshed plan and preserves the newer DLP setting");
