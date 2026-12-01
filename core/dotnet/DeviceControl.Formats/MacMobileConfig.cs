@@ -7,16 +7,24 @@ namespace DeviceControl.Formats.MacOS;
 public sealed class MacMobileConfig
 {
     private readonly XDocument profile;
+    private readonly string? source;
 
-    private MacMobileConfig(XDocument profile)
+    private MacMobileConfig(XDocument profile, string? source = null)
     {
         this.profile = profile;
+        this.source = source;
         Policy = MacPolicy.Import(FindPolicy(profile).Value);
     }
 
     public MacPolicy Policy { get; }
 
-    public static MacMobileConfig Import(string xml) => new(PolicyXml.Parse(xml, plist: true));
+    public static MacMobileConfig Import(string xml)
+    {
+        ArgumentNullException.ThrowIfNull(xml);
+        // A text reader receives the decoded BOM as a character. Skip it only when parsing.
+        var content = xml.StartsWith('\uFEFF') ? xml[1..] : xml;
+        return new(PolicyXml.Parse(content, plist: true), xml);
+    }
 
     public static MacMobileConfig Create(MacPolicy policy, string identifier, string displayName)
     {
@@ -62,7 +70,7 @@ public sealed class MacMobileConfig
     public string Export()
     {
         PolicyValidationException.ThrowIfInvalid(Validate());
-        return PolicyXml.Write(profile);
+        return source ?? PolicyXml.Write(profile);
     }
 
     private static XElement FindPolicy(XDocument document)

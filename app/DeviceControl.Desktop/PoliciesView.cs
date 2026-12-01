@@ -1,4 +1,7 @@
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using DeviceControl.Desktop.Policies;
 using DeviceControl.Projects;
@@ -21,25 +24,31 @@ internal sealed class PoliciesView : UserControl
     private readonly Button edit;
     private readonly Button export;
     private readonly Button drafts;
+    private readonly Button intune;
+    private readonly Func<Task<Stream?>> openIntuneFixture;
+    private bool previewInProgress;
     private PolicyEditorService? editor;
 
     private ProjectPolicy? Policy => (policies.SelectedItem as PolicyChoice)?.Policy;
     private PolicyItem? Item => (items.SelectedItem as ItemChoice)?.Item;
 
-    internal PoliciesView(MainWindow owner, ProjectSession session, OfflinePolicies workflows, PolicyExport policyExport)
+    internal PoliciesView(MainWindow owner, ProjectSession session, OfflinePolicies workflows, PolicyExport policyExport,
+        Func<Task<Stream?>>? openIntuneFixture)
     {
         this.owner = owner;
         this.session = session;
         this.workflows = workflows;
         this.policyExport = policyExport;
+        this.openIntuneFixture = openIntuneFixture ?? PickIntuneFixture;
         import = Ui.Button("Import policy", () => owner.Run(Import));
+        intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
         export = Ui.Button("Export files", () => owner.Run(Export));
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
         var layout = new Grid { RowDefinitions = new("Auto,Auto,Auto,Auto,*"), RowSpacing = 10 };
         layout.Place(Ui.Actions(Ui.Stack(Ui.Text("Project policy"), policies),
             Ui.Stack(Ui.Text("Import format"), formats)), 0);
-        layout.Place(Ui.Actions(import, edit, export, drafts), 1);
+        layout.Place(Ui.Actions(import, edit, export, drafts, intune), 1);
         layout.Place(diagnostics, 2);
         layout.Place(search, 3);
         var details = new Grid { ColumnDefinitions = new("2*,3*"), ColumnSpacing = 12 };
@@ -107,6 +116,84 @@ internal sealed class PoliciesView : UserControl
         edit.IsEnabled = Item is not null;
         export.IsEnabled = editor?.Report.CanExport == true;
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
+        intune.IsEnabled = !previewInProgress && owner.ActivePlatform is not null;
+    }
+
+    private async Task PreviewIntune()
+    {
+        if (previewInProgress || owner.ActivePlatform is not { } platform)
+            return;
+        var project = session.Current;
+        previewInProgress = true;
+        UpdateButtons();
+        try
+        {
+            await using var stream = await openIntuneFixture();
+            if (stream is null)
+                return;
+            var preview = await IntuneImportPreview.ReadFixtureAsync(stream, platform);
+            bool SameContext() => ReferenceEquals(project, session.Current) && owner.ActivePlatform == platform;
+            if (!SameContext())
+            {
+                owner.Report("Project or platform changed. Open the Intune preview again.");
+                return;
+            }
+
+            var summary = new TextBox
+            {
+                Text = preview.Summary, IsReadOnly = true, AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap
+            };
+            AutomationProperties.SetName(summary, "Intune target preview");
+            var layout = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new Thickness(20), RowSpacing = 10 };
+            layout.Place(Ui.Text(preview.CanImport && project is null
+                ? "Offline preview. Open a local project to enable macOS import."
+                : "Offline preview from a local fixture."), 0);
+            layout.Place(summary, 1);
+            var dialog = new Window
+            {
+                Title = "Intune import preview", Width = 820, Height = 570,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = layout
+            };
+            var close = Ui.Button("Close preview", () => dialog.Close(false));
+            close.IsCancel = true;
+            var actions = Ui.Actions(close);
+            if (preview.CanImport && project is not null)
+                actions.Children.Add(Ui.Button("Confirm local macOS import", () => dialog.Close(true)));
+            layout.Place(actions, 2);
+            dialog.Opened += (_, _) => close.Focus();
+            if (!await dialog.ShowDialog<bool>(owner))
+                return;
+            if (!SameContext())
+            {
+                owner.Report("Project or platform changed. Open the Intune preview again.");
+                return;
+            }
+
+            var policy = preview.ImportMac(workflows, confirmed: true);
+            owner.RefreshContext();
+            Refresh(policy.Id);
+            owner.Report("macOS policy imported into the local project. Save the project to keep it.");
+        }
+        catch (Exception)
+        {
+            owner.Report("Intune preview or import failed. Check the fixture format, active platform, and policy validation.");
+        }
+        finally
+        {
+            previewInProgress = false;
+            UpdateButtons();
+        }
+    }
+
+    private async Task<Stream?> PickIntuneFixture()
+    {
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new()
+        {
+            Title = "Choose a local Intune fixture",
+            FileTypeFilter = [new FilePickerFileType("Intune fixture JSON") { Patterns = ["*.json"] }]
+        });
+        return files.Count == 0 ? null : await files[0].OpenReadAsync();
     }
 
     private async Task Import()

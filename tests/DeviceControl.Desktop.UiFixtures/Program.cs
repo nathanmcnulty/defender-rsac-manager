@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Avalonia.Input;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
@@ -58,7 +59,7 @@ internal sealed class FixtureApp : Application
     {
         var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
         var pickers = new ScriptedPicker();
-        var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move));
+        var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move), pickers.OpenIntune);
         desktop.MainWindow = window;
         window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
         {
@@ -239,6 +240,127 @@ internal sealed class FixtureApp : Application
         Console.WriteLine("UI_FIXTURE_OK LegacyReferenceSeparators");
         await ExerciseHuntingSource(window, At("non-executable-pwsh.txt"));
         await ExerciseHuntingQueryContext(window);
+
+        window.SelectView(1);
+        window.SelectPlatform(Platform.MacOS);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        var beforePreview = window.Session.RequireProject();
+        var savedBeforePreview = File.ReadAllBytes(projectPath);
+        const string macPath = "/v1.0/deviceManagement/deviceConfigurations/mac-fixture";
+        var originalXml = "\uFEFF<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
+            profile.Export().Replace("<plist", "<!-- Preserve this fixture comment -->\r\n<plist", StringComparison.Ordinal);
+        var originalBytes = Encoding.UTF8.GetBytes(originalXml);
+        var macFixture = JsonNode.Parse($$"""
+            {
+              "version": 1, "tenantId": "{{FirstId}}", "resourceId": "mac-fixture", "kind": "macCustomConfiguration",
+              "responses": {
+                "{{macPath}}": {
+                  "id": "mac-fixture", "@odata.type": "#microsoft.graph.macOSCustomConfiguration",
+                  "displayName": "Intune Mac fixture", "payloadName": "Fixture", "payloadFileName": "fixture.mobileconfig",
+                  "payload": "{{Convert.ToBase64String(originalBytes)}}"
+                },
+                "{{macPath}}/assignments": { "value": [
+                  { "id": "assignment-1", "target": { "@odata.type": "#microsoft.graph.groupAssignmentTarget", "groupId": "{{SecondId}}" } }
+                ] }
+              }
+            }
+            """)!;
+        var macPreview = await OpenIntune(macFixture);
+        Require(PreviewText(macPreview).Contains(FirstId) && PreviewText(macPreview).Contains(SecondId) &&
+            PreviewText(macPreview).Contains("Unknown (not supplied)"), "macOS provenance or target metadata was missing.");
+        Click(macPreview, "Close preview");
+        Require(ReferenceEquals(beforePreview, window.Session.Current), "Closing preview modified the project.");
+        macPreview = await OpenIntune(macFixture);
+        Click(macPreview, "Confirm local macOS import");
+        await WaitFor(() => Status(window, "macOS policy imported into the local project."));
+        var imported = window.Session.RequireProject().Policies.Single(policy => policy.Name == "Intune Mac fixture");
+        Require(imported.Primary == originalXml && window.Session.IsDirty &&
+            savedBeforePreview.SequenceEqual(File.ReadAllBytes(projectPath)), "macOS import changed the source or saved implicitly.");
+        Click(window, "_Save");
+        await WaitFor(() => !window.Session.IsDirty);
+        var savedBytes = File.ReadAllBytes(projectPath);
+        Click(window, "_Close project");
+        await WaitFor(() => Status(window, "Project closed."));
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, "Project format 2"));
+        Require(window.Session.RequireProject().Policies.Single(policy => policy.Id == imported.Id).Primary == originalXml &&
+            savedBytes.SequenceEqual(File.ReadAllBytes(projectPath)), "Reopening lost the original mobileconfig or wrote the project.");
+
+        window.SelectPlatform(Platform.MacOS);
+        var sourcePolicy = window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => box.Items.Any(item => item?.ToString() == imported.Name));
+        sourcePolicy.SelectedItem = sourcePolicy.Items.Single(item => item?.ToString() == imported.Name);
+        var sourceExport = At("IntuneSource.mobileconfig");
+        await Export("Local policy files exported.", sourceExport);
+        Require(originalBytes.SequenceEqual(File.ReadAllBytes(sourceExport)), "macOS export changed the source bytes.");
+
+        window.SelectPlatform(Platform.Windows);
+        const string profilePath = "/beta/deviceManagement/configurationPolicies/windows-fixture";
+        const string groupPath = "/beta/deviceManagement/reusablePolicySettings/group-fixture";
+        var windowsFixture = JsonNode.Parse($$"""
+            {
+              "version": 1, "tenantId": "{{FirstId}}", "resourceId": "windows-fixture", "kind": "windowsProfile",
+              "confirmedTemplateId": "fixture-template",
+              "responses": {
+                "{{profilePath}}": { "id": "windows-fixture", "platforms": "windows10", "settingCount": 0,
+                  "templateReference": { "templateId": "fixture-template" }, "roleScopeTagIds": ["scope-fixture"] },
+                "{{profilePath}}/settings": { "value": [] },
+                "{{profilePath}}/assignments": { "value": [
+                  { "id": "assignment-2", "target": { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
+                ] },
+                "{{groupPath}}": { "id": "group-fixture", "settingDefinitionId": "fixture-definition",
+                  "referencingConfigurationPolicyCount": 1, "settingInstance": {
+                    "@odata.type": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance",
+                    "settingDefinitionId": "fixture-definition", "simpleSettingValue": {
+                      "@odata.type": "#microsoft.graph.deviceManagementConfigurationStringSettingValue", "value": "native-value"
+                    }
+                  } },
+                "{{groupPath}}/referencingConfigurationPolicies": { "value": [{ "id": "windows-fixture" }] }
+              }
+            }
+            """)!;
+        beforePreview = window.Session.RequireProject();
+        var nativePreview = await OpenIntune(windowsFixture);
+        Require(PreviewText(nativePreview).Contains("fixture-template") && PreviewText(nativePreview).Contains("scope-fixture") &&
+            PreviewText(nativePreview).Contains("allDevicesAssignmentTarget"), "Windows profile target snapshot was incomplete.");
+        RequirePreviewOnly(nativePreview);
+
+        windowsFixture["kind"] = "windowsReusableGroup";
+        windowsFixture["resourceId"] = "group-fixture";
+        windowsFixture["confirmedDefinitionId"] = "fixture-definition";
+        nativePreview = await OpenIntune(windowsFixture);
+        Require(PreviewText(nativePreview).Contains("Reported referencing profiles (1)") &&
+            PreviewText(nativePreview).Contains("native-value") && PreviewText(nativePreview).Contains("windows-fixture"),
+            "Reusable setting impact was incomplete.");
+        RequirePreviewOnly(nativePreview);
+        Require(ReferenceEquals(beforePreview, window.Session.Current) && !window.Session.IsDirty,
+            "Windows preview modified the project.");
+
+        windowsFixture["confirmedDefinitionId"] = "sensitive-mismatched-definition";
+        pickers.IntuneFixture = windowsFixture.ToJsonString();
+        Click(window, "Preview Intune fixture (offline)");
+        await WaitFor(() => Status(window, "Intune preview or import failed."));
+        Require(!Status(window, "sensitive-mismatched-definition") && ReferenceEquals(beforePreview, window.Session.Current),
+            "Rejected fixture exposed source data or modified the project.");
+        Console.WriteLine("UI_FIXTURE_OK OfflineIntunePreview");
+
+        async Task<Window> OpenIntune(JsonNode fixture)
+        {
+            pickers.IntuneFixture = fixture.ToJsonString();
+            Click(window, "Preview Intune fixture (offline)");
+            Window? dialog = null;
+            await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Intune import preview")) is not null);
+            return dialog!;
+        }
+
+        static string PreviewText(Window dialog) => dialog.GetVisualDescendants().OfType<TextBox>().Single().Text!;
+
+        static void RequirePreviewOnly(Window dialog)
+        {
+            Require(dialog.GetVisualDescendants().OfType<Button>().All(button => !Equals(button.Content, "Confirm local macOS import")),
+                "Windows preview offered import.");
+            Click(dialog, "Close preview");
+        }
 
         async Task EditReferences(Platform platform, string input)
         {
@@ -501,6 +623,9 @@ internal sealed class FixtureApp : Application
 
     private sealed class ScriptedPicker
     {
+        internal string? IntuneFixture { get; set; }
+        internal Task<Stream?> OpenIntune() => Task.FromResult<Stream?>(
+            IntuneFixture is { } json ? new MemoryStream(Encoding.UTF8.GetBytes(json)) : null);
         internal string? OpenPath { get; set; }
         internal Queue<string?> Destinations { get; set; } = new();
         internal string? FailName { get; set; }
