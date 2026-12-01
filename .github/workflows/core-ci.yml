@@ -63,7 +63,7 @@ jobs:
                 project="tests/DeviceControl.Graph/DeviceControl.Graph.Fixtures.csproj"
                 mode=run ;;
               Intune) project="$library/tests/DeviceControl.Intune.Tests.csproj"; mode=test ;;
-              Intune.Adapters) project="$library/fixtures/Fixtures.csproj"; mode=run ;;
+              Intune.Adapters|Intune.Bridge) project="$library/fixtures/Fixtures.csproj"; mode=run ;;
               *) echo "Unknown fixture suite: $suite" >&2; exit 1 ;;
             esac
 
