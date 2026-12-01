@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.9" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.9" />
+    <ProjectReference Include="../../core/dotnet/DeviceControl.Projects/DeviceControl.Projects.csproj" />
+    <ProjectReference Include="../DeviceControl.Desktop.Hunting/DeviceControl.Desktop.Hunting.csproj" />
+    <ProjectReference Include="../DeviceControl.Desktop.Policies/DeviceControl.Desktop.Policies.csproj" />
+  </ItemGroup>
+</Project>

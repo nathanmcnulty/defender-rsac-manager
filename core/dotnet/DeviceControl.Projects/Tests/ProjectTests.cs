@@ -147,8 +147,8 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Theory]
-    [InlineData("\"version\": 1", "\"version\": 2", typeof(NotSupportedException))]
-    [InlineData("\"version\": 1", "\"version\": 1, \"version\": 1", typeof(JsonException))]
+    [InlineData("\"version\": 2", "\"version\": 3", typeof(NotSupportedException))]
+    [InlineData("\"version\": 2", "\"version\": 2, \"version\": 2", typeof(JsonException))]
     [InlineData("\"platform\": \"windows\"", "\"platform\": \"windows\", \"future\": true", typeof(JsonException))]
     [InlineData("\"platform\": \"windows\",", "", typeof(JsonException))]
     [InlineData("\"platform\": \"windows\"", "\"platform\": \"Windows, MacOS\"", typeof(JsonException))]
@@ -168,6 +168,27 @@ public sealed class ProjectTests : IDisposable
         Assert.Throws<IOException>(() => store.Create(MakeProject()));
         Assert.Equal(edited, File.ReadAllText(store.Path));
         Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
+    }
+
+    [Fact]
+    public void UpgradesVersionOneWithoutLosingInventoryOrMembership()
+    {
+        var store = MakeStore();
+        var original = store.Create(MakeProject()).Project;
+        var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(store.Path))!;
+        legacy["version"] = 1;
+        legacy["project"]!.AsObject().Remove("policies");
+        legacy["project"]!.AsObject().Remove("denyDrafts");
+        File.WriteAllText(store.Path, legacy.ToJsonString());
+
+        var loaded = store.Load();
+        Assert.Equal(original.Inventory.AsEnumerable(), loaded.Project.Inventory.AsEnumerable());
+        Assert.Equal(original.Groups.Select(group => group.Id), loaded.Project.Groups.Select(group => group.Id));
+        Assert.Equal(original.Groups.SelectMany(group => group.MemberIds), loaded.Project.Groups.SelectMany(group => group.MemberIds));
+        Assert.Empty(loaded.Project.Policies);
+        Assert.Empty(loaded.Project.DenyDrafts);
+        store.Save(loaded, loaded.Project with { Name = "Upgraded project" });
+        Assert.Contains("\"version\": 2", File.ReadAllText(store.Path));
     }
 
     [Fact]

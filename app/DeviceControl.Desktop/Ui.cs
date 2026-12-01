@@ -1,0 +1,101 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace DeviceControl.Desktop;
+
+internal static class Ui
+{
+    internal static TextBlock Text(string text, double size = 14, bool bold = false) => new()
+    {
+        Text = text,
+        FontSize = size,
+        FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal,
+        TextWrapping = TextWrapping.Wrap
+    };
+
+    internal static Button Button(string text, Action action)
+    {
+        var button = new Button { Content = text };
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    internal static TextBox Input(string label, string? value = null)
+    {
+        var input = new TextBox { Watermark = label, Text = value };
+        AutomationProperties.SetName(input, label);
+        return input;
+    }
+
+    internal static StackPanel Stack(params Control[] controls) => new StackPanel { Spacing = 10 }.With(controls);
+
+    private static StackPanel With(this StackPanel panel, Control[] controls)
+    {
+        panel.Children.AddRange(controls);
+        return panel;
+    }
+
+    internal static WrapPanel Actions(params Control[] controls)
+    {
+        var panel = new WrapPanel { ItemSpacing = 8, LineSpacing = 6 };
+        panel.Children.AddRange(controls);
+        return panel;
+    }
+
+    internal static void Place(this Grid grid, Control child, int row, int column = 0)
+    {
+        Grid.SetRow(child, row);
+        Grid.SetColumn(child, column);
+        grid.Children.Add(child);
+    }
+
+    internal static Window Dialog(string title, Control content) => new()
+    {
+        Title = title,
+        Content = content,
+        Width = 480,
+        SizeToContent = SizeToContent.Height,
+        CanResize = false,
+        WindowStartupLocation = WindowStartupLocation.CenterOwner
+    };
+
+    internal static Task<bool> Confirm(Window owner, string title, string message, string action)
+    {
+        var panel = Stack(Text(message));
+        panel.Margin = new Thickness(24);
+        var dialog = Dialog(title, panel);
+        var cancel = Button("Cancel", () => dialog.Close(false));
+        cancel.IsCancel = true;
+        panel.Children.Add(Actions(cancel, Button(action, () => dialog.Close(true))));
+        dialog.Opened += (_, _) => cancel.Focus();
+        return dialog.ShowDialog<bool>(owner);
+    }
+
+    internal static Task<string[]?> Edit(Window owner, string title, params (string Label, string? Value)[] fields)
+    {
+        var panel = Stack();
+        panel.Margin = new Thickness(24);
+        var dialog = Dialog(title, panel);
+        var inputs = fields.Select(field => Input(field.Label, field.Value)).ToArray();
+        for (var index = 0; index < fields.Length; index++)
+        {
+            panel.Children.Add(Text(fields[index].Label));
+            panel.Children.Add(inputs[index]);
+        }
+        var cancel = Button("Cancel", () => dialog.Close());
+        cancel.IsCancel = true;
+        var apply = Button("Apply", () => dialog.Close(inputs.Select(input => input.Text?.Trim() ?? "").ToArray()));
+        apply.IsDefault = true;
+        panel.Children.Add(Actions(apply, cancel));
+        dialog.Opened += (_, _) => inputs[0].Focus(NavigationMethod.Tab);
+        return dialog.ShowDialog<string[]?>(owner);
+    }
+
+    internal static string Error(Exception error) => error is DeviceControl.Projects.ProjectValidationException validation
+        ? string.Join(Environment.NewLine, validation.Issues.Take(4).Select(issue => $"{issue.Path}: {issue.Message}"))
+        : error.Message;
+}

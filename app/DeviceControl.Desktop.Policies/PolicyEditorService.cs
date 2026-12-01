@@ -1,0 +1,276 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Xml;
+using System.Xml.Linq;
+using DeviceControl.Formats;
+using DeviceControl.Formats.MacOS;
+using DeviceControl.Formats.Windows;
+
+namespace DeviceControl.Desktop.Policies;
+
+public enum PolicyPlatform { Windows, MacOS }
+public enum PolicyFileFormat { WindowsXmlPair, MacJson, MacMobileConfig }
+public enum PolicyItemKind { Group, Rule }
+
+public sealed record PolicyFile(string Name, string Text);
+public sealed record PolicyItem(PolicyItemKind Kind, int Index, string Id, string Name)
+{
+    public string DisplayName => $"{Kind} · {(string.IsNullOrEmpty(Name) ? "(unnamed)" : Name)} · {Id}";
+}
+
+public sealed record PolicyDetail(PolicyItem Item, bool CanRename, string? Include, string? Exclude, string Payload);
+public sealed record PolicyEdit(string Name, string? Include, string? Exclude);
+public sealed record PolicyReport(PolicyPlatform Platform, PolicyFileFormat? Format, int Groups, int Rules,
+    IReadOnlyList<PolicyDiagnostic> Diagnostics)
+{
+    public bool CanExport => Format.HasValue && Diagnostics.Count == 0;
+}
+
+public interface IPolicyReportSource
+{
+    PolicyReport Report { get; }
+    event EventHandler? ReportChanged;
+}
+
+/// <summary>Local, single-session policy operations. Import and edit replace state only after parsing succeeds.</summary>
+public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReportSource
+{
+    private static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
+    private WindowsPolicy? windows;
+    private MacPolicy? mac;
+    private MacMobileConfig? profile;
+    private PolicyItem[] items = [];
+    public PolicyPlatform Platform { get; } = platform is PolicyPlatform.Windows or PolicyPlatform.MacOS
+        ? platform : throw new ArgumentOutOfRangeException(nameof(platform));
+
+    public PolicyReport Report { get; private set; } = new(platform, null, 0, 0, []);
+    public event EventHandler? ReportChanged;
+
+    public void Import(PolicyFileFormat format, string primary, string? rulesXml = null)
+    {
+        if (format != PolicyFileFormat.WindowsXmlPair && rulesXml is not null)
+            throw new ArgumentException("Only Windows import accepts a second file.", nameof(rulesXml));
+
+        switch (Platform, format)
+        {
+            case (PolicyPlatform.Windows, PolicyFileFormat.WindowsXmlPair):
+                windows = WindowsPolicy.Import(primary, rulesXml ?? throw new ArgumentNullException(nameof(rulesXml)));
+                break;
+            case (PolicyPlatform.MacOS, PolicyFileFormat.MacJson):
+                mac = MacPolicy.Import(primary);
+                profile = null;
+                break;
+            case (PolicyPlatform.MacOS, PolicyFileFormat.MacMobileConfig):
+                profile = MacMobileConfig.Import(primary);
+                mac = profile.Policy;
+                break;
+            default:
+                throw new ArgumentException("The selected file format is unavailable for this platform.", nameof(format));
+        }
+
+        Refresh(format);
+    }
+
+    public IReadOnlyList<PolicyItem> Search(string? query)
+    {
+        var term = query?.Trim() ?? "";
+        return items.Where(item => item.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
+
+    public PolicyDetail Read(PolicyItem item)
+    {
+        RequireCurrent(item);
+        if (windows is not null)
+        {
+            var node = WindowsItem(windows.Snapshot(), item);
+            var names = node.Elements("Name").ToArray();
+            return new(item, names.Length == 0 || names.Length == 1 && PlainText(names[0]),
+                ReadXmlRefs(node, item.Kind, "IncludedIdList"),
+                ReadXmlRefs(node, item.Kind, "ExcludedIdList"), node.ToString());
+        }
+
+        var json = JsonItems(mac!.Snapshot(), item.Kind)[item.Index];
+        var obj = json as JsonObject;
+        return new(item, obj is not null && (!obj.ContainsKey("name") || JsonString(obj["name"]) is not null),
+            ReadJsonRefs(obj, item.Kind, "includeGroups"), ReadJsonRefs(obj, item.Kind, "excludeGroups"),
+            json?.ToJsonString(PrettyJson) ?? "null");
+    }
+
+    public void Apply(PolicyItem item, PolicyEdit edit)
+    {
+        var detail = Read(item);
+        if ((!detail.CanRename && edit.Name != item.Name) ||
+            (detail.Include is null && edit.Include is not null) ||
+            (detail.Exclude is null && edit.Exclude is not null))
+        {
+            throw new InvalidOperationException("The edit would overwrite a field with unsupported content.");
+        }
+
+        if (windows is not null)
+        {
+            windows = windows.Edit((groups, rules) =>
+            {
+                var node = WindowsItem((groups, rules), item);
+                if (edit.Name != item.Name)
+                    node.SetElementValue("Name", edit.Name);
+                WriteXmlRefs(node, "IncludedIdList", detail.Include, edit.Include);
+                WriteXmlRefs(node, "ExcludedIdList", detail.Exclude, edit.Exclude);
+            });
+        }
+        else
+        {
+            void Update(JsonObject snapshot)
+            {
+                if (JsonItems(snapshot, item.Kind)[item.Index] is not JsonObject obj)
+                    return;
+
+                if (edit.Name != item.Name)
+                    obj["name"] = edit.Name;
+                WriteJsonRefs(obj, "includeGroups", detail.Include, edit.Include);
+                WriteJsonRefs(obj, "excludeGroups", detail.Exclude, edit.Exclude);
+            }
+
+            if (profile is not null)
+            {
+                profile = profile.EditPolicy(Update);
+                mac = profile.Policy;
+            }
+            else
+            {
+                mac = mac!.Edit(Update);
+            }
+        }
+
+        Refresh(Report.Format!.Value);
+    }
+
+    public IReadOnlyList<PolicyFile> Export(PolicyFileFormat format, string? profileIdentifier = null,
+        string? profileDisplayName = null)
+    {
+        if (!Report.CanExport)
+            throw new InvalidOperationException("Load a policy and resolve validation issues before exporting.");
+
+        switch (format)
+        {
+            case PolicyFileFormat.WindowsXmlPair when windows is not null:
+                var (groups, rules) = windows.Export();
+                return [new("Groups.xml", groups), new("PolicyRules.xml", rules)];
+            case PolicyFileFormat.MacJson when mac is not null && profile is null:
+                return [new("DeviceControl.json", mac.Export())];
+            case PolicyFileFormat.MacMobileConfig when mac is not null:
+                var output = profile ?? MacMobileConfig.Create(mac,
+                    profileIdentifier ?? "", profileDisplayName ?? "");
+                return [new("DeviceControl.mobileconfig", output.Export())];
+            default:
+                throw new InvalidOperationException("This export format would discard source content or change platforms.");
+        }
+    }
+
+    private void Refresh(PolicyFileFormat format)
+    {
+        if (windows is not null)
+        {
+            var (groups, rules) = windows.Snapshot();
+            items = XmlRows(groups.Root!.Elements("Group"), PolicyItemKind.Group)
+                .Concat(XmlRows(rules.Root!.Elements("PolicyRule"), PolicyItemKind.Rule)).ToArray();
+        }
+        else
+        {
+            var json = mac!.Snapshot();
+            items = JsonRows(json, PolicyItemKind.Group).Concat(JsonRows(json, PolicyItemKind.Rule)).ToArray();
+        }
+
+        var diagnostics = windows?.Validate() ?? mac!.Validate();
+        Report = new(Platform, format, items.Count(item => item.Kind == PolicyItemKind.Group),
+            items.Count(item => item.Kind == PolicyItemKind.Rule), Array.AsReadOnly(diagnostics.ToArray()));
+        ReportChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RequireCurrent(PolicyItem item)
+    {
+        if (!items.Any(current => ReferenceEquals(current, item)))
+            throw new InvalidOperationException("Select an item from the current policy.");
+    }
+
+    private static IEnumerable<PolicyItem> XmlRows(IEnumerable<XElement> nodes, PolicyItemKind kind) =>
+        nodes.Select((node, index) => new PolicyItem(kind, index,
+            (string?)node.Attribute("Id") ?? "", node.Element("Name")?.Value ?? ""));
+
+    private static IEnumerable<PolicyItem> JsonRows(JsonObject policy, PolicyItemKind kind) =>
+        JsonItems(policy, kind).Select((node, index) => new PolicyItem(kind, index,
+            JsonString((node as JsonObject)?["id"]) ?? "", JsonString((node as JsonObject)?["name"]) ?? ""));
+
+    private static JsonArray JsonItems(JsonObject policy, PolicyItemKind kind) =>
+        policy[kind == PolicyItemKind.Group ? "groups" : "rules"] as JsonArray ?? [];
+
+    private static XElement WindowsItem((XDocument Groups, XDocument Rules) documents, PolicyItem item) =>
+        (item.Kind == PolicyItemKind.Group
+            ? documents.Groups.Root!.Elements("Group")
+            : documents.Rules.Root!.Elements("PolicyRule")).ElementAt(item.Index);
+
+    private static bool PlainText(XElement element) =>
+        !element.HasAttributes && element.Nodes().All(node => node is XText and not XCData);
+
+    private static string? ReadXmlRefs(XElement node, PolicyItemKind kind, string field)
+    {
+        if (kind != PolicyItemKind.Rule)
+            return null;
+        var lists = node.Elements(field).ToArray();
+        if (lists.Length == 0)
+            return "";
+        var list = lists[0];
+        if (lists.Length > 1 || list.HasAttributes || list.Nodes().Any(child => child switch
+            {
+                XElement element => element.Name != "GroupId" || !PlainText(element),
+                XText text when text is not XCData => !string.IsNullOrWhiteSpace(text.Value),
+                _ => true
+            }))
+        {
+            return null;
+        }
+
+        return string.Join("\n", list.Elements().Select(element => element.Value.Trim()));
+    }
+
+    private static string? ReadJsonRefs(JsonObject? node, PolicyItemKind kind, string field)
+    {
+        if (kind != PolicyItemKind.Rule || node is null)
+            return null;
+        if (!node.ContainsKey(field))
+            return "";
+        return node[field] is JsonArray array && array.All(value => JsonString(value) is not null)
+            ? string.Join("\n", array.Select(JsonString))
+            : null;
+    }
+
+    private static string? JsonString(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static string[] References(string text) =>
+        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static void WriteXmlRefs(XElement node, string field, string? before, string? after)
+    {
+        if (after is null || after == before)
+            return;
+        var list = node.Element(field);
+        if (list is null)
+        {
+            list = new XElement(field);
+            var anchor = field == "IncludedIdList" ? node.Element("ExcludedIdList") : null;
+            anchor ??= node.Element("Entry");
+            if (anchor is null)
+                node.Add(list);
+            else
+                anchor.AddBeforeSelf(list);
+        }
+
+        list.ReplaceNodes(References(after).Select(id => new XElement("GroupId", id)));
+    }
+
+    private static void WriteJsonRefs(JsonObject node, string field, string? before, string? after)
+    {
+        if (after is not null && after != before)
+            node[field] = new JsonArray(References(after).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
+    }
+}
