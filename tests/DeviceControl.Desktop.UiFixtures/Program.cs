@@ -410,13 +410,23 @@ internal sealed class FixtureApp : Application
     {
         var projectPath = Path.Combine(root, "groups-csv.dcproject");
         var csvPath = Path.Combine(root, "groups-csv.csv");
-        File.WriteAllText(csvPath, """
+        const string inventoryCsv = """"
             asset_serial,product_code,asset_label,vendor_code
             WIN-01,00a1,Windows reader,12ab
             WIN-01,00a1,Duplicate reader,12ab
             BAD-01,00a2,Invalid reader,invalid
-            MAC-01,00a3,Mac reader,12ab
+            "'-M""AC", 00a3 ,"Mác, ""reader""",12ab
             SKIP-01,00a4,Unselected reader,12ab
+            """";
+        File.WriteAllText(csvPath, inventoryCsv, System.Text.Encoding.Unicode);
+        var markedPath = Path.Combine(root, "groups-hunting.csv");
+        File.WriteAllText(markedPath, """
+            asset_serial,product_code," asset_label ",vendor_code," devicecontrolhuntingsource "
+            WIN-01,00a1,Windows reader,12ab,Hunting
+            WIN-01,00a1,Duplicate reader,12ab,Hunting
+            '-ABC,00a2,Escaped serial,12ab,
+            MAC-01,00a3,Mac reader,12ab,Hunting
+            SKIP-01,00a4,Unselected reader,12ab,Hunting
             """);
         var existing = new Peripheral(Guid.Parse("66666666-6666-4666-8666-666666666666"),
             "Existing device", "1234", "5678", "KEEP-01");
@@ -443,6 +453,33 @@ internal sealed class FixtureApp : Application
         List("Workspace navigation").SelectedItem = "Groups";
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         SelectGroup("Windows", windowsGroup);
+        var markedDialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid", markedPath);
+        Require(Status(markedDialog, "Hunting provenance detected") &&
+            Status(markedDialog, "The serial may be spreadsheet-escaped") &&
+            Row(markedDialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsEnabled,
+            "Marked Windows CSV did not preserve the valid row or reject the escaped serial.");
+        Row(markedDialog, "Line 2 · Ready").IsChecked = true;
+        var markedOrigin = Origin(markedDialog);
+        markedOrigin.SelectedItem = "Independent inventory";
+        Require(!ApplyButton(markedDialog).IsEnabled, "Changing origin left a selection ready to apply.");
+        Click(markedDialog, "Preview rows");
+        await WaitFor(() => Status(markedDialog, "The serial may be spreadsheet-escaped"));
+        Require(Status(markedDialog, "3 ready · 1 duplicate · 1 invalid") &&
+            Status(markedDialog, "The serial may be spreadsheet-escaped"),
+            "The independent choice bypassed the marked Windows serial guard.");
+        await Cancel(markedDialog);
+
+        SelectGroup("macOS", macGroup);
+        markedDialog = await Preview("macOS", macGroup, "0 ready · 0 duplicate · 5 invalid", markedPath);
+        Require(Status(markedDialog, "require macOS field validation"), "Marked macOS CSV was not gated.");
+        Origin(markedDialog).SelectedItem = "Independent inventory";
+        Click(markedDialog, "Preview rows");
+        Require(Status(markedDialog, "0 ready · 0 duplicate · 5 invalid") && !ApplyButton(markedDialog).IsEnabled,
+            "The independent choice bypassed the marked macOS gate.");
+        await Cancel(markedDialog);
+        Console.WriteLine("UI_FIXTURE_OK GroupsCsvHuntingProvenance");
+
+        SelectGroup("Windows", windowsGroup);
         var copyPath = Path.Combine(root, "groups-csv-copy.dcproject");
         File.Copy(projectPath, copyPath);
         var pendingCsv = pickers.HoldNextOpen();
@@ -461,7 +498,7 @@ internal sealed class FixtureApp : Application
         SelectGroup("Windows", windowsGroup);
         var pendingProject = pickers.HoldNextOpen();
         Click(window, "_Open project");
-        var staleDialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid");
+        var staleDialog = await Preview("Windows", windowsGroup, "2 ready · 1 duplicate · 2 invalid");
         Row(staleDialog, "Line 2 · Ready").IsChecked = true;
         pendingProject.SetResult(projectPath);
         await WaitFor(() => Status(window, "Opened groups-csv.dcproject"));
@@ -494,7 +531,7 @@ internal sealed class FixtureApp : Application
         var editedBytes = File.ReadAllBytes(projectPath);
 
         pendingCsv.SetResult(csvPath);
-        const string windowsSummary = "3 ready · 1 duplicate · 1 invalid";
+        const string windowsSummary = "2 ready · 1 duplicate · 2 invalid";
         var dialog = await MapPreview("Windows", windowsGroup, windowsSummary);
         Row(dialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
         Require(Row(dialog, "Line 3 · Duplicate").IsEnabled &&
@@ -521,10 +558,15 @@ internal sealed class FixtureApp : Application
         Console.WriteLine("UI_FIXTURE_OK GroupsCsvSameSessionEdits");
 
         SelectGroup("macOS", macGroup);
-        dialog = await Preview("macOS", macGroup, "2 ready · 2 duplicate · 1 invalid");
+        dialog = await Preview("macOS", macGroup, "0 ready · 0 duplicate · 5 invalid");
+        Require(Status(dialog, "require macOS field validation"), "Unclassified macOS CSV was not gated.");
+        Origin(dialog).SelectedItem = "Independent inventory";
+        Click(dialog, "Preview rows");
+        Require(Status(dialog, "2 ready · 2 duplicate · 1 invalid"), "Explicit independent macOS CSV did not preview.");
+        await WaitFor(() => dialog.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
         Require(Status(dialog, "Reuses existing inventory"), "The second preview did not identify existing inventory.");
         Row(dialog, "Line 2 · Duplicate · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
-        Row(dialog, "Line 5 · Ready · Mac reader · 12AB:00A3 · MAC-01").IsChecked = true;
+        Row(dialog, "Line 5 · Ready · Mác, \"reader\" · 12AB:00A3 · '-M\"AC").IsChecked = true;
         await Apply(dialog, "Imported 2 selected CSV rows into Mac destination.");
         Require(Status(window, "Unsaved changes") && editedBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
             "Applying selected rows did not leave the file unchanged until Save.");
@@ -538,10 +580,11 @@ internal sealed class FixtureApp : Application
         SelectGroup("macOS", macGroup);
         var inventory = List("Shared inventory");
         Require(inventory.Items.Cast<Peripheral>().Select(device => device.Name).Order(StringComparer.Ordinal)
-            .SequenceEqual(new[] { "Existing device", "Mac reader", "Windows reader" }),
+            .SequenceEqual(new[] { "Existing device", "Mác, \"reader\"", "Windows reader" }),
             "Reopened inventory lost the existing device or included an invalid, duplicate, or unselected row.");
         var win = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Windows reader");
-        var mac = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Mac reader");
+        var mac = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Mác, \"reader\"");
+        Require(mac.SerialNumber == "'-M\"AC", "The decoded independent CSV serial changed during import.");
         inventory.SelectedItem = win;
         Require(Status(window, $"Memberships · {editedDestinationName} (Windows), Mac destination (macOS)"),
             "The reopened Groups view did not show both memberships for the shared device.");
@@ -582,9 +625,9 @@ internal sealed class FixtureApp : Application
             await WaitFor(() => Status(window, $"Opened {Path.GetFileName(path)}"));
         }
 
-        async Task<CsvWindow> Preview(string platform, PeripheralGroup group, string summary)
+        async Task<CsvWindow> Preview(string platform, PeripheralGroup group, string summary, string? path = null)
         {
-            pickers.OpenPath = csvPath;
+            pickers.OpenPath = path ?? csvPath;
             Click(window, "Import _CSV");
             return await MapPreview(platform, group, summary);
         }
@@ -595,6 +638,7 @@ internal sealed class FixtureApp : Application
             await WaitFor(() => (csv = desktop.Windows.OfType<CsvWindow>().SingleOrDefault()) is not null);
             var preview = csv!;
             Require(Status(preview, $"Destination · {platform} / {group.Name}"), "CSV dialog opened for the wrong group.");
+            Require(Equals(Origin(preview).SelectedItem, "Unclassified"), "CSV origin did not default to Unclassified.");
             Click(preview, "Preview rows");
             Require(Status(preview, "Map the name, vendor ID and product ID"), "Preview did not require header mapping.");
             Map("Name", "asset_label");
@@ -606,7 +650,7 @@ internal sealed class FixtureApp : Application
             await WaitFor(() => preview.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
             Require(!Row(preview, "Line 4 · Invalid").IsEffectivelyEnabled &&
                 preview.GetVisualDescendants().OfType<CheckBox>().All(box => box.IsChecked == false) &&
-                !preview.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Apply selected")).IsEnabled,
+                !ApplyButton(preview).IsEnabled,
                 "An invalid or unselected row could be applied.");
             return preview;
 
@@ -621,6 +665,18 @@ internal sealed class FixtureApp : Application
 
         static CheckBox Row(CsvWindow dialog, string text) => dialog.GetVisualDescendants().OfType<CheckBox>()
             .Single(box => box.Content is TextBlock label && label.Text?.StartsWith(text, StringComparison.Ordinal) == true);
+
+        static ComboBox Origin(CsvWindow dialog) => dialog.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => Avalonia.Automation.AutomationProperties.GetName(box) == "CSV origin");
+
+        static Button ApplyButton(CsvWindow dialog) => dialog.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, "Apply selected"));
+
+        static async Task Cancel(CsvWindow dialog)
+        {
+            Click(dialog, "Cancel");
+            await WaitFor(() => !dialog.IsVisible);
+        }
 
         async Task Apply(CsvWindow dialog, string status)
         {

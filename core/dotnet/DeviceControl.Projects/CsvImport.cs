@@ -10,10 +10,16 @@ public static class CsvImport
     public static ImmutableArray<string> ReadHeaders(TextReader reader)
     {
         using var records = ReadRecords(reader).GetEnumerator();
-        return ReadHeader(records).ToImmutableArray();
+        return ReadHeader(records).Select(header => header.Trim()).ToImmutableArray();
     }
 
-    public static ImportPreview Preview(Project project, TextReader reader, CsvMapping mapping)
+    public static ImportPreview Preview(Project project, TextReader reader, CsvMapping mapping) =>
+        Preview(project, reader, mapping, null);
+
+    // Map a decoded record before inventory validation, retaining its physical start line.
+    public static ImportPreview Preview(Project project, TextReader reader, CsvMapping mapping,
+        Func<long, IReadOnlyList<string>, IReadOnlyList<string>, CsvMapping,
+            (PeripheralCandidate? Candidate, ValidationIssue? Error)>? mapRecord)
     {
         using var records = ReadRecords(reader).GetEnumerator();
         var headers = ReadHeader(records);
@@ -26,6 +32,8 @@ public static class CsvImport
             serial == name || serial == vendor || serial == product)
             throw new ArgumentException("Each mapped field must use a separate CSV column.", nameof(mapping));
 
+        var sourceMapping = new CsvMapping(headers[name], headers[vendor], headers[product],
+            serial is { } column ? headers[column] : null);
         return InventoryImport.Preview(project, Candidates());
 
         IEnumerable<(long Line, PeripheralCandidate? Candidate, ValidationIssue? Error)> Candidates()
@@ -37,6 +45,11 @@ public static class CsvImport
                     yield return (line, null, new("csv", "Malformed CSV record."));
                 else if (fields.Count != headers.Length)
                     yield return (line, null, new("csv", "The field count differs from the header."));
+                else if (mapRecord is not null)
+                {
+                    var (candidate, error) = mapRecord(line, headers, fields, sourceMapping);
+                    yield return (line, candidate, error);
+                }
                 else
                     yield return (line, new(fields[name], fields[vendor], fields[product],
                         serial is { } index ? fields[index] : null), null);
@@ -49,13 +62,13 @@ public static class CsvImport
         if (!records.MoveNext())
             throw new FormatException("A CSV header is required.");
         var headers = records.Current.Fields ?? throw new FormatException("Malformed CSV header.");
-        return headers.Select(header => header.Trim()).ToArray();
+        return headers.ToArray();
     }
 
     private static int ResolveColumn(string[] headers, string header)
     {
         var matches = Enumerable.Range(0, headers.Length)
-            .Where(index => string.Equals(headers[index], header, StringComparison.OrdinalIgnoreCase)).ToArray();
+            .Where(index => string.Equals(headers[index].Trim(), header, StringComparison.OrdinalIgnoreCase)).ToArray();
         return matches.Length == 1 ? matches[0] :
             throw new ArgumentException($"CSV column '{header}' must match exactly one header.");
     }
