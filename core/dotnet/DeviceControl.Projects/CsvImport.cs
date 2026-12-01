@@ -9,7 +9,7 @@ public static class CsvImport
 {
     public static ImmutableArray<string> ReadHeaders(TextReader reader)
     {
-        using var records = ReadRecords(reader).GetEnumerator();
+        using var records = ReadRecords(reader, preserveTerminators: false).GetEnumerator();
         return ReadHeader(records).Select(header => header.Trim()).ToImmutableArray();
     }
 
@@ -21,12 +21,15 @@ public static class CsvImport
         Func<long, IReadOnlyList<string>, IReadOnlyList<string>, CsvMapping,
             (PeripheralCandidate? Candidate, ValidationIssue? Error)>? mapRecord)
     {
-        using var records = ReadRecords(reader).GetEnumerator();
+        using var records = ReadRecords(reader, preserveTerminators: mapRecord is not null).GetEnumerator();
         var headers = ReadHeader(records);
-        var name = ResolveColumn(headers, mapping.Name);
-        var vendor = ResolveColumn(headers, mapping.VendorId);
-        var product = ResolveColumn(headers, mapping.ProductId);
-        int? serial = mapping.SerialNumber is null ? null : ResolveColumn(headers, mapping.SerialNumber);
+        // Mappings use the same header spellings as ReadHeaders.
+        var mappingHeaders = mapRecord is null ? headers : headers.Select(header =>
+            header.Replace("\r\n", "\n").Replace('\r', '\n')).ToArray();
+        var name = ResolveColumn(mappingHeaders, mapping.Name);
+        var vendor = ResolveColumn(mappingHeaders, mapping.VendorId);
+        var product = ResolveColumn(mappingHeaders, mapping.ProductId);
+        int? serial = mapping.SerialNumber is null ? null : ResolveColumn(mappingHeaders, mapping.SerialNumber);
 
         if (name == vendor || name == product || vendor == product ||
             serial == name || serial == vendor || serial == product)
@@ -35,7 +38,7 @@ public static class CsvImport
         if (mapRecord is not null)
         {
             var usedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var header in headers.Select(header => header.Trim()))
+            foreach (var header in mappingHeaders.Select(header => header.Trim()))
                 if (!usedHeaders.Add(header))
                     throw new FormatException($"Duplicate CSV header '{header}'. Provenance preview requires unique headers.");
         }
@@ -83,7 +86,8 @@ public static class CsvImport
 
     private enum FieldState { Start, Unquoted, Quoted, AfterQuote, Invalid }
 
-    private static IEnumerable<(long Line, List<string>? Fields)> ReadRecords(TextReader reader)
+    private static IEnumerable<(long Line, List<string>? Fields)> ReadRecords(
+        TextReader reader, bool preserveTerminators)
     {
         if (reader.Peek() == '\uFEFF')
             reader.Read();
@@ -93,7 +97,7 @@ public static class CsvImport
         var fields = new List<string>();
         var field = new StringBuilder();
         var state = FieldState.Start;
-        while (reader.ReadLine() is { } line)
+        foreach (var (line, terminator) in ReadPhysicalLines(reader))
         {
             lineNumber++;
             if (state != FieldState.Quoted)
@@ -102,9 +106,6 @@ public static class CsvImport
                     continue;
                 recordStart = lineNumber;
             }
-            else
-                field.Append('\n');
-
             foreach (var character in line)
             {
                 if (character == ',' && state != FieldState.Quoted)
@@ -145,7 +146,11 @@ public static class CsvImport
             }
 
             if (state == FieldState.Quoted)
+            {
+                if (terminator.Length > 0)
+                    field.Append(preserveTerminators ? terminator : "\n");
                 continue;
+            }
 
             fields.Add(field.ToString());
             yield return (recordStart, state == FieldState.Invalid ? null : fields);
@@ -156,5 +161,32 @@ public static class CsvImport
 
         if (state == FieldState.Quoted)
             yield return (recordStart, null);
+    }
+
+    private static IEnumerable<(string Line, string Terminator)> ReadPhysicalLines(TextReader reader)
+    {
+        var line = new StringBuilder();
+        for (var value = reader.Read(); value != -1; value = reader.Read())
+        {
+            var character = (char)value;
+            if (character is not ('\r' or '\n'))
+            {
+                line.Append(character);
+                continue;
+            }
+
+            var terminator = character == '\r' ? "\r" : "\n";
+            if (character == '\r' && reader.Peek() == '\n')
+            {
+                reader.Read();
+                terminator = "\r\n";
+            }
+
+            yield return (line.ToString(), terminator);
+            line.Clear();
+        }
+
+        if (line.Length > 0)
+            yield return (line.ToString(), "");
     }
 }
