@@ -1,0 +1,76 @@
+# Device Control Manager administrator guide
+
+The private v1 candidate is the Avalonia portable desktop application. The
+[release gates](release-gates.md) define the evidence required before publication.
+The [candidate validation run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778)
+built commit `224e33873d778e04578096cb3fa6e1a98db04522`.
+
+## Verify and install a portable package
+
+Use the private release or authorized Actions artifact for your platform.
+Choose Windows x64, macOS arm64, or Linux x64. Verify the archive digest against
+its supplied `SHA256SUMS` and the source commit in `manifest.json` before
+extracting. Run `DeviceControl.Desktop.exe` on Windows, the extracted app on
+macOS, or `DeviceControl.Desktop` in a Linux graphical session. Preserve normal
+OS trust and quarantine controls.
+
+Keep project files in a separate user-controlled directory. To replace a
+portable copy of this same package, close the app, retain a backup of the
+project, verify and extract the archive to a fresh directory, and launch that
+copy before removing the old app directory. To remove the validated portable
+package, close it and delete only the extracted app directory. Each hosted runner built its own platform archive and reused that archive
+for the replacement check. See [packaging evidence](../packaging/README.md)
+for the scope of signing, native installers, and cross-version updates.
+
+## Create, edit, and reopen a project
+
+Create or open a `.dcproject` file. Pick Windows or macOS explicitly in each
+workflow. Version 1 projects open in place and upgrade to version 2 when saved.
+Keep a backup before upgrading.
+
+1. In **Groups**, choose a platform group and import CSV. Map Name, Vendor and
+   Product, plus Serial when available. Review invalid and duplicate rows.
+   Select the rows to apply. A selected duplicate reuses the inventory identity
+   and adds group membership once.
+2. In **Policies**, import a Windows Groups and PolicyRules XML pair, macOS
+   JSON, or a macOS mobileconfig for the selected platform. Review references
+   and validation before export. Rule reference fields accept commas or
+   newlines. Confirm that the exported files belong to the same policy revision.
+3. In **Hunting**, use the bundled synthetic presets to practice filtering and
+   exporting results. To create a local deny draft, select Windows, import a
+   Windows policy with an applicable deny rule, and select a deny event.
+   Review the target policy, affected rule, operation, and specific identifier.
+   Confirm the wider match scope before creating the draft. Save and reopen
+   the project to check inventory, policy references, and the local draft.
+
+If paired Windows XML export reports a partial publication, preserve the files
+at both destinations and any backups named in the message. Restore originals
+from backups where they exist. On a first export, there may be a partial output
+and no original to restore. Re-export both files to fresh paths and validate the
+new pair using the [native lab procedure](release-gates.md#native-validation).
+See the [export rollback details](../app/DeviceControl.Desktop/README.md#native-ui-regression-harness)
+for how the app handles occupied destinations.
+The candidate's Hunting presets and Intune bridge use offline fixtures.
+Live Graph authentication, policy enforcement and Intune apply require the
+separate release evidence in the contract.
+
+## Verify an installed copy
+
+Run the [documented packaged smoke](../app/DeviceControl.Desktop/README.md#packaged-smoke)
+in a graphical session, with `DEVICECONTROL_SMOKE_PROJECT_DIR` set to an
+absolute, dedicated external directory. Require these complete stdout lines in
+order, including the final standalone marker, and require exit code 0.
+
+```text
+DESKTOP_SMOKE_OK Groups
+DESKTOP_SMOKE_OK Policies
+DESKTOP_SMOKE_OK Hunting
+DESKTOP_SMOKE_OK CSV
+DESKTOP_SMOKE_OK ProjectReopen
+DESKTOP_SMOKE_OK
+```
+
+After the first successful smoke, record SHA-256 fingerprints for
+`offline-smoke.dcproject` and its sibling `offline-smoke.dcproject.lock`.
+Repeat smoke after portable replacement and compare both fingerprints to that
+baseline. Remove the app directory and compare both fingerprints again.
