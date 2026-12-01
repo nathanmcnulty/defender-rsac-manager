@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import json
 from pathlib import Path
 import platform
+import shutil
 import sys
 import tempfile
 
@@ -12,7 +13,7 @@ from desktop import PLATFORMS, PRODUCT, sha256, verify_lifecycle
 PINS = Path(__file__).with_name("upgrade-pins.json")
 
 
-def verify_artifact(directory, pin, rid):
+def verify_artifact(directory, pin, rid, staging):
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     app = PRODUCT.stem
     extension = ".tar.gz" if rid == "linux-x64" else ".zip"
@@ -39,10 +40,13 @@ def verify_artifact(directory, pin, rid):
         f"{digest}  {archive.name}"
     ]:
         raise RuntimeError(f"{directory}: SHA256SUMS disagrees with the pinned digest")
-    if sha256(archive) != digest or archive.stat().st_size != manifest["archive_size_bytes"]:
+    staging.mkdir()
+    snapshot = staging / archive.name
+    shutil.copyfile(archive, snapshot)
+    if sha256(snapshot) != digest or snapshot.stat().st_size != manifest["archive_size_bytes"]:
         raise RuntimeError(f"{archive}: archive digest or size mismatch")
     payload = manifest["reproducibility"]["payload_file_sha256"]
-    return archive, digest, entry, payload
+    return snapshot, digest, entry, payload
 
 
 def main():
@@ -59,8 +63,6 @@ def main():
         parser.error("Smoke requires the target OS and architecture")
 
     pins = json.loads(PINS.read_text(encoding="utf-8"))
-    earlier, digest, entry, payload = verify_artifact(args.earlier.resolve(), pins["earlier"], args.rid)
-    later, later_digest, _, later_payload = verify_artifact(args.later.resolve(), pins["later"], args.rid)
     receipt = {
         "rid": args.rid,
         "artifacts": {
@@ -70,13 +72,20 @@ def main():
         },
         "lifecycle": None,
     }
-    if not args.verify_only:
-        with (tempfile.TemporaryDirectory(prefix="desktop-upgrade-") as workspace,
-              redirect_stdout(sys.stderr)):
-            receipt["lifecycle"] = verify_lifecycle(
-                earlier, digest, Path(workspace), args.rid, entry, True, payload,
-                replacement=(later, later_digest, later_payload),
-            )
+    with tempfile.TemporaryDirectory(prefix="desktop-upgrade-") as workspace:
+        temp = Path(workspace)
+        earlier, digest, entry, payload = verify_artifact(
+            args.earlier.resolve(), pins["earlier"], args.rid, temp / "earlier-archive"
+        )
+        later, later_digest, _, later_payload = verify_artifact(
+            args.later.resolve(), pins["later"], args.rid, temp / "later-archive"
+        )
+        if not args.verify_only:
+            with redirect_stdout(sys.stderr):
+                receipt["lifecycle"] = verify_lifecycle(
+                    earlier, digest, temp, args.rid, entry, True, payload,
+                    replacement=(later, later_digest, later_payload),
+                )
     print(json.dumps(receipt, indent=2))
 
 

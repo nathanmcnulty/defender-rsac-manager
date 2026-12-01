@@ -36,7 +36,10 @@ extracting. On Linux, run `sha256sum -c SHA256SUMS` from the artifact directory.
 Use locally available artifact directories from private runs 46632867778 and
 46733211210, in that order. Each directory contains the product archive,
 `manifest.json`, and `SHA256SUMS`. The verifier checks them against
-`upgrade-pins.json` and prints a JSON receipt after the checks complete.
+`upgrade-pins.json` and prints a JSON receipt after the checks complete. It
+copies each archive into a separate subdirectory of a private temporary
+workspace, verifies those copies against the pins, and uses those copies for
+native extraction. The workspace is removed when verification finishes.
 
 ```sh
 xvfb-run -a python3 packaging/verify_upgrade.py linux-x64 /path/to/earlier /path/to/later
