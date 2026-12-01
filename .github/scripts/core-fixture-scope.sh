@@ -11,9 +11,14 @@ git diff --name-only --no-renames -z "$base" HEAD > "$changes"
 
 suites=()
 shared=false
+desktop_inputs_changed=false
 while IFS= read -r -d '' path; do
-  if [[ "$path" =~ ^(core/dotnet/|core/|tests/)?(Directory[.]Build[.](props|targets)|Directory[.]Packages[.]props|[Nn]u[Gg]et[.][Cc]onfig|global[.]json)$ ]]; then
-    shared=true
+  if [[ "$path" =~ ^(app/|core/dotnet/|core/|tests/)?(Directory[.]Build[.](props|targets)|Directory[.]Packages[.]props|[Nn]u[Gg]et[.][Cc]onfig|global[.]json)$ ]]; then
+    if [[ "$path" == app/* ]]; then
+      desktop_inputs_changed=true
+    else
+      shared=true
+    fi
     continue
   fi
   case "$path" in
@@ -30,7 +35,16 @@ while IFS= read -r -d '' path; do
       printf 'No fixture suite registered for changed path: %q\n' "$path" >&2
       exit 1 ;;
   esac
+  # Every registered core library is in Desktop's project-reference graph.
+  if [[ "$path" == core/dotnet/* ]]; then
+    desktop_inputs_changed=true
+  fi
 done < "$changes"
+
+if [[ ( "$shared" == true || "$desktop_inputs_changed" == true ) &&
+      -f tests/DeviceControl.Desktop.UiFixtures/DeviceControl.Desktop.UiFixtures.csproj ]]; then
+  suites+=(Desktop)
+fi
 
 if [[ "$shared" == true ]]; then
   for suite in Hunting Projects Formats Graph Intune Intune.Adapters Intune.Bridge; do
@@ -38,9 +52,6 @@ if [[ "$shared" == true ]]; then
       suites+=("$suite")
     fi
   done
-  if [[ -f tests/DeviceControl.Desktop.UiFixtures/DeviceControl.Desktop.UiFixtures.csproj ]]; then
-    suites+=(Desktop)
-  fi
   if (( ${#suites[@]} == 0 )); then
     echo "Shared .NET configuration changed, but no registered core library is present." >&2
     exit 1
