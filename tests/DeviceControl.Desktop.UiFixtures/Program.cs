@@ -11,6 +11,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DeviceControl.Desktop;
+using DeviceControl.Desktop.Hunting;
 using DeviceControl.Desktop.Policies;
 using DeviceControl.Formats.MacOS;
 using DeviceControl.Projects;
@@ -235,6 +236,7 @@ internal sealed class FixtureApp : Application
                 "Legacy newline-separated references failed.");
         }
         Console.WriteLine("UI_FIXTURE_OK LegacyReferenceSeparators");
+        await ExerciseHuntingSource(window, At("non-executable-pwsh.txt"));
 
         async Task EditReferences(Platform platform, string input)
         {
@@ -276,6 +278,40 @@ internal sealed class FixtureApp : Application
 
         void Originals() => Require(File.ReadAllText(groups) == "original groups" && File.ReadAllText(rules) == "original rules",
             "Export changed an original file on cancellation or failure.");
+    }
+
+    private static async Task ExerciseHuntingSource(MainWindow window, string nonExecutable)
+    {
+        window.SelectView(2);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        var hunting = (HuntingEditor)window.ActiveView!;
+        var source = hunting.FindControl<ComboBox>("SourceBox")!;
+        var status = hunting.FindControl<TextBlock>("QueryStatus")!;
+        var results = hunting.FindControl<Grid>("ResultPanel")!;
+        var tenant = hunting.FindControl<TextBox>("TenantBox")!;
+
+        Require(source.SelectedIndex == 0 && !tenant.IsEffectivelyVisible, "Hunting did not default to offline fixtures.");
+        Click(window, "Run query");
+        await WaitFor(() => results.IsVisible && status.Text?.Contains("Embedded discovery fixture") == true);
+
+        source.SelectedIndex = 1;
+        Require(!results.IsVisible && string.IsNullOrEmpty(status.Text), "Opting in retained fixture rows or ran a query.");
+        Click(window, "Run live query");
+        Require(status.Text?.Contains("tenant GUID") == true && !results.IsVisible, "Live Hunting accepted a missing tenant.");
+
+        Require(File.Exists(Path.Combine(AppContext.BaseDirectory, "Invoke-DeviceControlGraph.ps1")),
+            "The shipped Graph helper was not copied to the desktop output.");
+        File.WriteAllText(nonExecutable, "This file is deliberately not an executable.");
+        hunting.FindControl<TextBox>("PowerShellBox")!.Text = nonExecutable;
+        tenant.Text = FirstId;
+        Click(window, "Run live query");
+        await WaitFor(() => status.Text?.Contains("live helper could not start") == true);
+        Require(!results.IsVisible && !status.Text!.Contains(nonExecutable), "Live failure exposed its path or displayed fixture results.");
+
+        source.SelectedIndex = 0;
+        Click(window, "Run query");
+        await WaitFor(() => results.IsVisible && status.Text?.Contains("Embedded discovery fixture") == true);
+        Console.WriteLine("UI_FIXTURE_OK HuntingSource");
     }
 
     private static bool Status(Window window, string text) =>
