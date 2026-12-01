@@ -17,6 +17,7 @@ internal sealed class FixtureTransport : IWindowsIntuneAdapter, IMacIntuneAdapte
     public bool CorruptReadBack { get; set; }
     public Action? BeforeWrite { get; set; }
     public Action? AfterCreate { get; set; }
+    public Action<ResourceKey>? AfterBinding { get; set; }
     public string? LastPrecondition { get; private set; }
 
     public Task<ResourceState> ReadProfileAsync(TenantScope tenant, string id, CancellationToken ct) =>
@@ -59,6 +60,7 @@ internal sealed class FixtureTransport : IWindowsIntuneAdapter, IMacIntuneAdapte
             clone.ScopeTags, ImmutableSortedDictionary<string, string>.Empty, clone.Metadata, "clone-1"));
         created.Add(operationId, [key]);
         AfterCreate?.Invoke();
+        ct.ThrowIfCancellationRequested();
         if (LoseCreateResponse)
             throw new IOException("Synthetic lost response.");
         return Task.FromResult(key.Id);
@@ -78,6 +80,7 @@ internal sealed class FixtureTransport : IWindowsIntuneAdapter, IMacIntuneAdapte
         if (RejectBinding || current.ReusableReferences.GetValueOrDefault(slot) != expectedGroupId)
             throw new IOException("Synthetic binding rejection.");
         States[key] = current with { ReusableReferences = current.ReusableReferences.SetItem(slot, newGroupId) };
+        AfterBinding?.Invoke(new(ResourceKind.WindowsReusableGroup, newGroupId));
         return Task.CompletedTask;
     }
 

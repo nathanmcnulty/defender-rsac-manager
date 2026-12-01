@@ -19,9 +19,9 @@ public sealed class FileOperationJournal(string directory) : IOperationJournal
 
     public async Task<bool> TrySaveAsync(OperationSnapshot operation, CancellationToken ct)
     {
-        Directory.CreateDirectory(directory);
         ct.ThrowIfCancellationRequested();
-        var path = EntryPath(operation.OperationId);
+        using var durableDirectory = new DurableJournalDirectory(directory);
+        var path = Path.Combine(durableDirectory.HandlePath, EntryName(operation.OperationId));
         var claim = Path.ChangeExtension(path, ".claim");
         FileStream claimStream;
         try
@@ -37,7 +37,7 @@ public sealed class FileOperationJournal(string directory) : IOperationJournal
         // encounters an incomplete claim must never treat the ID as reusable.
         await using (claimStream)
             claimStream.Flush(flushToDisk: true);
-        var temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+        var temporary = Path.Combine(durableDirectory.HandlePath, Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             await using (var stream = OpenNew(temporary))
@@ -47,6 +47,7 @@ public sealed class FileOperationJournal(string directory) : IOperationJournal
             }
             ct.ThrowIfCancellationRequested();
             File.Move(temporary, path);
+            durableDirectory.FlushPublication();
             return true;
         }
         finally
@@ -60,7 +61,7 @@ public sealed class FileOperationJournal(string directory) : IOperationJournal
         ct.ThrowIfCancellationRequested();
         try
         {
-            await using var stream = File.OpenRead(EntryPath(operationId));
+            await using var stream = File.OpenRead(Path.Combine(directory, EntryName(operationId)));
             var snapshot = await JsonSerializer.DeserializeAsync<OperationSnapshot>(stream, JsonOptions, ct);
             if (snapshot is null || snapshot.OperationId != operationId)
                 throw new InvalidDataException("Operation journal entry does not match its identity.");
@@ -76,7 +77,7 @@ public sealed class FileOperationJournal(string directory) : IOperationJournal
         }
     }
 
-    private string EntryPath(Guid operationId) => Path.Combine(directory, operationId.ToString("N") + ".json");
+    private static string EntryName(Guid operationId) => operationId.ToString("N") + ".json";
 
     private static FileStream OpenNew(string path)
     {

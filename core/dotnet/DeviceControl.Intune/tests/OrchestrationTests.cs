@@ -11,7 +11,7 @@ public sealed class OrchestrationTests : IDisposable
     private static readonly ResourceKey Mac = new(ResourceKind.MacCustomConfig, "mac-config");
     private static readonly Guid OperationId = Guid.Parse("9485c8c7-95ba-4172-a440-a5b87e869701");
     private readonly FixtureTransport transport = new();
-    private readonly string directory = Path.Combine(Path.GetTempPath(), $"intune-test-{Guid.NewGuid():N}");
+    private readonly string directory = Path.Combine(AppContext.BaseDirectory, $"intune-test-{Guid.NewGuid():N}");
 
     private FileOperationJournal Journal => new(directory);
     private IntuneWriteOrchestrator Service => new(transport, transport, Journal);
@@ -142,6 +142,38 @@ public sealed class OrchestrationTests : IDisposable
         Assert.Equal(Group.Id, transport.States[ProfileA].ReusableReferences["selected"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CloneDriftDuringBindingStopsVerification(bool settingsDrift)
+    {
+        transport.AfterBinding = key =>
+        {
+            var clone = transport.States[key];
+            transport.States[key] = settingsDrift
+                ? clone with { Settings = clone.Settings.SetItem("rule", "unexpected") }
+                : clone with { ScopeTags = clone.ScopeTags.Add("unexpected") };
+        };
+
+        var result = await Service.ApplyAsync(await Service.PreviewAsync(Clone), OperationId);
+        Assert.Equal(ApplyStatus.Stopped, result.Status);
+        Assert.Equal(result.CreatedGroupId, transport.States[ProfileA].ReusableReferences["selected"]);
+        Assert.Equal(["create", "bind"], transport.Writes);
+    }
+
+    [Fact]
+    public async Task CancellationAfterCreateDispatchStopsAndAllowsReadOnlyReconciliation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        transport.AfterCreate = cancellation.Cancel;
+        var preview = await Service.PreviewAsync(Clone);
+
+        Assert.Equal(ApplyStatus.Stopped, (await Service.ApplyAsync(preview, OperationId, cancellation.Token)).Status);
+        Assert.Equal(ApplyStatus.AlreadyRecorded, (await Service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Equal(ReconciliationStatus.VerifiedClone, (await Service.ReconcileCloneAsync(Tenant, OperationId)).Status);
+        Assert.Equal("create", Assert.Single(transport.Writes));
+    }
+
     [Fact]
     public async Task BindingFailureStopsAndMultipleOperationMatchesRemainUnresolved()
     {
@@ -187,6 +219,28 @@ public sealed class OrchestrationTests : IDisposable
     }
 
     [Fact]
+    public async Task StaleNoOpReturnsDriftWithoutWritingOrSnapshotting()
+    {
+        var preview = await Service.PreviewAsync(GroupEdit with { Edits = [new("rule", "original")] });
+        var group = transport.States[Group];
+        transport.States[Group] = group with { Settings = group.Settings.SetItem("rule", "drifted") };
+
+        Assert.Equal(ApplyStatus.Drift, (await Service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Empty(transport.Writes);
+        Assert.Null(await Journal.ReadAsync(OperationId, default));
+    }
+
+    [Fact]
+    public async Task JournalRejectsVolatileFilesystemBeforeMutation()
+    {
+        var service = new IntuneWriteOrchestrator(transport, transport, new FileOperationJournal(Path.Combine("/dev/shm", $"intune-test-{Guid.NewGuid():N}")));
+        var preview = await service.PreviewAsync(Clone);
+        var failure = await Assert.ThrowsAsync<IOException>(() => service.ApplyAsync(preview, OperationId));
+        Assert.Contains("filesystems", failure.Message);
+        Assert.Empty(transport.Writes);
+    }
+
+    [Fact]
     public async Task SnapshotFailurePreventsMutation()
     {
         await File.WriteAllTextAsync(directory, "fixture path conflict");
@@ -210,13 +264,14 @@ public sealed class OrchestrationTests : IDisposable
     {
         var preview = await Service.PreviewAsync(Clone);
         var snapshot = new OperationSnapshot(OperationId, Clone, preview.Before, preview.ReferencingProfiles, preview.Clone);
+        var nested = Path.Combine(directory, "new", "journal");
         var outcomes = await Task.WhenAll(Enumerable.Range(0, 16)
-            .Select(_ => Task.Run(() => Journal.TrySaveAsync(snapshot, default))));
+            .Select(_ => Task.Run(() => new FileOperationJournal(nested).TrySaveAsync(snapshot, default))));
         Assert.Single(outcomes, saved => saved);
-        Assert.Equal(OperationId, (await Journal.ReadAsync(OperationId, default))?.OperationId);
-        Assert.Single(Directory.GetFiles(directory, "*.json"));
-        Assert.Single(Directory.GetFiles(directory, "*.claim"));
-        Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
+        Assert.Equal(OperationId, (await new FileOperationJournal(nested).ReadAsync(OperationId, default))?.OperationId);
+        Assert.Single(Directory.GetFiles(nested, "*.json"));
+        Assert.Single(Directory.GetFiles(nested, "*.claim"));
+        Assert.Empty(Directory.GetFiles(nested, "*.tmp"));
     }
 
     public void Dispose()
