@@ -22,9 +22,10 @@ checking or resubmitting the same operation. Keep journal entries and claims in 
 private local directory because snapshots contain tenant data. Keep the directory and
 its ancestors stable and protected from renames or deletion while using the journal.
 
-The built-in file journal accepts writes on Linux x64 with procfs available and
-ext-family filesystems along the journal path. It flushes file contents and then
-syncs the publication directory and its ancestors before permitting a mutation.
+The built-in file journal accepts writes on Linux x64 with a verified procfs
+descriptor directory and ext-family filesystems along the journal path. It
+flushes file contents, publishes snapshots relative to an open journal directory
+descriptor, and syncs that directory and its ancestors before permitting a mutation.
 Unsupported filesystems and sync errors prevent mutation. This relies on the
 filesystem, mount configuration, and backing storage honoring flushes across host
 failure. The fixture suite verifies application behavior and concurrent claims.

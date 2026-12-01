@@ -8,51 +8,55 @@ namespace DeviceControl.Intune;
 /// Stores before state in a caller-controlled private directory on a local filesystem.
 /// Keep entries for as long as their operation IDs can be presented again.
 /// </summary>
-public sealed class FileOperationJournal(string directory) : IOperationJournal
+public sealed class FileOperationJournal : IOperationJournal
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         Converters = { new OrdinalMapConverter(), new OrdinalSetConverter() }
     };
 
-    private readonly string directory = Path.GetFullPath(directory);
+    private readonly string directory;
+    private readonly string procFdDirectory;
+
+    public FileOperationJournal(string directory) : this(directory, "/proc/self/fd") { }
+
+    internal FileOperationJournal(string directory, string procFdDirectory)
+    {
+        this.directory = Path.GetFullPath(directory);
+        this.procFdDirectory = procFdDirectory;
+    }
 
     public async Task<bool> TrySaveAsync(OperationSnapshot operation, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        using var durableDirectory = new DurableJournalDirectory(directory);
-        var path = Path.Combine(durableDirectory.HandlePath, EntryName(operation.OperationId));
-        var claim = Path.ChangeExtension(path, ".claim");
-        FileStream claimStream;
-        try
-        {
-            claimStream = OpenNew(claim);
-        }
-        catch (IOException) when (File.Exists(claim))
-        {
+        using var durableDirectory = new DurableJournalDirectory(directory, procFdDirectory);
+        var entry = EntryName(operation.OperationId);
+        var claimStream = durableDirectory.TryCreateFile(Path.ChangeExtension(entry, ".claim"));
+        if (claimStream is null)
             return false;
-        }
 
         // Retain the claim even if publishing the snapshot fails. A process that
         // encounters an incomplete claim must never treat the ID as reusable.
         await using (claimStream)
             claimStream.Flush(flushToDisk: true);
-        var temporary = Path.Combine(durableDirectory.HandlePath, Guid.NewGuid().ToString("N") + ".tmp");
+        var temporary = Guid.NewGuid().ToString("N") + ".tmp";
+        var snapshotStream = durableDirectory.TryCreateFile(temporary)
+            ?? throw new IOException("The temporary journal file already exists.");
         try
         {
-            await using (var stream = OpenNew(temporary))
+            await using (snapshotStream)
             {
-                await JsonSerializer.SerializeAsync(stream, operation, JsonOptions, ct);
-                stream.Flush(flushToDisk: true);
+                await JsonSerializer.SerializeAsync(snapshotStream, operation, JsonOptions, ct);
+                snapshotStream.Flush(flushToDisk: true);
             }
             ct.ThrowIfCancellationRequested();
-            File.Move(temporary, path);
+            durableDirectory.Publish(temporary, entry);
             durableDirectory.FlushPublication();
             return true;
         }
         finally
         {
-            File.Delete(temporary);
+            durableDirectory.DeleteTemporary(temporary);
         }
     }
 
@@ -78,20 +82,6 @@ public sealed class FileOperationJournal(string directory) : IOperationJournal
     }
 
     private static string EntryName(Guid operationId) => operationId.ToString("N") + ".json";
-
-    private static FileStream OpenNew(string path)
-    {
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew,
-            Access = FileAccess.Write,
-            Share = FileShare.None,
-            Options = FileOptions.Asynchronous | FileOptions.WriteThrough
-        };
-        if (!OperatingSystem.IsWindows())
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        return new FileStream(path, options);
-    }
 
     private sealed class OrdinalMapConverter : JsonConverter<ImmutableSortedDictionary<string, string>>
     {

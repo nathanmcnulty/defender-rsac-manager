@@ -249,6 +249,29 @@ public sealed class OrchestrationTests : IDisposable
         Assert.Empty(transport.Writes);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingOrOrdinaryProcFdDirectoryPreventsMutation(bool exists)
+    {
+        Directory.CreateDirectory(directory);
+        var procFd = Path.Combine(directory, "proc", "self", "fd");
+        if (exists)
+            Directory.CreateDirectory(procFd);
+
+        var journalPath = Path.Combine(directory, "journal");
+        var journal = new FileOperationJournal(journalPath, procFd);
+        var service = new IntuneWriteOrchestrator(transport, transport, journal);
+        var preview = await service.PreviewAsync(Clone);
+
+        var failure = await Assert.ThrowsAsync<IOException>(() => service.ApplyAsync(preview, OperationId));
+        Assert.Contains("procfs", failure.Message);
+        Assert.Empty(transport.Writes);
+        Assert.False(Directory.Exists(journalPath));
+        if (exists)
+            Assert.Empty(Directory.EnumerateFileSystemEntries(procFd));
+    }
+
     [Fact]
     public async Task IncompleteClaimBlocksCreateAfterRestart()
     {
