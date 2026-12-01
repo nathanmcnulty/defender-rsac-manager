@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.9" />
+    <ProjectReference Include="../../core/dotnet/DeviceControl.Hunting/DeviceControl.Hunting.csproj" />
+    <ProjectReference Include="../../core/dotnet/DeviceControl.Graph/DeviceControl.Graph.csproj" />
+    <ProjectReference Include="../../core/dotnet/DeviceControl.Projects/DeviceControl.Projects.csproj" />
+    <EmbeddedResource Include="../../core/dotnet/DeviceControl.Hunting/tests/Fixtures/*.json"
+                      LogicalName="DeviceControl.Desktop.Hunting.Fixtures.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
