@@ -1,0 +1,10 @@
+[package]
+name = "tauri-desktop-benchmark"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "=2.4.1"
+
+[dependencies]
+tauri = "=2.8.5"

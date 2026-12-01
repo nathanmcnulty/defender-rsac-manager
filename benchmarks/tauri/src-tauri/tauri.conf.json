@@ -1,0 +1,14 @@
+{
+  "productName": "Device Benchmark",
+  "version": "0.1.0",
+  "identifier": "com.rsac.benchmark.tauri",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "title": "Device benchmark", "width": 960, "height": 760 }],
+    "security": { "csp": "default-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": { "active": false }
+}
