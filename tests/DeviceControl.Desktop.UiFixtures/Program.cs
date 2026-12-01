@@ -164,21 +164,47 @@ internal sealed class FixtureApp : Application
         }
         Console.WriteLine("UI_FIXTURE_OK FilesystemIdentity");
 
+        pickers.FailName = Path.GetFileName(groups);
+        await Export("Injected publication failure", groups, rules);
+        Originals();
+        Require(!Backups().Any(), "Failure before the first publication left a backup.");
+        Console.WriteLine("UI_FIXTURE_OK BeforePublicationRollback");
+
         pickers.FailName = Path.GetFileName(rules);
+        await Export("matched the staged file when inspected", groups, rules);
+        Require(pickers.FirstPublicationObserved && File.ReadAllText(rules) == "original rules" &&
+            File.ReadAllText(groups).Contains("<Groups>", StringComparison.Ordinal),
+            "Partial-publication recovery changed the published output or failed to restore the second original.");
+        RecoverGroups(Backups().Single());
+        Console.WriteLine("UI_FIXTURE_OK PairPartialPublication");
+
+        pickers.RemoveFirstOutput = true;
         await Export("Injected second publication failure", groups, rules);
         Originals();
-        Require(pickers.FirstPublicationObserved, "The fault did not occur after the first file was published.");
-        Require(!Directory.EnumerateFiles(root, ".device-control-export-*").Any(), "Successful rollback left export artifacts.");
-        Console.WriteLine("UI_FIXTURE_OK PairRollback");
+        Require(!Backups().Any(), "Restoring two empty destinations left a backup.");
+        pickers.RemoveFirstOutput = false;
+        Console.WriteLine("UI_FIXTURE_OK VacantDestinationRollback");
+
+        pickers.ReplaceFirstOutput = true;
+        await Export("had a different file identity when inspected", groups, rules);
+        var firstBackup = Backups().Single();
+        Require(pickers.FirstPublicationObserved && File.ReadAllBytes(groups).SequenceEqual(ScriptedPicker.ThirdPartyBytes) &&
+            File.ReadAllText(rules) == "original rules", "Rollback modified a third-party replacement or lost the second original.");
+        RecoverGroups(firstBackup);
+        pickers.ReplaceFirstOutput = false;
+        Console.WriteLine("UI_FIXTURE_OK ConcurrentReplacementPreserved");
 
         pickers.BlockRollback = true;
         await Export("Rollback failed", groups, rules);
-        var backup = Directory.EnumerateFiles(root, ".device-control-export-*.bak").Single();
-        Require(Status(window, "Original retained at") && Status(window, Path.GetFileName(backup)) &&
-            File.ReadAllText(backup) == "original rules" &&
-            File.ReadAllText(groups) == "original groups", "Rollback failure did not retain and report the original.");
+        var backups = Backups().ToArray();
+        Require(backups.Length == 2, "Blocked rollback did not retain both originals.");
+        var groupsBackup = backups.Single(path => File.ReadAllText(path) == "original groups");
+        var rulesBackup = backups.Single(path => File.ReadAllText(path) == "original rules");
+        Require(Status(window, "Original retained at") && Status(window, Path.GetFileName(rulesBackup)),
+            "Rollback failure did not report the second original.");
         Directory.Delete(rules);
-        File.Move(backup, rules);
+        File.Move(rulesBackup, rules);
+        RecoverGroups(groupsBackup);
         pickers.FailName = null;
         pickers.BlockRollback = false;
         Console.WriteLine("UI_FIXTURE_OK RollbackFailureReported");
@@ -236,6 +262,16 @@ internal sealed class FixtureApp : Application
             pickers.Destinations = new(paths);
             Click(window, "Export files");
             await WaitFor(() => pickers.Destinations.Count == 0 && Status(window, expected));
+        }
+
+        IEnumerable<string> Backups() => Directory.EnumerateFiles(root, ".device-control-export-*.bak");
+
+        void RecoverGroups(string backup)
+        {
+            Require(Status(window, "Original retained at") && Status(window, Path.GetFileName(backup)) &&
+                File.ReadAllText(backup) == "original groups", "Rollback did not retain and report the original groups file.");
+            File.Move(backup, groups, overwrite: true);
+            Originals();
         }
 
         void Originals() => Require(File.ReadAllText(groups) == "original groups" && File.ReadAllText(rules) == "original rules",
@@ -302,16 +338,31 @@ internal sealed class FixtureApp : Application
         internal Queue<string?> Destinations { get; set; } = new();
         internal string? FailName { get; set; }
         internal bool BlockRollback { get; set; }
+        internal bool ReplaceFirstOutput { get; set; }
+        internal bool RemoveFirstOutput { get; set; }
+        internal static readonly byte[] ThirdPartyBytes = [0x33, 0x00, 0x80, 0xFF];
         internal bool FirstPublicationObserved { get; private set; }
 
         internal void Move(string source, string destination)
         {
             if (Path.GetFileName(destination) != FailName)
             {
-                File.Move(source, destination);
+                ExportFileMove.ToVacantPath(source, destination);
                 return;
             }
-            FirstPublicationObserved = File.ReadAllText(Path.Combine(Path.GetDirectoryName(destination)!, "Groups.xml")).Contains("<Groups>", StringComparison.Ordinal);
+            if (FailName == "Groups.xml")
+                throw new IOException("Injected publication failure before the first output.");
+            var directory = Path.GetDirectoryName(destination)!;
+            var firstOutput = Path.Combine(directory, "Groups.xml");
+            FirstPublicationObserved = File.ReadAllText(firstOutput).Contains("<Groups>", StringComparison.Ordinal);
+            if (ReplaceFirstOutput)
+            {
+                var replacement = Path.Combine(directory, "third-party.xml");
+                File.WriteAllBytes(replacement, ThirdPartyBytes);
+                File.Move(replacement, firstOutput, overwrite: true);
+            }
+            if (RemoveFirstOutput)
+                File.Delete(firstOutput);
             if (BlockRollback)
                 Directory.CreateDirectory(destination);
             throw new IOException("Injected second publication failure.");

@@ -30,7 +30,7 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
             foreach (var entry in entries)
                 entry.Stage();
             foreach (var entry in entries)
-                entry.Publish(publish ?? File.Move);
+                entry.Publish(publish ?? ExportFileMove.ToVacantPath);
         }
         catch (Exception error)
         {
@@ -41,7 +41,7 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
         finally
         {
             foreach (var entry in entries)
-                entry.CleanUp(cleanupFailures);
+                entry.CleanUp(failure is null, cleanupFailures);
         }
 
         if (failure is not null || cleanupFailures.Count > 0)
@@ -87,7 +87,7 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
         private bool staged;
         private bool backedUp;
         private bool published;
-        private bool keepBackup;
+        private ExportFileIdentity? stagedIdentity;
 
         internal void Stage()
         {
@@ -99,20 +99,26 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
             };
             if (!OperatingSystem.IsWindows())
                 options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            using var stream = new FileStream(temporary, options);
-            staged = true;
-            stream.Write(Encoding.UTF8.GetBytes(text));
-            stream.Flush(flushToDisk: true);
+            using (var stream = new FileStream(temporary, options))
+            {
+                staged = true;
+                stream.Write(Encoding.UTF8.GetBytes(text));
+                stream.Flush(flushToDisk: true);
+            }
+            stagedIdentity = ExportFileIdentity.Read(temporary)
+                ?? throw new IOException($"Cannot verify staged export file '{temporary}'.");
         }
 
         internal void Publish(Action<string, string> move)
         {
+            if (ExportFileIdentity.Read(temporary) != stagedIdentity)
+                throw new IOException($"Staged export file changed before publication: '{temporary}'.");
             if (ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(Path)!, directory: true) != directory ||
                 ExportFileIdentity.Read(Path) != original)
                 throw new IOException($"Export destination changed after selection: '{Path}'.");
             if (original is not null)
             {
-                File.Move(Path, backup);
+                ExportFileMove.ToVacantPath(Path, backup);
                 backedUp = true;
             }
             move(temporary, Path);
@@ -122,29 +128,50 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
 
         internal void Rollback(List<string> errors)
         {
+            if (backedUp)
+            {
+                try
+                {
+                    if (ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(Path)!, directory: true) != directory)
+                        throw new IOException("The destination directory changed.");
+                    // A no-overwrite move can restore an empty destination. Never delete an occupant:
+                    // even a matching identity would not make a subsequent path-based delete conditional.
+                    ExportFileMove.ToVacantPath(backup, Path);
+                    backedUp = false;
+                    return;
+                }
+                catch (Exception error)
+                {
+                    errors.Add($"Rollback failed for '{Path}'. {error.Message} Original retained at '{backup}'.");
+                }
+            }
+
+            if (published)
+                errors.Add(PublicationRecovery());
+        }
+
+        private string PublicationRecovery()
+        {
+            string observation;
             try
             {
-                if (published)
-                    File.Delete(Path);
-                if (backedUp)
-                {
-                    File.Move(backup, Path);
-                    backedUp = false;
-                }
+                var current = ExportFileIdentity.Read(Path);
+                observation = current is null ? "The destination was empty when inspected."
+                    : current == stagedIdentity ? "The destination matched the staged file when inspected."
+                    : "The destination had a different file identity when inspected.";
             }
             catch (Exception error)
             {
-                keepBackup = backedUp;
-                var recovery = keepBackup ? $" Original retained at '{backup}'." : "";
-                errors.Add($"Rollback failed for '{Path}'. {error.Message}{recovery}");
+                observation = $"The destination identity could not be inspected. {error.Message}";
             }
+            return $"Published destination '{Path}' was left untouched by rollback. {observation}";
         }
 
-        internal void CleanUp(List<string> errors)
+        internal void CleanUp(bool exportSucceeded, List<string> errors)
         {
             if (staged)
                 Delete(temporary);
-            if (backedUp && !keepBackup)
+            if (backedUp && exportSucceeded)
                 Delete(backup);
 
             void Delete(string artifact)
