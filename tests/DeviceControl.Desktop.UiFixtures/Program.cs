@@ -14,6 +14,7 @@ using DeviceControl.Desktop;
 using DeviceControl.Desktop.Hunting;
 using DeviceControl.Desktop.Policies;
 using DeviceControl.Formats.MacOS;
+using DeviceControl.Hunting;
 using DeviceControl.Projects;
 
 internal sealed class FixtureApp : Application
@@ -237,6 +238,7 @@ internal sealed class FixtureApp : Application
         }
         Console.WriteLine("UI_FIXTURE_OK LegacyReferenceSeparators");
         await ExerciseHuntingSource(window, At("non-executable-pwsh.txt"));
+        await ExerciseHuntingQueryContext(window);
 
         async Task EditReferences(Platform platform, string input)
         {
@@ -312,6 +314,105 @@ internal sealed class FixtureApp : Application
         Click(window, "Run query");
         await WaitFor(() => results.IsVisible && status.Text?.Contains("Embedded discovery fixture") == true);
         Console.WriteLine("UI_FIXTURE_OK HuntingSource");
+    }
+
+    private static async Task ExerciseHuntingQueryContext(Window owner)
+    {
+        var saves = 0;
+        var editor = new HuntingEditor(new()
+        {
+            GetDraftTargets = () => [new("Fixture policy", new("project", "policy", DevicePlatform.Windows),
+                [new("rule", "Block media")])],
+            SaveDraftAsync = (_, _) =>
+            {
+                saves++;
+                return Task.CompletedTask;
+            },
+            PreviewCandidatesAsync = (_, _) => Task.FromResult(new CandidatePreviewResult(ImportStatus.Ready, []))
+        });
+        var window = new Window { Content = editor, Width = 1040, Height = 800 };
+        window.Show(owner);
+        try
+        {
+            T Find<T>(string name) where T : Control => editor.FindControl<T>(name)!;
+            var query = Find<TextBox>("QueryBox");
+            var interval = Find<TextBox>("IntervalBox");
+            var run = Find<Button>("RunButton");
+            var results = Find<Grid>("ResultPanel");
+            var rows = Find<ListBox>("RowsBox");
+            var filter = Find<TextBox>("FilterText");
+            var filterColumn = Find<ComboBox>("FilterColumn");
+            var confirm = Find<CheckBox>("ConfirmBox");
+            var csv = Find<Button>("CsvButton");
+            var save = Find<Button>("SaveDraftButton");
+            var candidate = Find<Button>("CandidateButton");
+            var review = Find<Button>("DraftPreviewButton");
+            var target = Find<ComboBox>("TargetBox");
+            var rule = Find<ComboBox>("RuleBox");
+            var candidateStatus = Find<TextBlock>("CandidateStatus");
+            const string preset = "Policy impact preset";
+            (string Input, Action Edit, bool Confirm)[] changes =
+            [
+                ("KQL", () => query.Text += "\n// changed", false),
+                ("interval", () => interval.Text = "P2D", true),
+                ("current preset", () => Click(window, preset), true)
+            ];
+            foreach (var (input, edit, shouldConfirm) in changes)
+            {
+                Click(window, preset);
+                Click(window, "Run query");
+                await WaitFor(() => results.IsVisible && run.IsEnabled);
+
+                filterColumn.SelectedItem = "DeviceName";
+                filter.Text = "formula";
+                await WaitFor(() => rows.ItemCount == 1);
+                rows.SelectedIndex = 0;
+                Require(csv.IsEnabled == window.StorageProvider.CanSave, "CSV availability did not match the native provider.");
+                Find<ComboBox>("PlatformBox").SelectedItem = Platform.Windows;
+                Click(window, "Preview inventory candidate");
+                Require(candidateStatus.Text?.Contains("Ready") == true, "The fixture candidate preview did not complete.");
+                Click(window, "Load local targets");
+                target.SelectedIndex = 0;
+                rule.SelectedIndex = 0;
+                Find<ComboBox>("OperationBox").SelectedItem = DeniedOperation.Write;
+                Click(window, "Review draft");
+                Require(confirm.IsEnabled && !string.IsNullOrEmpty(Find<TextBox>("DraftReview").Text),
+                    "The embedded deny event did not produce a real draft preview.");
+                confirm.IsChecked = shouldConfirm;
+                Require(save.IsEnabled == shouldConfirm, "Draft confirmation did not control saving.");
+
+                query.Text = query.Text;
+                interval.Text = interval.Text;
+                Require(results.IsVisible && confirm.IsEnabled && save.IsEnabled == shouldConfirm,
+                    "Assigning the same input text invalidated the current query.");
+
+                edit();
+                Require(!results.IsVisible && rows.ItemCount == 0 && rows.SelectedItem is null &&
+                    filterColumn.ItemCount == 0 && filterColumn.SelectedItem is null && string.IsNullOrEmpty(filter.Text),
+                    $"{input} retained result, row, or filter ownership.");
+                Require(!csv.IsEnabled && !candidate.IsEnabled && !review.IsEnabled && !save.IsEnabled &&
+                    !confirm.IsEnabled && confirm.IsChecked == false && target.ItemCount == 0 && rule.ItemCount == 0,
+                    $"{input} retained row actions or a draft.");
+                Require(new[] { "QueryStatus", "CoverageText", "PageText", "ExportStatus", "CandidateStatus", "DraftStatus" }
+                    .All(name => string.IsNullOrEmpty(Find<TextBlock>(name).Text)) &&
+                    string.IsNullOrEmpty(Find<TextBox>("DraftReview").Text) &&
+                    string.IsNullOrEmpty(Find<TextBox>("RowDetails").Text) && saves == 0,
+                    $"{input} retained action status or row details, or saved a draft.");
+            }
+
+            Click(window, "Run query");
+            Require(!query.IsEnabled && !interval.IsEnabled && Find<Button>("CancelButton").IsEnabled,
+                "Running a query did not disable inputs and enable cancellation.");
+            query.Text += "\n// changed while running";
+            await WaitFor(() => run.IsEnabled);
+            Require(!results.IsVisible && string.IsNullOrEmpty(Find<TextBlock>("QueryStatus").Text),
+                "A superseded query published results or status after its context changed.");
+            Console.WriteLine("UI_FIXTURE_OK HuntingQueryContext");
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private static bool Status(Window window, string text) =>

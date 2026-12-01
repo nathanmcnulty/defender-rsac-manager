@@ -13,6 +13,8 @@ public partial class HuntingEditor : UserControl
     private readonly HuntingEditorOptions options;
     private readonly GraphHuntingClient fixtures = HuntingQueries.Fixtures();
     private CancellationTokenSource? operation;
+    private bool operationCanCancel;
+    private int queryRevision;
     private HuntingResult? result;
     private HuntingRow[] filtered = [];
     private DenyDraftPreview? draft;
@@ -36,10 +38,14 @@ public partial class HuntingEditor : UserControl
             FixtureHelp.IsVisible = !IsLive;
             LiveInputs.IsVisible = IsLive;
             RunButton.Content = IsLive ? "Run live query" : "Run query";
-            ClearQuery();
+            InvalidateQuery();
         };
-        TenantBox.TextChanged += (_, _) => ClearQuery();
-        PowerShellBox.TextChanged += (_, _) => ClearQuery();
+        foreach (var input in new[] { QueryBox, IntervalBox, TenantBox, PowerShellBox })
+            input.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == TextBox.TextProperty)
+                    InvalidateQuery();
+            };
         DiscoveryButton.Click += (_, _) => SetPreset(HuntingPresets.Discovery);
         ImpactButton.Click += (_, _) => SetPreset(HuntingPresets.PolicyImpact);
         RunButton.Click += async (_, _) => await RunQueryAsync();
@@ -66,7 +72,6 @@ public partial class HuntingEditor : UserControl
         DetachedFromVisualTree += (_, _) => operation?.Cancel();
 
         SetPreset(HuntingPresets.Discovery);
-        ClearResult();
     }
 
     public void ResetProjectContext()
@@ -81,12 +86,18 @@ public partial class HuntingEditor : UserControl
     {
         QueryBox.Text = preset.Query;
         IntervalBox.Text = preset.Timespan;
+        InvalidateQuery();
     }
 
     private void ClearResult()
     {
         result = null;
         filtered = [];
+        page = 0;
+        PageText.Text = "";
+        FilterColumn.ItemsSource = null;
+        FilterText.Text = "";
+        RowsBox.SelectedIndex = -1;
         RowsBox.ItemsSource = null;
         RowDetails.Text = "";
         CoverageText.Text = "";
@@ -99,8 +110,11 @@ public partial class HuntingEditor : UserControl
         UpdateActions();
     }
 
-    private void ClearQuery()
+    private void InvalidateQuery()
     {
+        queryRevision++;
+        if (operationCanCancel)
+            operation?.Cancel();
         QueryStatus.Text = "";
         ClearResult();
     }
@@ -110,6 +124,7 @@ public partial class HuntingEditor : UserControl
         if (operation is not null)
             return;
 
+        var revision = queryRevision;
         ClearResult();
         HuntingQuery query;
         try
@@ -164,6 +179,8 @@ public partial class HuntingEditor : UserControl
         {
             var response = await Task.Run(() => client.RunAsync(query, token), token);
             token.ThrowIfCancellationRequested();
+            if (revision != queryRevision)
+                return;
             result = response;
             var requestId = response.Source.RequestId is { Length: > 0 } id ? $" · Request {id}" : "";
             QueryStatus.Text = $"{response.Source.Name} · {response.Coverage.ReturnedRows:N0} returned{requestId}";
@@ -242,6 +259,7 @@ public partial class HuntingEditor : UserControl
             return;
         }
 
+        var revision = queryRevision;
         await PerformAsync(ExportStatus, "CSV export failed.", async token =>
         {
             using var file = await storage.SaveFilePickerAsync(new()
@@ -251,6 +269,8 @@ public partial class HuntingEditor : UserControl
                 DefaultExtension = "csv",
                 FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }]
             });
+            if (revision != queryRevision)
+                return;
             if (file is null)
             {
                 ExportStatus.Text = "CSV export canceled.";
@@ -266,7 +286,8 @@ public partial class HuntingEditor : UserControl
                 await using var writer = new StreamWriter(stream);
                 current.WriteCsv(writer, filters);
             }, token);
-            ExportStatus.Text = "Filtered rows exported.";
+            if (revision == queryRevision)
+                ExportStatus.Text = "Filtered rows exported.";
         }, canCancel: false);
     }
 
@@ -339,9 +360,12 @@ public partial class HuntingEditor : UserControl
     {
         if (draft is not { } preview || ConfirmBox.IsChecked != true || options.SaveDraftAsync is not { } save)
             return;
+        var revision = queryRevision;
         await PerformAsync(DraftStatus, "The local draft could not be saved.", async token =>
         {
             await save(preview.Confirm(true), token);
+            if (revision != queryRevision)
+                return;
             ResetDraft();
             DraftStatus.Text = "Draft added. Save the project to keep it.";
         }, canCancel: false);
@@ -380,11 +404,17 @@ public partial class HuntingEditor : UserControl
         if (operation is not null)
             return;
         using var cancellation = new CancellationTokenSource();
+        var revision = queryRevision;
         operation = cancellation;
-        UpdateActions(canCancel);
+        operationCanCancel = canCancel;
+        UpdateActions();
         try
         {
             await work(cancellation.Token);
+        }
+        catch (Exception) when (revision != queryRevision)
+        {
+            // The operation's status belongs to the previous query context.
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -409,17 +439,18 @@ public partial class HuntingEditor : UserControl
         finally
         {
             operation = null;
+            operationCanCancel = false;
             UpdateActions();
         }
     }
 
-    private void UpdateActions(bool canCancel = true)
+    private void UpdateActions()
     {
         var ready = operation is null;
         SourceBox.IsEnabled = TenantBox.IsEnabled = PowerShellBox.IsEnabled = ready;
         DiscoveryButton.IsEnabled = ImpactButton.IsEnabled =
             QueryBox.IsEnabled = IntervalBox.IsEnabled = RunButton.IsEnabled = ready;
-        CancelButton.IsEnabled = !ready && canCancel;
+        CancelButton.IsEnabled = !ready && operationCanCancel;
         ResultPanel.IsVisible = result is not null;
         FilterColumn.IsEnabled = FilterText.IsEnabled = RowsBox.IsEnabled = ready;
         CsvButton.IsEnabled = ready && result is not null && TopLevel.GetTopLevel(this)?.StorageProvider.CanSave == true;
