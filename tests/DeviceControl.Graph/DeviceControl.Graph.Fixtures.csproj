@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../core/dotnet/DeviceControl.Graph/DeviceControl.Graph.csproj" />
+    <None Update="Fixture Graph Helper.ps1;pages.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
