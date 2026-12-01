@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DeviceControl.Graph;
 using DeviceControl.Intune;
 using DeviceControl.Intune.Adapters;
 using DeviceControl.Intune.Bridge;
@@ -235,6 +236,73 @@ Check(snapshot?.Before.Tenant == tenant && snapshot.Before.Assignments.SequenceE
     observed.Settings[IntuneBridge.MacPolicyKey] == preview.SafetyPreview.Diff.Single().After &&
     (await restarted.ApplyAsync(preview.SafetyPreview, uncertain)).Status == ApplyStatus.AlreadyRecorded &&
     transport.Patches == 3, "read-only inspection and repeat operation ID never replay the uncertain PATCH");
+
+var graphTenant = Guid.Parse("6d5d0d74-682d-4f81-98f0-9f158bdce631");
+var scope = new TenantScope(graphTenant.ToString("D"));
+var typed = new FixtureDelegatedGraph(graphTenant)
+{
+    [GraphOperation.ReadWindowsReusableGroup, groupId] = group,
+    [GraphOperation.ListReferencingProfiles, groupId] = FixtureGraph.Json("""{"value":[{"id":"p1"},{"id":"p2"}]}"""),
+    [GraphOperation.ReadWindowsProfile, "p1"] = transport[profileEndpoint],
+    [GraphOperation.ReadWindowsProfile, "p2"] = transport[Windows.Profile("p2")],
+    [GraphOperation.ReadWindowsProfileSettings, "p1"] = transport[profileSettings],
+    [GraphOperation.ReadWindowsProfileSettings, "p2"] = transport[Windows.ProfileSettings("p2").Endpoint],
+    [GraphOperation.ReadWindowsProfileAssignments, "p1"] = assignments,
+    [GraphOperation.ReadWindowsProfileAssignments, "p2"] = transport[Windows.ProfileAssignments("p2").Endpoint],
+    [GraphOperation.ReadMacCustomConfiguration, macId] = original,
+    [GraphOperation.ReadMacCustomConfigurationAssignments, macId] = validMacAssignments
+};
+var reader = new DelegatedIntuneReader(scope, typed);
+var delegatedBridge = new IntuneBridge(scope, reader.GetAsync);
+var delegatedImpact = (await delegatedBridge.ImportImpactAsync(scope, groupId)).Data;
+Check(delegatedImpact.ReferencingProfiles.Count == 2 &&
+    delegatedImpact.ReferencingProfiles[0].Resource.GetProperty("metadata").GetRawText() ==
+        transport[profileEndpoint].GetProperty("metadata").GetRawText() &&
+    delegatedImpact.ReferencingProfiles[0].Settings[0].GetRawText() ==
+        transport[profileSettings].GetProperty("value")[0].GetRawText() &&
+    delegatedImpact.ReferencingProfiles[0].Assignments[0].GetRawText() ==
+        assignments.GetProperty("value")[0].GetRawText(),
+    "delegated Windows impact consumes the complete helper envelope and retains opaque fields");
+Check((await delegatedBridge.ImportMacAsync(scope, macId)).Data.Payload.SequenceEqual(payload),
+    "delegated macOS read retains the source payload bytes");
+var delegatedMac = await delegatedBridge.ReadCustomConfigAsync(scope, macId, ct);
+Check(delegatedMac.ScopeTags.SetEquals(["t1", "t2"]) &&
+    delegatedMac.Assignments["excluded"].Contains("exclusion-filter", StringComparison.Ordinal),
+    "delegated macOS state retains scope tags and filtered exclusion assignments");
+
+var typedReads = typed.Reads;
+await Reject<InvalidOperationException>(() => reader.GetAsync(otherTenant, macEndpoint, ct),
+    "delegated reader rejects tenant mismatch before transport");
+await Reject<ArgumentException>(() => Task.FromResult(new DelegatedIntuneReader(tenant, typed)),
+    "delegated reader requires an explicit tenant GUID");
+await Reject<OperationCanceledException>(() => reader.GetAsync(scope, macEndpoint, new CancellationToken(true)),
+    "delegated reader rejects cancellation before transport");
+foreach (var endpoint in new[]
+{
+    next, Windows.Definitions.Endpoint, Windows.Profile("p.1"), new Uri(profileEndpoint + "#"),
+    new Uri(profileEndpoint + "/"), new Uri(profileEndpoint.AbsoluteUri.Replace("/p1", "/./p1")),
+    new Uri(profileEndpoint.AbsoluteUri.Replace("/p1", "/%701")),
+    new Uri(profileEndpoint.AbsoluteUri.Replace("graph.microsoft.com", "graph.microsoft.com:443")),
+    new Uri(profileEndpoint.AbsoluteUri.Replace("graph.microsoft.com", "graph.microsoft.com.example")),
+    new Uri(profileEndpoint.AbsoluteUri.Replace("graph.microsoft.com", "user@graph.microsoft.com"))
+})
+    await Reject<ArgumentException>(() => reader.GetAsync(scope, endpoint, ct), "delegated reader rejects an unlisted URI");
+
+await Reject<NotSupportedException>(() => delegatedBridge.UpdateCustomConfigSettingsAsync(scope, macId, [], null, ct),
+    "delegated bridge still blocks macOS updates");
+await Reject<NotSupportedException>(() => delegatedBridge.UpdateReusableGroupSettingsAsync(scope, groupId, [], null, ct),
+    "delegated bridge still blocks Windows updates");
+Check(typed.Reads == typedReads, "rejected delegated operations made zero transport calls");
+
+typed[GraphOperation.ListReferencingProfiles, groupId] = transport[references];
+await Reject<InvalidDataException>(() => delegatedBridge.ImportImpactAsync(scope, groupId),
+    "delegated reader rejects an unconsumed continuation");
+typed[GraphOperation.ListReferencingProfiles, groupId] = FixtureGraph.Json("""{"value":[{"id":"p1"}]}""");
+await Reject<InvalidDataException>(() => delegatedBridge.ImportImpactAsync(scope, groupId),
+    "delegated impact verifies the relationship count after helper pagination");
+typed[GraphOperation.ReadMacCustomConfigurationAssignments, macId] = FixtureGraph.Json("""{"value":null}""");
+await Reject<InvalidDataException>(() => delegatedBridge.ImportMacAsync(scope, macId),
+    "delegated reader requires a collection envelope with rows");
 
 static ImmutableSortedDictionary<string, string>? FixtureSlots(WindowsProfile profile)
 {
