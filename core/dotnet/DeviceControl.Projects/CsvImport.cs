@@ -17,6 +17,7 @@ public static class CsvImport
         Preview(project, reader, mapping, null);
 
     // Map a decoded record with unambiguous source headers, retaining its physical start line.
+    // A non-null callback requires a reader that supports Read() and Peek() so quoted line endings can be preserved.
     public static ImportPreview Preview(Project project, TextReader reader, CsvMapping mapping,
         Func<long, IReadOnlyList<string>, IReadOnlyList<string>, CsvMapping,
             (PeripheralCandidate? Candidate, ValidationIssue? Error)>? mapRecord)
@@ -89,17 +90,16 @@ public static class CsvImport
     private static IEnumerable<(long Line, List<string>? Fields)> ReadRecords(
         TextReader reader, bool preserveTerminators)
     {
-        if (reader.Peek() == '\uFEFF')
-            reader.Read();
-
+        var lines = preserveTerminators ? ReadPhysicalLines(reader) : ReadNormalizedLines(reader);
         long lineNumber = 0;
         long recordStart = 0;
         var fields = new List<string>();
         var field = new StringBuilder();
         var state = FieldState.Start;
-        foreach (var (line, terminator) in ReadPhysicalLines(reader))
+        foreach (var (physicalLine, terminator) in lines)
         {
             lineNumber++;
+            var line = lineNumber == 1 && physicalLine.StartsWith('\uFEFF') ? physicalLine[1..] : physicalLine;
             if (state != FieldState.Quoted)
             {
                 if (string.IsNullOrWhiteSpace(line))
@@ -147,8 +147,7 @@ public static class CsvImport
 
             if (state == FieldState.Quoted)
             {
-                if (terminator.Length > 0)
-                    field.Append(preserveTerminators ? terminator : "\n");
+                field.Append(terminator);
                 continue;
             }
 
@@ -161,6 +160,12 @@ public static class CsvImport
 
         if (state == FieldState.Quoted)
             yield return (recordStart, null);
+    }
+
+    private static IEnumerable<(string Line, string Terminator)> ReadNormalizedLines(TextReader reader)
+    {
+        while (reader.ReadLine() is { } line)
+            yield return (line, "\n");
     }
 
     private static IEnumerable<(string Line, string Terminator)> ReadPhysicalLines(TextReader reader)
