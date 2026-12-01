@@ -50,9 +50,25 @@ and no original to restore. Re-export both files to fresh paths and validate the
 new pair using the [native lab procedure](release-gates.md#native-validation).
 See the [export rollback details](../app/DeviceControl.Desktop/README.md#native-ui-regression-harness)
 for how the app handles occupied destinations.
-The candidate's Hunting presets and Intune bridge use offline fixtures.
-Live Graph authentication, policy enforcement and Intune apply require the
-separate release evidence in the contract.
+
+## Opt in to live Hunting
+
+Hunting opens with **Embedded fixtures (offline)** selected. Use the unchanged
+Discovery or Policy impact preset to work with synthetic data.
+
+1. In **Hunting**, select **Live Microsoft Graph (read-only)**.
+2. Enter the intended tenant's non-empty, hyphenated GUID. Enter the absolute
+   path to a trusted PowerShell 7 or later (`pwsh`) executable. That executable
+   must be able to load `Microsoft.Graph.Authentication` 2.37.0 or later.
+3. Review the KQL and interval, then explicitly select **Run live query**.
+   The shipped helper can open a browser for delegated
+   `ThreatHunting.Read.All` sign-in in the public Microsoft cloud. The account
+   needs tenant consent and Defender hunting access. **Cancel** stops the
+   helper. The browser may stay open.
+
+The Intune bridge uses offline fixtures. The live Graph authentication, policy
+enforcement, and Intune apply gates remain open. See the
+[release gates](release-gates.md) for the required evidence.
 
 ## Verify an installed copy
 
