@@ -74,7 +74,7 @@ internal sealed class IntuneImportPreview
             {
                 var (_, profile) = await bridge.ImportMacAsync(tenant, id);
                 var title = Required(profile.Resource, "displayName");
-                var xml = Utf8.GetString(profile.Payload).TrimStart('\uFEFF');
+                var xml = Utf8.GetString(profile.Payload);
                 var candidate = new ProjectPolicy(Guid.NewGuid(), title, Platform.MacOS,
                     nameof(PolicyFileFormat.MacMobileConfig), xml, null);
                 var report = OfflinePolicies.Read(candidate).Report;

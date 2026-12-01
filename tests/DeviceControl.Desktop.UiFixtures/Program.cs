@@ -241,10 +241,15 @@ internal sealed class FixtureApp : Application
         await ExerciseHuntingSource(window, At("non-executable-pwsh.txt"));
         await ExerciseHuntingQueryContext(window);
 
+        window.SelectView(1);
+        window.SelectPlatform(Platform.MacOS);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         var beforePreview = window.Session.RequireProject();
         var savedBeforePreview = File.ReadAllBytes(projectPath);
         const string macPath = "/v1.0/deviceManagement/deviceConfigurations/mac-fixture";
-        var originalXml = profile.Export().Replace("<plist", "<!-- Preserve this fixture comment -->\n<plist", StringComparison.Ordinal);
+        var originalXml = "\uFEFF<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
+            profile.Export().Replace("<plist", "<!-- Preserve this fixture comment -->\r\n<plist", StringComparison.Ordinal);
+        var originalBytes = Encoding.UTF8.GetBytes(originalXml);
         var macFixture = JsonNode.Parse($$"""
             {
               "version": 1, "tenantId": "{{FirstId}}", "resourceId": "mac-fixture", "kind": "macCustomConfiguration",
@@ -252,7 +257,7 @@ internal sealed class FixtureApp : Application
                 "{{macPath}}": {
                   "id": "mac-fixture", "@odata.type": "#microsoft.graph.macOSCustomConfiguration",
                   "displayName": "Intune Mac fixture", "payloadName": "Fixture", "payloadFileName": "fixture.mobileconfig",
-                  "payload": "{{Convert.ToBase64String(Encoding.UTF8.GetBytes(originalXml))}}"
+                  "payload": "{{Convert.ToBase64String(originalBytes)}}"
                 },
                 "{{macPath}}/assignments": { "value": [
                   { "id": "assignment-1", "target": { "@odata.type": "#microsoft.graph.groupAssignmentTarget", "groupId": "{{SecondId}}" } }
@@ -273,8 +278,21 @@ internal sealed class FixtureApp : Application
             savedBeforePreview.SequenceEqual(File.ReadAllBytes(projectPath)), "macOS import changed the source or saved implicitly.");
         Click(window, "_Save");
         await WaitFor(() => !window.Session.IsDirty);
-        Require(new ProjectStore(projectPath).Load().Project.Policies.Single(policy => policy.Id == imported.Id).Primary ==
-            originalXml, "The saved project did not retain the full mobileconfig.");
+        var savedBytes = File.ReadAllBytes(projectPath);
+        Click(window, "_Close project");
+        await WaitFor(() => Status(window, "Project closed."));
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, "Project format 2"));
+        Require(window.Session.RequireProject().Policies.Single(policy => policy.Id == imported.Id).Primary == originalXml &&
+            savedBytes.SequenceEqual(File.ReadAllBytes(projectPath)), "Reopening lost the original mobileconfig or wrote the project.");
+
+        window.SelectPlatform(Platform.MacOS);
+        var sourcePolicy = window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => box.Items.Any(item => item?.ToString() == imported.Name));
+        sourcePolicy.SelectedItem = sourcePolicy.Items.Single(item => item?.ToString() == imported.Name);
+        var sourceExport = At("IntuneSource.mobileconfig");
+        await Export("Local policy files exported.", sourceExport);
+        Require(originalBytes.SequenceEqual(File.ReadAllBytes(sourceExport)), "macOS export changed the source bytes.");
 
         window.SelectPlatform(Platform.Windows);
         const string profilePath = "/beta/deviceManagement/configurationPolicies/windows-fixture";
