@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -73,12 +75,13 @@ public sealed class ProjectTests : IDisposable
     public void SourceNeutralPreviewUsesTheSameValidationAndDuplicateRules()
     {
         var project = MakeProject();
-        var preview = InventoryImport.Preview(project,
+        PeripheralCandidate[] candidates =
         [
             new("Hunting name", " 00ab ", "0001", "S"),
             new("Different name", "00AB", "0001", "s"),
             new("Invalid VID", "00000", "0001")
-        ]);
+        ];
+        var preview = InventoryImport.Preview(project, candidates);
 
         Assert.Equal(1L, preview.Rows[1].DuplicateOfLine);
         Assert.Equal(ImportStatus.Invalid, preview.Rows[2].Status);
@@ -201,6 +204,94 @@ public sealed class ProjectTests : IDisposable
         Assert.Equal(privateMode, File.GetUnixFileMode(store.Path));
         Assert.Equal(saved.Revision, store.Load().Revision);
     }
+
+    [Fact]
+    public void MacOSStagingRejectsInheritedAclAtCreation()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+
+        RunMacOSTool("/bin/chmod", "+a", "everyone allow read,file_inherit,only_inherit", directory);
+        var ordinary = Path.Combine(directory, "ordinary.txt");
+        File.WriteAllText(ordinary, "");
+        Assert.Contains("everyone", RunMacOSTool("/bin/ls", "-le", ordinary));
+
+        var staging = Path.Combine(directory, "staging.tmp");
+        const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using (ProjectStore.CreateMacOSTemporaryFile(staging, privateMode))
+            Assert.DoesNotContain("everyone", RunMacOSTool("/bin/ls", "-le", staging));
+
+        var store = MakeStore();
+        var initial = store.Create(MakeProject());
+        Assert.DoesNotContain("everyone", RunMacOSTool("/bin/ls", "-le", store.Path));
+        store.Save(initial, initial.Project with { Name = "Private edit" });
+        Assert.DoesNotContain("everyone", RunMacOSTool("/bin/ls", "-le", store.Path));
+    }
+
+    private static string RunMacOSTool(string tool, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(tool)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, error);
+        return output;
+    }
+
+    [Fact]
+    public void WindowsInheritedGrantRemainsRevocableAfterSave()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var store = MakeStore();
+        store.Create(MakeProject());
+        var projectBytes = File.ReadAllBytes(store.Path);
+        File.Delete(store.Path);
+        var parent = new DirectoryInfo(directory);
+        var parentSecurity = parent.GetAccessControl(AccessControlSections.Access);
+        var reader = new SecurityIdentifier(WellKnownSidType.AnonymousSid, null);
+        var grant = new FileSystemAccessRule(reader, FileSystemRights.ReadData,
+            InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly, AccessControlType.Allow);
+        parentSecurity.AddAccessRule(grant);
+        parent.SetAccessControl(parentSecurity);
+
+        File.WriteAllBytes(store.Path, projectBytes);
+        var file = new FileInfo(store.Path);
+        var initial = store.Load();
+        AssertInheritedReadGrant(file, reader);
+
+        var saved = store.Save(initial, initial.Project with { Name = "Inherited edit" });
+        AssertInheritedReadGrant(file, reader);
+        parentSecurity.RemoveAccessRuleSpecific(grant);
+        parent.SetAccessControl(parentSecurity);
+
+        Assert.Empty(ReadGrantsFor(file.GetAccessControl(AccessControlSections.Access), reader));
+        Assert.Equal(saved.Revision, store.Load().Revision);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void AssertInheritedReadGrant(FileInfo file, SecurityIdentifier sid)
+    {
+        var security = file.GetAccessControl(AccessControlSections.Access);
+        Assert.False(security.AreAccessRulesProtected);
+        Assert.True(Assert.Single(ReadGrantsFor(security, sid)).IsInherited);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static IEnumerable<FileSystemAccessRule> ReadGrantsFor(FileSecurity security, SecurityIdentifier sid) =>
+        security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Where(rule => rule.IdentityReference.Equals(sid) &&
+                rule.AccessControlType == AccessControlType.Allow &&
+                (rule.FileSystemRights & FileSystemRights.ReadData) != 0);
 
     [Fact]
     public void WindowsProjectIsCreatedPrivateAndSaveKeepsCustomAccessRules()

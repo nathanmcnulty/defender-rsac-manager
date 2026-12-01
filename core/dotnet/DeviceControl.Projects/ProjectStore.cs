@@ -1,11 +1,14 @@
 using System.Collections.Immutable;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 namespace DeviceControl.Projects;
 
@@ -132,55 +135,110 @@ public sealed class ProjectStore
         var unixMode = OperatingSystem.IsWindows() || !replacing
             ? privateMode
             : File.GetUnixFileMode(Path) & privateMode;
-        var temporary = OperatingSystem.IsWindows()
-            ? CreateWindowsTemporaryFile(temporaryPath, replacing)
-            : new FileStream(temporaryPath, new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.Write,
-                Share = FileShare.None,
-                UnixCreateMode = unixMode
-            });
-        try
+        if (OperatingSystem.IsWindows())
         {
-            using (temporary)
-            {
-                // Restore owner bits masked by umask before any project bytes are written.
-                if (!OperatingSystem.IsWindows() && replacing)
-                    File.SetUnixFileMode(temporary.SafeFileHandle, unixMode);
-                if (OperatingSystem.IsMacOS())
-                    SetMacOSTemporaryAcl(temporary, replacing);
-                temporary.Write(bytes);
-                temporary.Flush(flushToDisk: true);
-            }
-
-            File.Move(temporaryPath, Path, overwrite: expected is not null);
+            PublishWindows(temporaryPath, bytes, replacing);
         }
-        finally
+        else
         {
-            File.Delete(temporaryPath);
+            var temporary = OperatingSystem.IsMacOS()
+                ? CreateMacOSTemporaryFile(temporaryPath, unixMode)
+                : new FileStream(temporaryPath, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    UnixCreateMode = unixMode
+                });
+            try
+            {
+                using (temporary)
+                {
+                    // Restore owner bits masked by umask before writing project bytes.
+                    if (replacing)
+                        File.SetUnixFileMode(temporary.SafeFileHandle, unixMode);
+                    temporary.Write(bytes);
+                    temporary.Flush(flushToDisk: true);
+                    if (OperatingSystem.IsMacOS() && replacing)
+                        RestoreMacOSAcl(temporary.SafeFileHandle);
+                }
+
+                File.Move(temporaryPath, Path, overwrite: replacing);
+            }
+            finally
+            {
+                File.Delete(temporaryPath);
+            }
         }
 
         return new(Path, project, RevisionOf(bytes));
     }
 
-    private void SetMacOSTemporaryAcl(FileStream temporary, bool replacing)
-    {
-        // macOS extended ACL grants are independent of the Unix mode bits.
-        const int aclTypeExtended = 0x100;
-        const int noEntry = 2;
-        var acl = replacing ? acl_get_file(Path, aclTypeExtended) : IntPtr.Zero;
-        if (replacing && acl == IntPtr.Zero && Marshal.GetLastPInvokeError() != noEntry)
-            throw new IOException("Could not read the project ACL.", Marshal.GetLastPInvokeError());
-        if (acl == IntPtr.Zero)
-            acl = acl_init(0);
-        if (acl == IntPtr.Zero)
-            throw new IOException("Could not create an empty project ACL.", Marshal.GetLastPInvokeError());
+    private const string Darwin = "libSystem.B.dylib";
+    private const int AclTypeExtended = 0x100;
+    private const int NoEntry = 2;
 
+    [SupportedOSPlatform("macos")]
+    internal static FileStream CreateMacOSTemporaryFile(string path, UnixFileMode mode)
+    {
+        const int aclNoInherit = 1 << 17;
+        const int filesecMode = 4;
+        const int filesecAcl = 5;
+        const int openWriteExclusive = 0x1 | 0x200 | 0x800 | 0x1000000; // WRONLY | CREAT | EXCL | CLOEXEC
+
+        var acl = acl_init(0);
+        if (acl == IntPtr.Zero)
+            throw NativeError("Could not allocate a private project ACL.");
         try
         {
-            if (acl_set_fd(temporary.SafeFileHandle, acl) != 0)
-                throw new IOException("Could not set the temporary project ACL.", Marshal.GetLastPInvokeError());
+            var security = filesec_init();
+            if (security == IntPtr.Zero)
+                throw NativeError("Could not allocate project file security.");
+            try
+            {
+                // Darwin's creation path consumes NO_INHERIT before composing the new ACL.
+                var permissions = (ushort)mode;
+                if (acl_get_flagset_np(acl, out var flags) != 0 ||
+                    acl_add_flag_np(flags, aclNoInherit) != 0 ||
+                    filesec_set_mode(security, filesecMode, ref permissions) != 0 ||
+                    filesec_set_acl(security, filesecAcl, ref acl) != 0)
+                    throw NativeError("Could not prepare private project file security.");
+
+                var fd = openx_np(path, openWriteExclusive, security);
+                if (fd < 0)
+                    throw NativeError("Could not create a private temporary project file.");
+
+                var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+                try
+                {
+                    var actual = acl_get_fd(handle);
+                    if (actual == IntPtr.Zero)
+                        throw NativeError("Could not verify the temporary project ACL.");
+                    try
+                    {
+                        var emptySize = acl_size(acl);
+                        if (emptySize < 0 || acl_size(actual) != emptySize ||
+                            (File.GetUnixFileMode(handle) & ~mode) != 0)
+                            throw new IOException("The filesystem did not honor private project file creation.");
+                    }
+                    finally
+                    {
+                        acl_free(actual);
+                    }
+
+                    return new FileStream(handle, FileAccess.Write);
+                }
+                catch
+                {
+                    handle.Dispose();
+                    File.Delete(path);
+                    throw;
+                }
+            }
+            finally
+            {
+                filesec_free(security);
+            }
         }
         finally
         {
@@ -188,42 +246,178 @@ public sealed class ProjectStore
         }
     }
 
-    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    private void RestoreMacOSAcl(SafeFileHandle temporary)
+    {
+        var acl = acl_get_file(Path, AclTypeExtended);
+        if (acl == IntPtr.Zero)
+        {
+            if (Marshal.GetLastPInvokeError() == NoEntry)
+                return;
+            throw NativeError("Could not read the project ACL.");
+        }
+
+        try
+        {
+            if (acl_set_fd(temporary, acl) != 0)
+                throw NativeError("Could not restore the project ACL.");
+        }
+        finally
+        {
+            acl_free(acl);
+        }
+    }
+
+    [DllImport(Darwin, SetLastError = true)]
     private static extern IntPtr acl_get_file([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int type);
 
-    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    [DllImport(Darwin, SetLastError = true)]
     private static extern IntPtr acl_init(int count);
 
-    [DllImport("libSystem.B.dylib", SetLastError = true)]
-    private static extern int acl_set_fd(Microsoft.Win32.SafeHandles.SafeFileHandle file, IntPtr acl);
+    [DllImport(Darwin, SetLastError = true)]
+    private static extern IntPtr acl_get_fd(SafeFileHandle file);
 
-    [DllImport("libSystem.B.dylib")]
+    [DllImport(Darwin, SetLastError = true)]
+    private static extern nint acl_size(IntPtr acl);
+
+    [DllImport(Darwin, SetLastError = true)]
+    private static extern int acl_get_flagset_np(IntPtr acl, out IntPtr flags);
+
+    [DllImport(Darwin, SetLastError = true)]
+    private static extern int acl_add_flag_np(IntPtr flags, int flag);
+
+    [DllImport(Darwin, SetLastError = true)]
+    private static extern int acl_set_fd(SafeFileHandle file, IntPtr acl);
+
+    [DllImport(Darwin)]
     private static extern int acl_free(IntPtr acl);
 
-    [SupportedOSPlatform("windows")]
-    private FileStream CreateWindowsTemporaryFile(string temporaryPath, bool replacing)
-    {
-        FileSecurity security;
-        if (replacing)
-        {
-            security = new FileInfo(Path).GetAccessControl(
-                AccessControlSections.Access | AccessControlSections.Owner | AccessControlSections.Group);
-            // Keep the destination's effective rules and prevent the directory from adding grants.
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: true);
-        }
-        else
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            var user = identity.User ?? throw new IOException("Cannot determine the current Windows user.");
-            security = new FileSecurity();
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
-        }
+    [DllImport(Darwin, SetLastError = true)]
+    private static extern IntPtr filesec_init();
 
-        return new FileInfo(temporaryPath).Create(
-            FileMode.CreateNew, FileSystemRights.Write | FileSystemRights.Synchronize,
-            FileShare.None, 4096, FileOptions.None, security);
+    [DllImport(Darwin)]
+    private static extern void filesec_free(IntPtr security);
+
+    [DllImport(Darwin, EntryPoint = "filesec_set_property", SetLastError = true)]
+    private static extern int filesec_set_mode(IntPtr security, int property, ref ushort value);
+
+    [DllImport(Darwin, EntryPoint = "filesec_set_property", SetLastError = true)]
+    private static extern int filesec_set_acl(IntPtr security, int property, ref IntPtr value);
+
+    [DllImport(Darwin, SetLastError = true)]
+    private static extern int openx_np([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, IntPtr security);
+
+    [SupportedOSPlatform("windows")]
+    private void PublishWindows(string temporaryPath, byte[] bytes, bool replacing)
+    {
+        const AccessControlSections sections = AccessControlSections.Access |
+            AccessControlSections.Owner | AccessControlSections.Group;
+
+        using var identity = WindowsIdentity.GetCurrent();
+        var user = identity.User ?? throw new IOException("Cannot determine the current Windows user.");
+        var privateSecurity = new FileSecurity();
+        privateSecurity.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        privateSecurity.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
+        const FileSystemRights rights = FileSystemRights.Write | FileSystemRights.Synchronize |
+            FileSystemRights.Delete | FileSystemRights.ReadPermissions | FileSystemRights.ChangePermissions |
+            FileSystemRights.TakeOwnership;
+        var temporary = new FileInfo(temporaryPath).Create(
+            FileMode.CreateNew, rights, FileShare.None, 4096, FileOptions.None, privateSecurity);
+
+        var published = false;
+        try
+        {
+            using (temporary)
+            {
+                var stagingSecurity = temporary.GetAccessControl();
+                if (stagingSecurity.GetSecurityDescriptorSddlForm(AccessControlSections.Access) !=
+                    privateSecurity.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
+                    throw new IOException("The filesystem did not honor private project file creation.");
+
+                temporary.Write(bytes);
+                temporary.Flush(flushToDisk: true);
+
+                if (replacing)
+                {
+                    var original = new FileInfo(Path).GetAccessControl(sections);
+                    var restoreSections = AccessControlSections.Access;
+                    if (!Equals(original.GetOwner(typeof(SecurityIdentifier)), stagingSecurity.GetOwner(typeof(SecurityIdentifier))))
+                        restoreSections |= AccessControlSections.Owner;
+                    if (!Equals(original.GetGroup(typeof(SecurityIdentifier)), stagingSecurity.GetGroup(typeof(SecurityIdentifier))))
+                        restoreSections |= AccessControlSections.Group;
+                    var descriptor = new RawSecurityDescriptor(original.GetSecurityDescriptorBinaryForm(), 0);
+                    var dacl = descriptor.DiscretionaryAcl ??
+                        throw new IOException("The project has no DACL to preserve.");
+                    if (!original.AreAccessRulesProtected)
+                    {
+                        // Let Windows inherit from the actual parent. Passing inherited
+                        // entries as input risks treating them as explicit grants.
+                        for (var index = dacl.Count - 1; index >= 0; index--)
+                            if ((dacl[index].AceFlags & AceFlags.Inherited) != 0)
+                                dacl.RemoveAce(index);
+                    }
+                    var descriptorBytes = new byte[descriptor.BinaryLength];
+                    descriptor.GetBinaryForm(descriptorBytes, 0);
+                    var restore = new FileSecurity();
+                    restore.SetSecurityDescriptorBinaryForm(descriptorBytes, restoreSections);
+                    try
+                    {
+                        // The exclusive handle blocks data opens during the DACL transition.
+                        temporary.SetAccessControl(restore);
+                        if (temporary.GetAccessControl().GetSecurityDescriptorSddlForm(sections) !=
+                            original.GetSecurityDescriptorSddlForm(sections))
+                            throw new IOException("The filesystem could not preserve the project security descriptor.");
+                        RenameWindowsFile(temporary.SafeFileHandle, Path, replacing);
+                        published = true;
+                    }
+                    finally
+                    {
+                        // A failed rename can leave a staging name with the restored DACL.
+                        // Remove its contents before releasing the exclusive handle.
+                        if (!published)
+                        {
+                            temporary.SetLength(0);
+                            temporary.Flush(flushToDisk: true);
+                        }
+                    }
+                }
+                else
+                {
+                    RenameWindowsFile(temporary.SafeFileHandle, Path, replacing);
+                    published = true;
+                }
+            }
+        }
+        finally
+        {
+            if (!published)
+                File.Delete(temporaryPath);
+        }
     }
+
+    [SupportedOSPlatform("windows")]
+    private static void RenameWindowsFile(SafeFileHandle file, string path, bool replace)
+    {
+        const int fileRenameInfo = 3;
+        // FILE_RENAME_INFO has a DWORD flags union, an aligned HANDLE, and a
+        // DWORD byte count followed immediately by the UTF-16 destination name.
+        var name = Encoding.Unicode.GetBytes(path + '\0');
+        var lengthOffset = 2 * IntPtr.Size;
+        var nameOffset = lengthOffset + sizeof(int);
+        var buffer = new byte[nameOffset + name.Length];
+        buffer[0] = replace ? (byte)1 : (byte)0;
+        BitConverter.TryWriteBytes(buffer.AsSpan(lengthOffset), name.Length - sizeof(char));
+        name.CopyTo(buffer, nameOffset);
+        if (!SetFileInformationByHandle(file, fileRenameInfo, buffer, buffer.Length))
+            throw NativeError("Could not publish the project file.");
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass,
+        byte[] information, int size);
+
+    private static IOException NativeError(string message) =>
+        new(message, new Win32Exception(Marshal.GetLastPInvokeError()));
 
     private byte[] ReadFile()
     {
