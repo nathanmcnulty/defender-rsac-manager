@@ -66,6 +66,48 @@ fixture workflows and view checks. Native Windows XML validation, onboarded
 Mac validation and enforcement, live Graph and Hunting, and disposable Intune
 read-back and recovery still need the lab evidence in the table.
 
+## Hosted offline evidence
+
+**Local projects and CSV (#28).** The post-merge run at
+`f7aec3b1d63942132f5f1b92e2f197f971c6fd83` reported
+`UI_FIXTURE_OK GroupsCsvRoundTrip` on Linux, Windows, and macOS. The native
+Avalonia fixture uses scripted file pickers and drives the application's CSV
+mapping and preview dialogs. It checks invalid and duplicate rows, applies
+selected devices to Windows and macOS groups, then saves, closes, and reopens
+the project to verify membership, policy payloads containing rule references,
+and unrelated data. The manual packaged workflow, including operating-system
+file pickers, remains open. [Private run 46740863734](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46740863734)
+
+**Hunting query context (#26).** The post-merge run at
+`b23134f62b14181165d029dcf894589d919194a1` reported
+`UI_FIXTURE_OK HuntingQueryContext` on Linux, Windows, and macOS. The scripted
+transport returned a synthetic HTTP 200 after the query context was invalidated.
+The fixture verified that stale rows, CSV export, inventory preview, draft
+actions, and status stayed cleared and that a fresh query published its own row.
+The live Hunting and exception draft gate remains open.
+[Private run 46740412621](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46740412621)
+
+**macOS plist parsing (#27).** On hosted arm64 macOS 15.8.2 (24H232), Apple
+`plutil -lint` returned 0 for the created and edited synthetic product exports
+at tested PR head `5a766ec55dec143516fb6ad88eb058adb782c676`
+(merged as `e5f9c7e2cb47d6b87daf39047bb36ca04bebf264`). The independent
+verifier matched both embedded policy strings to their standalone JSON
+exports, confirmed `DC_in_dlp` was enabled in both profiles, and verified
+unrelated settings were preserved in the edited profile. The run records all
+four SHA-256 hashes. This qualifies the exported Apple plist files. Microsoft
+v2 JSON schema validation, Defender acceptance, profile installation, and
+observed allow and deny enforcement on the onboarded Mac remain open.
+[Private run 46739836300](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46739836300)
+
+**Windows XML parsing (#24).** On hosted `windows-2025` image
+`20261123.321.1`, Defender `MpCmdRun.exe` version `4.18.26100.4`
+successfully parsed and verified both synthetic product exports at tested PR
+head `f393d437edd809c0c74d14b1655a9b4c52550754`
+(merged as `9e13cd3d898d70f860dcbde7a32ac4a05ef2c5f1`).
+The `-Groups` and `-Rules` checks each returned exit code 0. Validation on
+the disposable Windows lab device remains open.
+[Private run 46732932049](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46732932049)
+
 ## Microsoft references for verification
 
 - [Microsoft Device Control samples](https://github.com/microsoft/mdatp-devicecontrol)
