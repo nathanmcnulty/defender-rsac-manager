@@ -21,7 +21,7 @@ public enum GraphOperation
 public sealed record GraphRequest(Guid TenantId, GraphOperation Operation,
     string? ResourceId = null, string? Query = null, string? Timespan = null);
 
-public enum GraphFailure { InvalidRequest, Unavailable, AuthenticationFailed, GraphRejected, RequestFailed, ProtocolError }
+public enum GraphFailure { InvalidRequest, Unavailable, AuthenticationFailed, GraphRejected, RequestFailed, ProtocolError, ResponseTooLarge }
 
 public sealed class GraphTransportException(GraphFailure failure, int? status = null)
     : Exception(status is null ? $"Graph helper: {failure}." : $"Graph helper: HTTP {status}.")
@@ -38,6 +38,8 @@ public interface IGraphTransport
 /// <summary>Opt-in transport. Use trusted, absolute paths to PowerShell 7 and the shipped script.</summary>
 public sealed class PowerShellGraphTransport(string powerShellPath, string helperPath) : IGraphTransport
 {
+    private const int MaxOutputBytes = 8 * 1024 * 1024;
+    private static readonly TimeSpan TerminationTimeout = TimeSpan.FromSeconds(5);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly UTF8Encoding Utf8 = new(false);
 
@@ -82,26 +84,26 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
             throw new GraphTransportException(GraphFailure.Unavailable);
         }
 
-        using var stop = cancellationToken.Register(() =>
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var stdin = process.StandardInput.BaseStream;
+        using var stdout = process.StandardOutput.BaseStream;
+        using var stderr = process.StandardError.BaseStream;
+        var output = ReadOutputAsync(stdout, stop.Token);
+        var pending = new List<Task>
         {
-            try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-            catch (Win32Exception) { }
-        });
+            output,
+            stderr.CopyToAsync(Stream.Null, stop.Token),
+            WriteInputAsync(stdin, input, stop.Token),
+            process.WaitForExitAsync(stop.Token)
+        };
 
         try
         {
-            var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            var drainErrors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, cancellationToken);
-            try
+            while (pending.Count > 0)
             {
-                await process.StandardInput.WriteAsync(input.AsMemory(), cancellationToken).ConfigureAwait(false);
-                await process.StandardInput.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                process.StandardInput.Close();
-                await Task.WhenAll(output, drainErrors, process.WaitForExitAsync(cancellationToken)).ConfigureAwait(false);
+                var completed = await Task.WhenAny(pending).WaitAsync(cancellationToken).ConfigureAwait(false);
+                pending.Remove(completed);
+                await completed.ConfigureAwait(false);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -109,11 +111,65 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
                 throw new GraphTransportException(GraphFailure.ProtocolError);
             return Decode(await output.ConfigureAwait(false));
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
         catch (IOException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             throw new GraphTransportException(GraphFailure.ProtocolError);
         }
+        finally
+        {
+            stop.Cancel();
+            await StopHelperAsync(process).ConfigureAwait(false);
+            // Observe any pipe faults that raced with the original failure.
+            _ = Task.WhenAll(pending).ContinueWith(task => _ = task.Exception,
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+    }
+
+    private static async Task WriteInputAsync(Stream stdin, string input, CancellationToken cancellationToken)
+    {
+        using (stdin)
+            await stdin.WriteAsync(Utf8.GetBytes(input), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<string> ReadOutputAsync(Stream stdout, CancellationToken cancellationToken)
+    {
+        using var output = new MemoryStream();
+        var buffer = new byte[8192];
+        while (true)
+        {
+            var count = await stdout.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (count == 0)
+                return Utf8.GetString(output.GetBuffer(), 0, (int)output.Length);
+            if (count > MaxOutputBytes - output.Length)
+                throw new GraphTransportException(GraphFailure.ResponseTooLarge);
+            output.Write(buffer, 0, count);
+        }
+    }
+
+    private static async Task StopHelperAsync(Process process)
+    {
+        using var timeout = new CancellationTokenSource(TerminationTimeout);
+        try
+        {
+            if (!process.HasExited)
+                process.Kill();
+        }
+        catch (InvalidOperationException) { }
+        catch (Win32Exception) { }
+
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+        catch (InvalidOperationException) { }
+        catch (Win32Exception) { }
     }
 
     private static JsonElement Decode(string output)
@@ -137,6 +193,7 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
                 case "InvalidRequest": throw new GraphTransportException(GraphFailure.InvalidRequest);
                 case "Unavailable": throw new GraphTransportException(GraphFailure.Unavailable);
                 case "AuthenticationFailed": throw new GraphTransportException(GraphFailure.AuthenticationFailed);
+                case "ResponseTooLarge": throw new GraphTransportException(GraphFailure.ResponseTooLarge);
                 case "RequestFailed": throw new GraphTransportException(GraphFailure.RequestFailed);
                 case "GraphRejected":
                     var status = root.GetProperty("status").GetInt32();

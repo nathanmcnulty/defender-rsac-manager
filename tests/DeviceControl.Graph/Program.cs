@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using DeviceControl.Graph;
 
@@ -40,6 +41,61 @@ catch (OperationCanceledException)
 {
 }
 
+foreach (var id in new[] { "oversized", "aggregate", "stdout-overflow" })
+{
+    await AssertFailure(transport, new(tenant, GraphOperation.ReadWindowsProfileSettings, id),
+        GraphFailure.ResponseTooLarge).WaitAsync(TimeSpan.FromSeconds(15));
+}
+
+await AssertPostStartCancellation();
+
+async Task AssertPostStartCancellation()
+{
+    using var cancel = new CancellationTokenSource();
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    var signal = Path.Combine(Path.GetTempPath(), $"graph-fixture-{Guid.NewGuid():N}");
+    var request = transport.SendAsync(new(tenant, GraphOperation.ReadWindowsProfile, "cancel-after-start",
+        Query: signal), cancel.Token);
+    Process? browser = null;
+    try
+    {
+        string[] ids = [];
+        while (ids.Length != 2 || !ids.All(id => int.TryParse(id, out _)))
+        {
+            await Task.Delay(25, timeout.Token);
+            if (File.Exists(signal))
+                ids = (await File.ReadAllTextAsync(signal, timeout.Token)).Split(',');
+        }
+
+        browser = Process.GetProcessById(int.Parse(ids[1]));
+        using var helper = Process.GetProcessById(int.Parse(ids[0]));
+        cancel.Cancel();
+        try
+        {
+            await request.WaitAsync(TimeSpan.FromSeconds(10));
+            throw new Exception("Expected post-start cancellation.");
+        }
+        catch (OperationCanceledException exception) when (exception.CancellationToken == cancel.Token)
+        {
+            Assert(helper.HasExited && !browser.HasExited);
+        }
+    }
+    finally
+    {
+        cancel.Cancel();
+        if (browser is not null)
+        {
+            using (browser)
+            {
+                if (!browser.HasExited)
+                    browser.Kill();
+                await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+        File.Delete(signal);
+    }
+}
+
 Console.WriteLine("Graph helper fixtures passed.");
 
 static void Assert(bool condition)
@@ -58,6 +114,8 @@ static async Task AssertFailure(IGraphTransport transport, GraphRequest request,
     catch (GraphTransportException exception)
     {
         Assert(exception.Failure == failure && exception.Status == status);
+        if (failure == GraphFailure.ResponseTooLarge)
+            Assert(exception.Message == "Graph helper: ResponseTooLarge.");
         Assert(!exception.ToString().Contains("sentinel", StringComparison.Ordinal));
     }
 }

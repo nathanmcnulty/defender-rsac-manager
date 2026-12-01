@@ -4,7 +4,8 @@
 `PowerShellGraphTransport` with trusted absolute paths to the PowerShell 7 executable and the
 shipped script. Each call starts a child process with `-NoProfile -NonInteractive -File` and binds
 one operation to an explicit tenant GUID. Pass a cancellation token to bound the time spent waiting
-for browser sign-in and the request. Cancellation terminates the child process tree.
+for browser sign-in and the request. Cancellation stops the PowerShell helper and waits up to
+five seconds for it to exit. A browser it launched can stay open.
 
 The helper requires an existing installation of `Microsoft.Graph.Authentication` 2.37.0 or later.
 It uses the module's bundled Azure Identity system-browser credential with the existing Microsoft
@@ -45,7 +46,10 @@ browser exchange and tenant acceptance still require a separate live lab check.
 The hunting POST executes a read-only query. This transport exposes Intune reads. The HTTP client
 disables redirects and the application sends each request once. For collections, the helper accepts
 up to 100 distinct HTTPS pages with the original Graph host and path and a single skip parameter.
-It returns the combined `value` array or fails the whole read if a page fails. Callers still own
+It returns the combined `value` array or fails the whole read if a page fails. The helper caps each
+successful HTTP body at 1 MiB, the total HTTP bodies for a collection at 4 MiB, and its stdout
+response at 8 MiB. The .NET caller enforces its own 8 MiB stdout cap. Exceeding any cap returns
+`ResponseTooLarge` with no partial collection. Callers still own
 RSAC-specific filtering, resource type validation, and authorization decisions.
 [Hunting API](https://learn.microsoft.com/graph/api/security-security-runhuntingquery?view=graph-rest-1.0) ·
 [Intune configuration policy API](https://learn.microsoft.com/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicy-list?view=graph-rest-beta) ·

@@ -94,24 +94,49 @@ function Get-GraphAccessToken($Credential, $Scope) {
     return $Credential.GetTokenAsync($context, [System.Threading.CancellationToken]::None).AsTask().GetAwaiter().GetResult().Token
 }
 
+$maxPageBytes = 1MB
+$maxCollectionBytes = 4MB
+$maxOutputBytes = 8MB
+
+function Read-GraphBody($Content, $CancellationToken) {
+    $stream = $Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+    $body = [IO.MemoryStream]::new()
+    try {
+        $buffer = [byte[]]::new(8192)
+        while (($count = $stream.ReadAsync($buffer, 0, $buffer.Length, $CancellationToken).GetAwaiter().GetResult()) -gt 0) {
+            if ($count -gt ($maxPageBytes - $body.Length)) {
+                return @{ TooLarge = $true }
+            }
+            $body.Write($buffer, 0, $count)
+        }
+        $text = [Text.Encoding]::UTF8.GetString($body.GetBuffer(), 0, [int]$body.Length)
+        return @{ TooLarge = $false; Text = $text.TrimStart([char]0xFEFF); Bytes = $body.Length }
+    } finally {
+        $body.Dispose()
+    }
+}
+
 function Send-GraphPage($Client, $Plan, $Uri, $Token) {
     $message = [System.Net.Http.HttpRequestMessage]::new($Plan.Method, $Uri)
+    $timeout = [System.Threading.CancellationTokenSource]::new($Client.Timeout)
     try {
         $message.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Token)
         if ($null -ne $Plan.Body) {
             $message.Content = [System.Net.Http.StringContent]::new($Plan.Body, [Text.Encoding]::UTF8, 'application/json')
         }
-        $response = $Client.SendAsync($message).GetAwaiter().GetResult()
+        $response = $Client.SendAsync($message, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead,
+            $timeout.Token).GetAwaiter().GetResult()
         try {
             $status = [int]$response.StatusCode
-            $body = if ($response.IsSuccessStatusCode) {
-                $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-            }
-            return @{ Status = $status; Body = $body }
+            if (-not $response.IsSuccessStatusCode) { return @{ Status = $status } }
+            $body = Read-GraphBody $response.Content $timeout.Token
+            if ($body.TooLarge) { return @{ Status = $status; TooLarge = $true } }
+            return @{ Status = $status; Body = $body.Text; Bytes = $body.Bytes }
         } finally {
             $response.Dispose()
         }
     } finally {
+        $timeout.Dispose()
         $message.Dispose()
     }
 }
@@ -119,7 +144,9 @@ function Send-GraphPage($Client, $Plan, $Uri, $Token) {
 function Invoke-GraphPlan($Client, $Plan, $Token) {
     $uri = [uri]("https://graph.microsoft.com" + $Plan.Path)
     $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    $rows = [System.Collections.Generic.List[string]]::new()
+    $collection = [Text.StringBuilder]::new('{"value":[')
+    $hasRows = $false
+    $collectionBytes = 0
     do {
         if ($visited.Count -ge 100 -or -not $visited.Add($uri.AbsoluteUri)) {
             throw 'Invalid pagination sequence.'
@@ -128,6 +155,11 @@ function Invoke-GraphPlan($Client, $Plan, $Token) {
         if ($page.Status -lt 200 -or $page.Status -ge 300) {
             return @{ code = 'GraphRejected'; status = $page.Status }
         }
+        if ($page['TooLarge']) { return @{ code = 'ResponseTooLarge' } }
+        if ($Plan.Collection) {
+            $collectionBytes += $page.Bytes
+            if ($collectionBytes -gt $maxCollectionBytes) { return @{ code = 'ResponseTooLarge' } }
+        }
         $document = [System.Text.Json.JsonDocument]::Parse([string]$page.Body)
         try {
             if ($document.RootElement.ValueKind -ne 'Object') { throw 'Expected a JSON object.' }
@@ -135,7 +167,9 @@ function Invoke-GraphPlan($Client, $Plan, $Token) {
                 return @{ code = 'Ok'; body = $page.Body }
             }
             foreach ($row in $document.RootElement.GetProperty('value').EnumerateArray()) {
-                $rows.Add($row.GetRawText())
+                if ($hasRows) { $null = $collection.Append(',') }
+                $null = $collection.Append($row.GetRawText())
+                $hasRows = $true
             }
             $nextLink = [System.Text.Json.JsonElement]::new()
             if (-not $document.RootElement.TryGetProperty('@odata.nextLink', [ref]$nextLink)) { break }
@@ -150,7 +184,7 @@ function Invoke-GraphPlan($Client, $Plan, $Token) {
         }
     } while ($true)
 
-    return @{ code = 'Ok'; body = ('{"value":[' + ($rows -join ',') + ']}') }
+    return @{ code = 'Ok'; body = $collection.Append(']}').ToString() }
 }
 
 function Invoke-GraphHelper($InputJson) {
@@ -184,13 +218,18 @@ function Invoke-GraphHelper($InputJson) {
     }
 }
 
-function Invoke-GraphStdio {
+function Invoke-GraphStdio([string]$InputJson) {
     $utf8 = [Text.UTF8Encoding]::new($false)
     [Console]::InputEncoding = $utf8
     [Console]::OutputEncoding = $utf8
-    $response = Invoke-GraphHelper ([Console]::In.ReadToEnd()) 2>$null 3>$null 4>$null 5>$null 6>$null
+    if (-not $PSBoundParameters.ContainsKey('InputJson')) { $InputJson = [Console]::In.ReadToEnd() }
+    $response = Invoke-GraphHelper $InputJson 2>$null 3>$null 4>$null 5>$null 6>$null
     $response.version = 1
-    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $response -Compress))
+    $output = ConvertTo-Json -InputObject $response -Compress
+    if (($utf8.GetByteCount($output) + $utf8.GetByteCount([Environment]::NewLine)) -gt $maxOutputBytes) {
+        $output = '{"version":1,"code":"ResponseTooLarge"}'
+    }
+    [Console]::Out.WriteLine($output)
 }
 
 if ($MyInvocation.InvocationName -ne '.') { Invoke-GraphStdio }
