@@ -28,6 +28,8 @@ internal sealed class MainWindow : Window
     private readonly PoliciesView policies;
     private readonly HuntingEditor hunting;
     private readonly OfflinePolicies offlinePolicies;
+    private readonly Func<Task<string?>>? pickProjectPath;
+    private readonly Func<FilePickerSaveOptions, Task<string?>>? pickExportPath;
     private bool confirmedClose;
 
     internal Platform? ActivePlatform => platform.SelectedIndex switch
@@ -41,9 +43,11 @@ internal sealed class MainWindow : Window
     internal ProjectSession Session => session;
     internal Control? ActiveView => body.Content as Control;
 
-
-    internal MainWindow()
+    internal MainWindow(Func<Task<string?>>? pickProjectPath = null,
+        Func<FilePickerSaveOptions, Task<string?>>? pickExportPath = null, PolicyExport? policyExport = null)
     {
+        this.pickProjectPath = pickProjectPath;
+        this.pickExportPath = pickExportPath;
         Title = "Device Control Manager";
         Width = 1160;
         Height = 770;
@@ -51,7 +55,7 @@ internal sealed class MainWindow : Window
         MinHeight = 560;
 
         offlinePolicies = new(session);
-        policies = new(this, session, offlinePolicies);
+        policies = new(this, session, offlinePolicies, policyExport ?? new());
         hunting = new(new HuntingEditorOptions
         {
             GetDraftTargets = () => offlinePolicies.Targets(ActivePlatform),
@@ -181,16 +185,32 @@ internal sealed class MainWindow : Window
     {
         if (!await CanLeave())
             return;
+        var path = await (pickProjectPath ?? PickProjectPath)();
+        if (path is null)
+            return;
+        session.Open(path);
+        RefreshContext();
+        var upgrade = session.FormatVersion < ProjectStore.CurrentVersion ? " · Upgrades on next save" : "";
+        Report($"Opened {Path.GetFileName(path)} · Project format {session.FormatVersion}{upgrade}");
+    }
+
+    private async Task<string?> PickProjectPath()
+    {
         var files = await StorageProvider.OpenFilePickerAsync(new()
         {
             Title = "Open local project",
             FileTypeFilter = [ProjectFile, FilePickerFileTypes.All]
         });
-        if (files.Count == 0)
-            return;
-        session.Open(LocalPath(files[0]));
-        RefreshContext();
-        Report($"Opened {files[0].Name} · Project format {ProjectStore.CurrentVersion}");
+        return files.Count == 0 ? null : LocalPath(files[0]);
+    }
+
+    internal async Task<string?> PickExportPath(FilePickerSaveOptions options)
+    {
+        if (pickExportPath is not null)
+            return await pickExportPath(options);
+        using var file = await StorageProvider.SaveFilePickerAsync(options);
+        return file is null ? null : file.TryGetLocalPath()
+            ?? throw new IOException("Choose local filesystem destinations for policy export.");
     }
 
     private async Task CloseProject()

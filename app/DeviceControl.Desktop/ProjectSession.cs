@@ -8,6 +8,7 @@ internal sealed class ProjectSession
     private ProjectSnapshot? snapshot;
     internal Project? Current { get; private set; }
     internal string? Path => store?.Path;
+    internal int? FormatVersion => snapshot?.FormatVersion;
     internal bool IsDirty => Current is not null && !ReferenceEquals(Current, snapshot?.Project);
 
     internal void Create(string path, string name)

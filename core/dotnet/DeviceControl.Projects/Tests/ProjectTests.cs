@@ -182,12 +182,14 @@ public sealed class ProjectTests : IDisposable
         File.WriteAllText(store.Path, legacy.ToJsonString());
 
         var loaded = store.Load();
+        Assert.Equal(1, loaded.FormatVersion);
         Assert.Equal(original.Inventory.AsEnumerable(), loaded.Project.Inventory.AsEnumerable());
         Assert.Equal(original.Groups.Select(group => group.Id), loaded.Project.Groups.Select(group => group.Id));
         Assert.Equal(original.Groups.SelectMany(group => group.MemberIds), loaded.Project.Groups.SelectMany(group => group.MemberIds));
         Assert.Empty(loaded.Project.Policies);
         Assert.Empty(loaded.Project.DenyDrafts);
-        store.Save(loaded, loaded.Project with { Name = "Upgraded project" });
+        var saved = store.Save(loaded, loaded.Project with { Name = "Upgraded project" });
+        Assert.Equal(2, saved.FormatVersion);
         Assert.Contains("\"version\": 2", File.ReadAllText(store.Path));
     }
 
