@@ -174,7 +174,8 @@ internal sealed class FixtureApp : Application
         pickers.BlockRollback = true;
         await Export("Rollback failed", groups, rules);
         var backup = Directory.EnumerateFiles(root, ".device-control-export-*.bak").Single();
-        Require(Status(window, backup) && File.ReadAllText(backup) == "original rules" &&
+        Require(Status(window, "Original retained at") && Status(window, Path.GetFileName(backup)) &&
+            File.ReadAllText(backup) == "original rules" &&
             File.ReadAllText(groups) == "original groups", "Rollback failure did not retain and report the original.");
         Directory.Delete(rules);
         File.Move(backup, rules);
