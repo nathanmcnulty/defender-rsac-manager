@@ -66,6 +66,9 @@ Discovery or Policy impact preset to work with synthetic data.
    needs tenant consent and Defender hunting access. **Cancel** stops the
    helper. The browser may stay open.
 
+A failed live run shows a diagnostic and leaves results empty, with no
+fallback to embedded data. A successful query may return zero matching rows.
+
 The Intune bridge uses offline fixtures. The live Graph authentication, policy
 enforcement, and Intune apply gates remain open. See the
 [release gates](release-gates.md) for the required evidence.
