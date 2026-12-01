@@ -501,7 +501,13 @@ internal sealed class FixtureApp : Application
             "The Windows pair did not import alongside the existing policy and same-session edit.");
         Require(originalBytes.SequenceEqual(File.ReadAllBytes(replacement)), "Import wrote the project before Save.");
         Click(window, "_Save");
-        await WaitFor(() => Status(window, "Saved policy-import-copy.dcproject"));
+        const string savedStatus = "Saved policy-import-copy.dcproject";
+        if (window.StatusText != savedStatus)
+        {
+            throw new InvalidOperationException($"Expected '{savedStatus}', got '{window.StatusText}'. " +
+                $"Session dirty: {window.Session.IsDirty}. " +
+                $"Replacement bytes unchanged: {originalBytes.SequenceEqual(File.ReadAllBytes(replacement))}.");
+        }
         var saved = new ProjectStore(replacement).Load().Project;
         Require(!window.Session.IsDirty && saved.Groups.Any(group => group.Id == added.Id && group.Name == added.Name) &&
             saved.Policies.SequenceEqual(updated.Policies) && originalBytes.SequenceEqual(File.ReadAllBytes(source)),

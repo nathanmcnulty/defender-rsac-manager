@@ -42,6 +42,7 @@ internal sealed class MainWindow : Window
     internal void SelectPlatform(Platform value) => platform.SelectedIndex = value == Platform.Windows ? 0 : 1;
     internal ProjectSession Session => session;
     internal Control? ActiveView => body.Content as Control;
+    internal string? StatusText => status.Text;
 
     internal MainWindow(Func<Task<string?>>? pickOpenPath = null,
         Func<FilePickerSaveOptions, Task<string?>>? pickExportPath = null, PolicyExport? policyExport = null,
