@@ -1,0 +1,23 @@
+{
+  "schema": [
+    {"name":"DeviceName","type":"String"},
+    {"name":"DeviceId","type":"String"},
+    {"name":"Timestamp","type":"DateTime"},
+    {"name":"RemovableStoragePolicyVerdict","type":"String"},
+    {"name":"AdditionalFields","type":"Dynamic"},
+    {"name":"ReportId","type":"Int64"},
+    {"name":"ActionType","type":"String"},
+    {"name":"RemovableStoragePolicy","type":"String"},
+    {"name":"RemovableStorageAccess","type":"String"},
+    {"name":"MediaName","type":"String"},
+    {"name":"MediaInstanceId","type":"String"},
+    {"name":"MediaSerialNumber","type":"String"},
+    {"name":"MediaVendorId","type":"String"},
+    {"name":"MediaProductId","type":"String"}
+  ],
+  "results": [
+    {"deviceName":"  =formula","deviceId":"synthetic-endpoint-1","timestamp":"2026-01-01T00:00:00Z","reportId":1,"actionType":"RemovableStoragePolicyTriggered","removableStoragePolicy":"Block media","removableStorageAccess":"Write","removableStoragePolicyVerdict":"Deny","mediaName":"Sample USB","mediaInstanceId":"USBSTOR\\SYNTHETIC-1","mediaSerialNumber":"SYNTHETIC","mediaVendorId":"1234","mediaProductId":"ABCD","additionalFields":{"note":"an example, with \"quotes\""}},
+    {"deviceName":"example-host","deviceId":"synthetic-endpoint-2","timestamp":"2026-01-01T00:01:00Z","reportId":2,"actionType":"RemovableStoragePolicyTriggered","removableStoragePolicy":"Block media","removableStorageAccess":"Write","removableStoragePolicyVerdict":"Allow","mediaName":"Sample USB","mediaInstanceId":"USBSTOR\\SYNTHETIC-1","mediaSerialNumber":"SYNTHETIC","mediaVendorId":"1234","mediaProductId":"ABCD"},
+    {"deviceName":"unknown-media","reportId":3,"mediaInstanceId":null}
+  ]
+}

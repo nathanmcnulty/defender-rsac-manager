@@ -1,0 +1,30 @@
+{
+  "schema": [
+    {"name":"Timestamp","type":"DateTime"},
+    {"name":"ReportId","type":"Int64"},
+    {"name":"DeviceId","type":"String"},
+    {"name":"DeviceName","type":"String"},
+    {"name":"ActionType","type":"String"},
+    {"name":"MediaName","type":"String"},
+    {"name":"MediaSerialNumber","type":"String"},
+    {"name":"MediaInstanceId","type":"String"},
+    {"name":"MediaVendorId","type":"String"},
+    {"name":"MediaProductId","type":"String"},
+    {"name":"AdditionalFields","type":"Dynamic"}
+  ],
+  "results": [
+    {
+      "timestamp":"2026-01-01T00:00:00Z",
+      "reportId":42,
+      "deviceId":"synthetic-mount-endpoint",
+      "deviceName":"synthetic-mount-host",
+      "actionType":"UsbDriveMounted",
+      "mediaName":"Sample USB",
+      "mediaSerialNumber":"SYNTHETIC",
+      "mediaInstanceId":"USBSTOR\\SYNTHETIC-1",
+      "mediaVendorId":"1234",
+      "mediaProductId":"ABCD",
+      "additionalFields":{"DeviceDescription":"Sample USB","SerialNumber":"SYNTHETIC","VendorId":"1234","ProductId":"ABCD"}
+    }
+  ]
+}
