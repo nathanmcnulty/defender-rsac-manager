@@ -51,6 +51,22 @@ new pair using the [native lab procedure](release-gates.md#native-validation).
 See the [export rollback details](../app/DeviceControl.Desktop/README.md#native-ui-regression-harness)
 for how the app handles occupied destinations.
 
+## Preview an Intune fixture offline
+
+1. In **Policies**, select the active platform to match the fixture, then choose
+   **Preview Intune fixture (offline)** and open a local JSON file that follows
+   the [Intune fixture format](../app/DeviceControl.Desktop/IntuneFixture.md).
+2. Review the source tenant, resource ID, and applicable template or definition
+   ID as fixture-supplied provenance. Read the reported assignments and scope
+   tag IDs; missing scope metadata is unknown. The preview does not establish
+   effective targeting (group membership, filter results, or delivery). Windows
+   reference semantics and XML mapping are also unknown.
+3. Windows profiles and reusable settings are preview-only. For an eligible
+   macOS configuration with a project open, select **Confirm local macOS
+   import** to add the full mobileconfig to that local project. The project
+   retains the exact mobileconfig source, and the import is persisted only when
+   you select **Save**. **Close preview** leaves the project unchanged.
+
 ## Opt in to live Hunting
 
 Hunting opens with **Embedded fixtures (offline)** selected. Use the unchanged
