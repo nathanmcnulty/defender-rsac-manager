@@ -4,6 +4,7 @@ namespace DeviceControl.Hunting;
 
 public enum DevicePlatform { Windows, MacOS }
 public enum IdentifierKind { InstancePath, SerialNumber, VendorProduct }
+public enum CsvOrigin { Unclassified, IndependentInventory }
 
 public sealed record DeviceIdentifier(IdentifierKind Kind, string Value, string? Product = null);
 
@@ -34,18 +35,26 @@ public sealed record HuntingEvidence(HuntingRow Row) : MappingEvidence;
 
 public sealed record CsvEvidence : MappingEvidence
 {
-    public CsvEvidence(string source, int recordNumber, IReadOnlyDictionary<string, string?> fields)
+    public CsvEvidence(string source, int recordNumber, IReadOnlyDictionary<string, string?> fields,
+        CsvOrigin origin = CsvOrigin.Unclassified)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordNumber);
+        if (!Enum.IsDefined(origin))
+            throw new ArgumentOutOfRangeException(nameof(origin));
         Source = source;
         RecordNumber = recordNumber;
         Fields = new ReadOnlyDictionary<string, string?>(new Dictionary<string, string?>(fields, StringComparer.Ordinal));
+        Origin = origin;
     }
 
     public string Source { get; }
     public int RecordNumber { get; }
     public IReadOnlyDictionary<string, string?> Fields { get; }
+    public CsvOrigin Origin { get; }
+
+    internal bool IsIndependentInventory => Origin == CsvOrigin.IndependentInventory &&
+        !Fields.Keys.Any(HuntingResults.IsCsvSourceHeader);
 }
 
 public sealed record MappingInput
@@ -66,7 +75,7 @@ public sealed record MappingInput
     public MappingEvidence Evidence { get; }
 
     public bool RequiresPlatformValidation =>
-        Platform == DevicePlatform.MacOS && Evidence is HuntingEvidence;
+        Platform == DevicePlatform.MacOS && Evidence is not CsvEvidence { IsIndependentInventory: true };
 
     public long SourceRowNumber => Evidence switch
     {
@@ -90,7 +99,14 @@ public sealed record MappingInput
     public static MappingInput FromHunting(DevicePlatform platform, HuntingRow row) =>
         new(platform, row.TextEvidence("MediaName"), MediaFields.Read(row.TextEvidence), new HuntingEvidence(row));
 
-    // The CSV importer resolves source headers to canonical names and supplies their exact decoded values.
-    public static MappingInput FromCsv(DevicePlatform platform, CsvEvidence evidence, Func<string, string?> field) =>
-        new(platform, field("MediaName"), MediaFields.Read(field), evidence);
+    // Resolve canonical names to source headers. Values come from the cited record.
+    public static MappingInput FromCsv(DevicePlatform platform, CsvEvidence evidence, Func<string, string?> sourceHeader)
+    {
+        string? ReadField(string canonicalName) =>
+            sourceHeader(canonicalName) is { } header && evidence.Fields.TryGetValue(header, out var value)
+                ? value
+                : null;
+
+        return new(platform, ReadField("MediaName"), MediaFields.Read(ReadField), evidence);
+    }
 }

@@ -9,15 +9,24 @@ public sealed record ResultFilter(string Column, string Text, bool Exact = false
 
 public static class HuntingResults
 {
+    public const string CsvSourceHeader = "DeviceControlHuntingSource";
+
     public static IEnumerable<HuntingRow> Filter(this HuntingResult result, params ResultFilter[] filters) =>
         result.Rows.Where(row => filters.All(filter => filter.Matches(row)));
 
     public static void WriteCsv(this HuntingResult result, TextWriter writer, params ResultFilter[] filters)
     {
-        WriteRecord(writer, result.Schema.Select(column => column.Name));
+        var headers = result.Schema.Select(column => column.Name).ToArray();
+        if (headers.Any(IsCsvSourceHeader))
+            throw new InvalidOperationException($"The hunting schema uses the reserved CSV header '{CsvSourceHeader}'.");
+
+        WriteRecord(writer, headers.Append(CsvSourceHeader));
         foreach (var row in result.Filter(filters))
-            WriteRecord(writer, result.Schema.Select(column => row.Value(column.Name) ?? ""));
+            WriteRecord(writer, headers.Select(header => row.Value(header) ?? "").Append("Hunting"));
     }
+
+    public static bool IsCsvSourceHeader(string header) =>
+        string.Equals(header.Trim(), CsvSourceHeader, StringComparison.OrdinalIgnoreCase);
 
     private static void WriteRecord(TextWriter writer, IEnumerable<string> fields)
     {

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using DeviceControl.Hunting;
+using Microsoft.VisualBasic.FileIO;
 
 var edited = HuntingPresets.PolicyImpact with
 {
@@ -11,9 +12,12 @@ var body = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "
 var fixture = new HuntingResponse(HttpStatusCode.OK, body, "synthetic-policy-impact", "fixture-1");
 var fallbackQuery = edited with { Query = edited.Query + "\n// fixture for model-only evidence" };
 var modelOnly = body.Replace("USBSTOR\\\\SYNTHETIC-1", "").Replace("\"SYNTHETIC\"", "\"\"");
+var discoveryBody = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "discovery.json"));
+var emptyQuery = HuntingPresets.Discovery with { Query = HuntingPresets.Discovery.Query + "\n| take 0" };
 var transport = new FixtureHuntingTransport([(edited, fixture),
     (fallbackQuery, fixture with { Body = modelOnly, Source = "synthetic-model-only" }),
-    (HuntingPresets.Discovery, new(HttpStatusCode.OK, """{"schema":[],"results":[]}""", "empty")),
+    (HuntingPresets.Discovery, new(HttpStatusCode.OK, discoveryBody, "synthetic-discovery")),
+    (emptyQuery, new(HttpStatusCode.OK, """{"schema":[],"results":[]}""", "empty")),
     (new("DeviceEvents"), new(HttpStatusCode.TooManyRequests, """{"error":{"code":"TooManyRequests"}}""", "error"))]);
 var captured = new CapturingTransport(transport);
 var client = new GraphHuntingClient(captured);
@@ -66,26 +70,68 @@ Check(fallback.Identifier is { Kind: IdentifierKind.VendorProduct, Value: "1234"
 var import = new CsvEvidence("synthetic.csv", 2, new Dictionary<string, string?>
 {
     ["Serial"] = "SYNTHETIC", ["Vendor"] = "1234", ["Product"] = "ABCD", ["Name"] = "Sample USB"
-});
-var mapped = MappingInput.FromCsv(DevicePlatform.Windows, import, field => field switch
-{
-    "MediaSerialNumber" => import.Fields["Serial"],
-    "MediaVendorId" => import.Fields["Vendor"],
-    "MediaProductId" => import.Fields["Product"],
-    "MediaName" => import.Fields["Name"],
-    _ => null
-});
+}, CsvOrigin.IndependentInventory);
+var mapped = MappingInput.FromCsv(DevicePlatform.Windows, import, ManualHeader);
 var huntingMapping = MappingInput.FromHunting(DevicePlatform.Windows, result.Rows[0]);
-Check(mapped.ToPeripheralCandidate() is { } candidate && candidate == huntingMapping.ToPeripheralCandidate() &&
+var candidate = mapped.ToPeripheralCandidate();
+Check(candidate is not null && candidate == huntingMapping.ToPeripheralCandidate() &&
     mapped.SourceRowNumber == 2 && huntingMapping.SourceRowNumber == 1 &&
     huntingMapping.Evidence is HuntingEvidence { Row.RowNumber: 1 } &&
     mapped.Evidence == import && !mapped.RequiresPlatformValidation, "shared candidate contract and source identity");
+Check(MappingInput.FromCsv(DevicePlatform.MacOS, import, ManualHeader).ToPeripheralCandidate() == candidate,
+    "independent manual macOS inventory still projects a candidate");
+var otherRow = new CsvEvidence("synthetic.csv", 3, new Dictionary<string, string?>
+{
+    ["Serial"] = "OTHER", ["Vendor"] = "5678", ["Product"] = "CDEF", ["Name"] = "Other USB"
+});
+var wrongRow = MappingInput.FromCsv(DevicePlatform.Windows, import,
+    field => ManualHeader(field) is { } header ? otherRow.Fields[header] : null);
+Check(wrongRow.ToPeripheralCandidate() is null && wrongRow.Evidence == import,
+    "values from another row cannot replace headers or become evidence for this row");
 var macMapping = MappingInput.FromHunting(DevicePlatform.MacOS, result.Rows[0]);
 Check(macMapping.RequiresPlatformValidation && macMapping.ToPeripheralCandidate() is null, "macOS candidate gate");
 Check(MappingInput.FromHunting(DevicePlatform.Windows, result.Rows[2]).ToPeripheralCandidate() is null,
     "incomplete peripheral evidence does not produce a candidate");
 
-Check((await client.RunAsync(HuntingPresets.Discovery)).Coverage.ReturnedRows == 0, "empty fixture result");
+var discovery = await client.RunAsync(HuntingPresets.Discovery);
+var discoveryClauses = HuntingPresets.Discovery.Query.Split('|', StringSplitOptions.TrimEntries);
+Check(discoveryClauses.Contains(
+    """where ActionType in~ ("UsbDriveMounted", "UsbDriveUnmounted", "RemovableStoragePolicyTriggered")"""),
+    "discovery action coverage");
+string[] discoveryColumns = ["Timestamp", "ReportId", "DeviceId", "DeviceName", "ActionType", "MediaName",
+    "MediaSerialNumber", "MediaInstanceId", "MediaVendorId", "MediaProductId", "AdditionalFields"];
+Check(discoveryClauses.Single(clause => clause.StartsWith("project ", StringComparison.Ordinal))["project ".Length..]
+    .Split(',', StringSplitOptions.TrimEntries).SequenceEqual(discoveryColumns) &&
+    discovery.Schema.Select(column => column.Name).SequenceEqual(discoveryColumns), "discovery projection");
+var mount = discovery.Rows.Single();
+Check(mount.Value("ActionType") == "UsbDriveMounted" && mount.Value("ReportId") == "42" &&
+    MappingInput.FromHunting(DevicePlatform.Windows, mount).ToPeripheralCandidate() == candidate,
+    "synthetic mount maps to an evidence-backed candidate");
+
+using var mountCsv = new StringWriter();
+discovery.WriteCsv(mountCsv);
+using var parser = new TextFieldParser(new StringReader(mountCsv.ToString())) { TrimWhiteSpace = false };
+parser.SetDelimiters(",");
+var exportedHeaders = parser.ReadFields()!;
+var exportedValues = parser.ReadFields()!;
+var exportedFields = exportedHeaders.Zip(exportedValues)
+    .ToDictionary(pair => pair.First, pair => (string?)pair.Second);
+Check(parser.EndOfData && exportedHeaders.SequenceEqual(discoveryColumns.Append(HuntingResults.CsvSourceHeader)) &&
+    exportedFields[HuntingResults.CsvSourceHeader] == "Hunting", "hunting CSV provenance survives decoding");
+var reimport = new CsvEvidence("mount.csv", 2, exportedFields);
+var reimportedMac = MappingInput.FromCsv(DevicePlatform.MacOS, reimport, field => field);
+Check(reimportedMac.RequiresPlatformValidation && reimportedMac.ToPeripheralCandidate() is null &&
+    MappingInput.FromCsv(DevicePlatform.Windows, reimport, field => field).ToPeripheralCandidate() == candidate,
+    "hunting export reimport retains the macOS gate and the Windows candidate");
+var manualRoute = new CsvEvidence("mount.csv", 2, exportedFields, CsvOrigin.IndependentInventory);
+Check(MappingInput.FromCsv(DevicePlatform.MacOS, manualRoute, field => field).ToPeripheralCandidate() is null,
+    "hunting provenance takes precedence over independent inventory selection");
+exportedFields.Remove(HuntingResults.CsvSourceHeader);
+var legacyExport = new CsvEvidence("legacy-mount.csv", 2, exportedFields);
+Check(MappingInput.FromCsv(DevicePlatform.MacOS, legacyExport, field => field).ToPeripheralCandidate() is null,
+    "unclassified CSV without provenance fails closed");
+
+Check((await client.RunAsync(emptyQuery)).Coverage.ReturnedRows == 0, "empty fixture result");
 var throttled = await ExpectAsync<HuntingServiceException>(() => client.RunAsync(new("DeviceEvents")));
 Check(throttled.Response.Status == HttpStatusCode.TooManyRequests &&
     throttled.Response.Body.Contains("TooManyRequests"), "Graph error response");
@@ -94,6 +140,15 @@ Check(!defaultBody.RootElement.TryGetProperty("Timespan", out _), "optional time
 await ExpectAsync<InvalidOperationException>(() => client.RunAsync(edited with { Timespan = "PT5H" }));
 await ExpectAsync<OperationCanceledException>(() => client.RunAsync(edited, new CancellationToken(true)));
 Console.WriteLine("All hunting fixture checks passed.");
+
+static string? ManualHeader(string field) => field switch
+{
+    "MediaSerialNumber" => "Serial",
+    "MediaVendorId" => "Vendor",
+    "MediaProductId" => "Product",
+    "MediaName" => "Name",
+    _ => null
+};
 
 static void Check(bool condition, string name)
 {
