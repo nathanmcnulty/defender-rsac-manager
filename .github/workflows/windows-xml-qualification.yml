@@ -1,0 +1,32 @@
+name: Hosted Windows XML qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [wave/hosted-windows-xml-validation]
+    paths:
+      - '.github/workflows/windows-xml-qualification.yml'
+      - 'tools/windows-xml-qualification/**'
+      - 'core/dotnet/DeviceControl.Formats/WindowsPolicy.cs'
+      - 'core/dotnet/DeviceControl.Formats/FormatValidation.cs'
+
+permissions:
+  contents: read
+
+jobs:
+  native-parser:
+    if: >-
+      github.repository == 'nathanmcnulty/defender-rsac-manager' &&
+      github.event.repository.private == true &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/wave/hosted-windows-xml-validation')
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Qualify the synthetic exports
+        shell: pwsh
+        env:
+          HOSTED_RUNNER: ${{ runner.environment }}
+        run: ./tools/windows-xml-qualification/Test-HostedXml.ps1

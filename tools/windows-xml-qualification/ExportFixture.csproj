@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RestoreSources>$(MSBuildProjectDirectory)</RestoreSources>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile the product's Windows formatter without the macOS schema package. -->
+    <Compile Include="../../core/dotnet/DeviceControl.Formats/WindowsPolicy.cs" />
+    <Compile Include="../../core/dotnet/DeviceControl.Formats/FormatValidation.cs" />
+  </ItemGroup>
+</Project>
