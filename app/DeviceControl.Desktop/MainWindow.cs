@@ -28,7 +28,7 @@ internal sealed class MainWindow : Window
     private readonly PoliciesView policies;
     private readonly HuntingEditor hunting;
     private readonly OfflinePolicies offlinePolicies;
-    private readonly Func<Task<string?>>? pickProjectPath;
+    private readonly Func<Task<string?>>? pickOpenPath;
     private readonly Func<FilePickerSaveOptions, Task<string?>>? pickExportPath;
     private bool confirmedClose;
 
@@ -43,11 +43,11 @@ internal sealed class MainWindow : Window
     internal ProjectSession Session => session;
     internal Control? ActiveView => body.Content as Control;
 
-    internal MainWindow(Func<Task<string?>>? pickProjectPath = null,
+    internal MainWindow(Func<Task<string?>>? pickOpenPath = null,
         Func<FilePickerSaveOptions, Task<string?>>? pickExportPath = null, PolicyExport? policyExport = null,
         Func<Task<Stream?>>? openIntuneFixture = null)
     {
-        this.pickProjectPath = pickProjectPath;
+        this.pickOpenPath = pickOpenPath;
         this.pickExportPath = pickExportPath;
         Title = "Device Control Manager";
         Width = 1160;
@@ -186,7 +186,7 @@ internal sealed class MainWindow : Window
     {
         if (!await CanLeave())
             return;
-        var path = await (pickProjectPath ?? PickProjectPath)();
+        var path = await (pickOpenPath ?? PickProjectPath)();
         if (path is null)
             return;
         session.Open(path);
@@ -203,6 +203,23 @@ internal sealed class MainWindow : Window
             FileTypeFilter = [ProjectFile, FilePickerFileTypes.All]
         });
         return files.Count == 0 ? null : LocalPath(files[0]);
+    }
+
+    internal async Task<string?> ReadInventoryCsv()
+    {
+        if (pickOpenPath is not null)
+            return await pickOpenPath() is { } path ? await File.ReadAllTextAsync(path) : null;
+
+        var files = await StorageProvider.OpenFilePickerAsync(new()
+        {
+            Title = "Choose an inventory CSV",
+            FileTypeFilter = [new("CSV") { Patterns = ["*.csv"] }]
+        });
+        if (files.Count == 0)
+            return null;
+        using var file = files[0];
+        using var reader = new StreamReader(await file.OpenReadAsync());
+        return await reader.ReadToEndAsync();
     }
 
     internal async Task<string?> PickExportPath(FilePickerSaveOptions options)
