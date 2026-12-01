@@ -127,7 +127,16 @@ public static class MacCustomConfigurationAdapter
             MaxCharactersFromEntities = 1024,
             MaxCharactersInDocument = 16 * 1024 * 1024
         });
-        var document = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+        XDocument document;
+        try
+        {
+            document = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+        }
+        catch (XmlException)
+        {
+            // Parser diagnostics can include tenant-controlled element names.
+            throw new InvalidDataException("Malformed macOS configuration XML.");
+        }
         if (document.DocumentType?.InternalSubset is { Length: > 0 })
             throw new InvalidDataException("Internal DTD subsets are unsupported.");
         var top = document.Root?.Name == "plist" ? document.Root.Elements().SingleOrDefault() : null;

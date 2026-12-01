@@ -7,6 +7,7 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);fixtures/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../DeviceControl.Graph/DeviceControl.Graph.csproj" />
     <ProjectReference Include="../DeviceControl.Intune/DeviceControl.Intune.csproj" />
     <ProjectReference Include="../DeviceControl.Intune.Adapters/DeviceControl.Intune.Adapters.csproj" />
   </ItemGroup>

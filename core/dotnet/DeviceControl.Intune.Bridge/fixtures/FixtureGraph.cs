@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DeviceControl.Graph;
 using DeviceControl.Intune;
 using DeviceControl.Intune.Adapters;
 using DeviceControl.Intune.Bridge;
@@ -107,5 +108,28 @@ internal sealed class FixtureJournal : IOperationJournal
     {
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(operations.GetValueOrDefault(operationId));
+    }
+}
+
+internal sealed class FixtureDelegatedGraph(Guid tenantId) : IGraphTransport
+{
+    private readonly Dictionary<(GraphOperation, string), JsonElement> responses = new();
+
+    public int Reads { get; private set; }
+
+    public JsonElement this[GraphOperation operation, string id]
+    {
+        set => responses[(operation, id)] = value;
+    }
+
+    public Task<JsonElement> SendAsync(GraphRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.TenantId != tenantId || request.ResourceId is null ||
+            request.Query is not null || request.Timespan is not null)
+            throw new InvalidDataException("Unexpected delegated fixture request.");
+
+        Reads++;
+        return Task.FromResult(responses[(request.Operation, request.ResourceId)]);
     }
 }
