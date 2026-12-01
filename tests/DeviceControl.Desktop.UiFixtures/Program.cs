@@ -68,6 +68,7 @@ internal sealed class FixtureApp : Application
             try
             {
                 await Exercise(desktop, window, pickers, root);
+                await ExerciseGroupsCsvRoundTrip(desktop, window, pickers, root);
             }
             catch (Exception error)
             {
@@ -402,6 +403,153 @@ internal sealed class FixtureApp : Application
 
         void Originals() => Require(File.ReadAllText(groups) == "original groups" && File.ReadAllText(rules) == "original rules",
             "Export changed an original file on cancellation or failure.");
+    }
+
+    private static async Task ExerciseGroupsCsvRoundTrip(IClassicDesktopStyleApplicationLifetime desktop,
+        MainWindow window, ScriptedPicker pickers, string root)
+    {
+        var projectPath = Path.Combine(root, "groups-csv.dcproject");
+        var csvPath = Path.Combine(root, "groups-csv.csv");
+        File.WriteAllText(csvPath, """
+            asset_serial,product_code,asset_label,vendor_code
+            WIN-01,00a1,Windows reader,12ab
+            WIN-01,00a1,Duplicate reader,12ab
+            BAD-01,00a2,Invalid reader,invalid
+            MAC-01,00a3,Mac reader,12ab
+            SKIP-01,00a4,Unselected reader,12ab
+            """);
+        var existing = new Peripheral(Guid.Parse("66666666-6666-4666-8666-666666666666"),
+            "Existing device", "1234", "5678", "KEEP-01");
+        var windowsGroup = new PeripheralGroup(Guid.Parse(FirstId), "Windows destination", Platform.Windows, [existing.Id]);
+        var macGroup = new PeripheralGroup(Guid.Parse(SecondId), "Mac destination", Platform.MacOS, []);
+        var unrelated = new PeripheralGroup(Guid.Parse("55555555-5555-4555-8555-555555555555"),
+            "Unrelated group", Platform.Windows, [existing.Id]);
+        var setup = new ProjectSession();
+        setup.Create(projectPath, "Groups CSV fixture");
+        setup.Update(setup.RequireProject() with { Inventory = [existing], Groups = [windowsGroup, macGroup, unrelated] });
+        var policies = new OfflinePolicies(setup);
+        var windowsPolicy = policies.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair,
+            "Existing Windows policy", WindowsGroups, WindowsRules);
+        var macProfile = MacMobileConfig.Create(MacPolicy.Import(MacJson), "example.synthetic.csv", "Existing macOS policy");
+        var macPolicy = policies.Import(Platform.MacOS, PolicyFileFormat.MacMobileConfig,
+            "Existing macOS policy", macProfile.Export(), null);
+        setup.Save();
+        var original = setup.RequireProject();
+        var originalBytes = File.ReadAllBytes(projectPath);
+
+        Click(window, "_Close project");
+        await WaitFor(() => Status(window, "Project closed."));
+        await Open();
+        List("Workspace navigation").SelectedItem = "Groups";
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        SelectGroup("Windows", windowsGroup);
+        var dialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid");
+        Row(dialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
+        Require(Row(dialog, "Line 3 · Duplicate").IsEnabled &&
+            Status(dialog, "Reuses line 2"), "The CSV preview did not identify the earlier duplicate row.");
+        await Apply(dialog, "Imported 1 selected CSV row into Windows destination.");
+
+        SelectGroup("macOS", macGroup);
+        dialog = await Preview("macOS", macGroup, "2 ready · 2 duplicate · 1 invalid");
+        Require(Status(dialog, "Reuses existing inventory"), "The second preview did not identify existing inventory.");
+        Row(dialog, "Line 2 · Duplicate · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
+        Row(dialog, "Line 5 · Ready · Mac reader · 12AB:00A3 · MAC-01").IsChecked = true;
+        await Apply(dialog, "Imported 2 selected CSV rows into Mac destination.");
+        Require(Status(window, "Unsaved changes") && originalBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
+            "Applying selected rows did not leave the file unchanged until Save.");
+
+        Click(window, "_Save");
+        await WaitFor(() => Status(window, "Saved groups-csv.dcproject"));
+        Click(window, "_Close project");
+        await WaitFor(() => Status(window, "Project closed."));
+        await Open();
+
+        SelectGroup("macOS", macGroup);
+        var inventory = List("Shared inventory");
+        Require(inventory.Items.Cast<Peripheral>().Select(device => device.Name).Order(StringComparer.Ordinal)
+            .SequenceEqual(new[] { "Existing device", "Mac reader", "Windows reader" }),
+            "Reopened inventory lost the existing device or included an invalid, duplicate, or unselected row.");
+        var win = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Windows reader");
+        var mac = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Mac reader");
+        inventory.SelectedItem = win;
+        Require(Status(window, "Memberships · Windows destination (Windows), Mac destination (macOS)"),
+            "The reopened Groups view did not show both memberships for the shared device.");
+        inventory.SelectedItem = mac;
+        Require(Status(window, "Memberships · Mac destination (macOS)"),
+            "The reopened Groups view did not show the macOS device membership.");
+
+        var reopened = window.Session.RequireProject();
+        var reopenedUnrelated = reopened.Groups.Single(group => group.Id == unrelated.Id);
+        Require(reopened.Id == original.Id && reopened.Name == original.Name && reopened.Inventory.Contains(existing) &&
+            reopened.Groups.Length == 3 && reopenedUnrelated.Name == unrelated.Name &&
+            reopenedUnrelated.Platform == unrelated.Platform && reopenedUnrelated.MemberIds.SequenceEqual(unrelated.MemberIds),
+            "CSV import changed unrelated project data.");
+        Require(reopened.Groups.Single(group => group.Id == windowsGroup.Id).MemberIds.SequenceEqual(new[] { existing.Id, win.Id }) &&
+            reopened.Groups.Single(group => group.Id == macGroup.Id).MemberIds.SequenceEqual(new[] { win.Id, mac.Id }),
+            "The saved groups did not retain exactly the expected members.");
+        Require(reopened.Policies.SequenceEqual(new[] { windowsPolicy, macPolicy }),
+            "CSV import changed the existing Windows XML or macOS profile, including their rule references.");
+        Console.WriteLine("UI_FIXTURE_OK GroupsCsvRoundTrip");
+
+        ListBox List(string name) => window.GetVisualDescendants().OfType<ListBox>()
+            .Single(list => Avalonia.Automation.AutomationProperties.GetName(list) == name);
+
+        void SelectGroup(string platform, PeripheralGroup group)
+        {
+            window.GetVisualDescendants().OfType<ComboBox>()
+                .Single(box => Avalonia.Automation.AutomationProperties.GetName(box) == "Active platform")
+                .SelectedItem = platform;
+            var groups = List("Groups on the active platform");
+            groups.SelectedItem = groups.Items.Cast<PeripheralGroup>().Single(item => item.Id == group.Id);
+        }
+
+        async Task Open()
+        {
+            pickers.OpenPath = projectPath;
+            Click(window, "_Open project");
+            await WaitFor(() => Status(window, "Opened groups-csv.dcproject"));
+        }
+
+        async Task<CsvWindow> Preview(string platform, PeripheralGroup group, string summary)
+        {
+            pickers.OpenPath = csvPath;
+            Click(window, "Import _CSV");
+            CsvWindow? csv = null;
+            await WaitFor(() => (csv = desktop.Windows.OfType<CsvWindow>().SingleOrDefault()) is not null);
+            var preview = csv!;
+            Require(Status(preview, $"Destination · {platform} / {group.Name}"), "CSV dialog opened for the wrong group.");
+            Click(preview, "Preview rows");
+            Require(Status(preview, "Map the name, vendor ID and product ID"), "Preview did not require header mapping.");
+            Map("Name", "asset_label");
+            Map("Vendor ID", "vendor_code");
+            Map("Product ID", "product_code");
+            Map("Serial number", "asset_serial");
+            Click(preview, "Preview rows");
+            Require(Status(preview, summary), $"Unexpected CSV preview for {platform}.");
+            await WaitFor(() => preview.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
+            Require(!Row(preview, "Line 4 · Invalid").IsEffectivelyEnabled &&
+                preview.GetVisualDescendants().OfType<CheckBox>().All(box => box.IsChecked == false) &&
+                !preview.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Apply selected")).IsEnabled,
+                "An invalid or unselected row could be applied.");
+            return preview;
+
+            void Map(string label, string header)
+            {
+                var picker = preview.GetVisualDescendants().OfType<ComboBox>()
+                    .Single(box => box.Parent is StackPanel stack &&
+                        stack.Children.OfType<TextBlock>().Any(text => text.Text == label));
+                picker.SelectedItem = picker.Items.Cast<string>().Single(item => item == header);
+            }
+        }
+
+        static CheckBox Row(CsvWindow dialog, string text) => dialog.GetVisualDescendants().OfType<CheckBox>()
+            .Single(box => box.Content is TextBlock label && label.Text?.StartsWith(text, StringComparison.Ordinal) == true);
+
+        async Task Apply(CsvWindow dialog, string status)
+        {
+            Click(dialog, "Apply selected");
+            await WaitFor(() => !dialog.IsVisible && Status(window, status));
+        }
     }
 
     private static async Task ExerciseHuntingSource(MainWindow window, string nonExecutable)

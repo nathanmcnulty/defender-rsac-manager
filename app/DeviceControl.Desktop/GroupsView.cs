@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
-using Avalonia.Platform.Storage;
 using DeviceControl.Projects;
 
 namespace DeviceControl.Desktop;
@@ -211,17 +210,9 @@ internal sealed class GroupsView : UserControl
     {
         if (Group is not { } group)
             return;
-        var files = await owner.StorageProvider.OpenFilePickerAsync(new()
-        {
-            Title = "Choose an inventory CSV",
-            FileTypeFilter = [new("CSV") { Patterns = ["*.csv"] }]
-        });
-        if (files.Count == 0)
+        var csv = await owner.ReadInventoryCsv();
+        if (csv is null)
             return;
-        string csv;
-        await using (var stream = await files[0].OpenReadAsync())
-        using (var reader = new StreamReader(stream))
-            csv = await reader.ReadToEndAsync();
         if (await new CsvWindow(session, group, csv).ShowDialog<int>(owner) is var count && count > 0)
         {
             owner.RefreshContext();
