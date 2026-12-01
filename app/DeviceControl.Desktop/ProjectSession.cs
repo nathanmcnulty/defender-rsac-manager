@@ -7,6 +7,7 @@ internal sealed class ProjectSession
     private ProjectStore? store;
     private ProjectSnapshot? snapshot;
     internal Project? Current { get; private set; }
+    internal long OpenInstance { get; private set; }
     internal string? Path => store?.Path;
     internal int? FormatVersion => snapshot?.FormatVersion;
     internal bool IsDirty => Current is not null && !ReferenceEquals(Current, snapshot?.Project);
@@ -15,6 +16,7 @@ internal sealed class ProjectSession
     {
         var next = new ProjectStore(path);
         Install(next, next.Create(Project.Create(name.Trim())));
+        OpenInstance++;
     }
 
     internal PeripheralGroup AddGroup(Platform platform, string name)
@@ -29,6 +31,7 @@ internal sealed class ProjectSession
     {
         var next = new ProjectStore(path);
         Install(next, next.Load());
+        OpenInstance++;
     }
 
     internal void Close()
@@ -36,6 +39,7 @@ internal sealed class ProjectSession
         store = null;
         snapshot = null;
         Current = null;
+        OpenInstance++;
     }
 
     internal void Save()

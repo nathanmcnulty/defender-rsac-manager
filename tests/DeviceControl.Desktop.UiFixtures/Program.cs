@@ -443,11 +443,82 @@ internal sealed class FixtureApp : Application
         List("Workspace navigation").SelectedItem = "Groups";
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         SelectGroup("Windows", windowsGroup);
-        var dialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid");
+        var copyPath = Path.Combine(root, "groups-csv-copy.dcproject");
+        File.Copy(projectPath, copyPath);
+        var pendingCsv = pickers.HoldNextOpen();
+        Click(window, "Import _CSV");
+        await Open(copyPath);
+        var copy = window.Session.RequireProject();
+        Require(copy.Id == original.Id && copy.Groups.Any(group => group.Id == windowsGroup.Id),
+            "The replacement project must share the CSV destination IDs.");
+        pendingCsv.SetResult(csvPath);
+        const string contextChanged = "Project or platform changed. Start the CSV import again.";
+        await WaitFor(() => Status(window, contextChanged) || desktop.Windows.OfType<CsvWindow>().Any());
+        Require(!desktop.Windows.OfType<CsvWindow>().Any(), "A late CSV picker opened a dialog for the replacement project.");
+        Require(ReferenceEquals(copy, window.Session.Current) && !window.Session.IsDirty &&
+            originalBytes.SequenceEqual(File.ReadAllBytes(copyPath)), "The late CSV picker changed the replacement project.");
+
+        SelectGroup("Windows", windowsGroup);
+        var pendingProject = pickers.HoldNextOpen();
+        Click(window, "_Open project");
+        var staleDialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid");
+        Row(staleDialog, "Line 2 · Ready").IsChecked = true;
+        pendingProject.SetResult(projectPath);
+        await WaitFor(() => Status(window, "Opened groups-csv.dcproject"));
+        var replacement = window.Session.RequireProject();
+        Click(staleDialog, "Apply selected");
+        Require(staleDialog.IsVisible && Status(staleDialog, contextChanged),
+            "Apply did not report that the import context had changed.");
+        Require(ReferenceEquals(replacement, window.Session.Current) && !window.Session.IsDirty &&
+            originalBytes.SequenceEqual(File.ReadAllBytes(projectPath)), "Stale CSV Apply changed the replacement project.");
+        Click(staleDialog, "Preview rows");
+        Require(Status(staleDialog, contextChanged) &&
+            !staleDialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Apply selected")).IsEnabled,
+            "The stale CSV dialog allowed a fresh preview against the replacement project.");
+        Click(staleDialog, "Cancel");
+        await WaitFor(() => !staleDialog.IsVisible);
+        Console.WriteLine("UI_FIXTURE_OK GroupsCsvContext");
+
+        SelectGroup("Windows", windowsGroup);
+        pendingCsv = pickers.HoldNextOpen();
+        Click(window, "Import _CSV");
+        SelectGroup("Windows", unrelated);
+        Click(window, "_Rename");
+        var renameDialog = desktop.Windows.Single(dialog => dialog.Title == "Rename group");
+        const string editedUnrelatedName = "Edited unrelated group";
+        renameDialog.GetVisualDescendants().OfType<TextBox>().Single().Text = editedUnrelatedName;
+        Click(renameDialog, "Apply");
+        await WaitFor(() => Status(window, "Group updated."));
+        Click(window, "_Save");
+        await WaitFor(() => Status(window, "Saved groups-csv.dcproject"));
+        var editedBytes = File.ReadAllBytes(projectPath);
+
+        pendingCsv.SetResult(csvPath);
+        const string windowsSummary = "3 ready · 1 duplicate · 1 invalid";
+        var dialog = await MapPreview("Windows", windowsGroup, windowsSummary);
         Row(dialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
         Require(Row(dialog, "Line 3 · Duplicate").IsEnabled &&
             Status(dialog, "Reuses line 2"), "The CSV preview did not identify the earlier duplicate row.");
-        await Apply(dialog, "Imported 1 selected CSV row into Windows destination.");
+
+        var beforeRename = window.Session.RequireProject();
+        var currentDestination = beforeRename.Groups.Single(group => group.Id == windowsGroup.Id);
+        const string editedDestinationName = "Renamed Windows destination";
+        window.Session.Update(beforeRename with
+        {
+            Groups = beforeRename.Groups.Replace(currentDestination, currentDestination with { Name = editedDestinationName })
+        });
+        var afterRename = window.Session.RequireProject();
+        Click(dialog, "Apply selected");
+        Require(dialog.IsVisible && Status(dialog, "The project changed. Generate a new import preview.") &&
+            ReferenceEquals(afterRename, window.Session.Current),
+            "A same-session edit after preview did not reject stale Apply without changing the project.");
+        Click(dialog, "Preview rows");
+        Require(Status(dialog, windowsSummary) && Status(dialog, $"Destination · Windows / {editedDestinationName}"),
+            "A fresh preview did not use the current destination.");
+        await WaitFor(() => dialog.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
+        Row(dialog, "Line 2 · Ready").IsChecked = true;
+        await Apply(dialog, $"Imported 1 selected CSV row into {editedDestinationName}.");
+        Console.WriteLine("UI_FIXTURE_OK GroupsCsvSameSessionEdits");
 
         SelectGroup("macOS", macGroup);
         dialog = await Preview("macOS", macGroup, "2 ready · 2 duplicate · 1 invalid");
@@ -455,7 +526,7 @@ internal sealed class FixtureApp : Application
         Row(dialog, "Line 2 · Duplicate · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
         Row(dialog, "Line 5 · Ready · Mac reader · 12AB:00A3 · MAC-01").IsChecked = true;
         await Apply(dialog, "Imported 2 selected CSV rows into Mac destination.");
-        Require(Status(window, "Unsaved changes") && originalBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
+        Require(Status(window, "Unsaved changes") && editedBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
             "Applying selected rows did not leave the file unchanged until Save.");
 
         Click(window, "_Save");
@@ -472,7 +543,7 @@ internal sealed class FixtureApp : Application
         var win = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Windows reader");
         var mac = inventory.Items.Cast<Peripheral>().Single(device => device.Name == "Mac reader");
         inventory.SelectedItem = win;
-        Require(Status(window, "Memberships · Windows destination (Windows), Mac destination (macOS)"),
+        Require(Status(window, $"Memberships · {editedDestinationName} (Windows), Mac destination (macOS)"),
             "The reopened Groups view did not show both memberships for the shared device.");
         inventory.SelectedItem = mac;
         Require(Status(window, "Memberships · Mac destination (macOS)"),
@@ -481,7 +552,7 @@ internal sealed class FixtureApp : Application
         var reopened = window.Session.RequireProject();
         var reopenedUnrelated = reopened.Groups.Single(group => group.Id == unrelated.Id);
         Require(reopened.Id == original.Id && reopened.Name == original.Name && reopened.Inventory.Contains(existing) &&
-            reopened.Groups.Length == 3 && reopenedUnrelated.Name == unrelated.Name &&
+            reopened.Groups.Length == 3 && reopenedUnrelated.Name == editedUnrelatedName &&
             reopenedUnrelated.Platform == unrelated.Platform && reopenedUnrelated.MemberIds.SequenceEqual(unrelated.MemberIds),
             "CSV import changed unrelated project data.");
         Require(reopened.Groups.Single(group => group.Id == windowsGroup.Id).MemberIds.SequenceEqual(new[] { existing.Id, win.Id }) &&
@@ -503,17 +574,23 @@ internal sealed class FixtureApp : Application
             groups.SelectedItem = groups.Items.Cast<PeripheralGroup>().Single(item => item.Id == group.Id);
         }
 
-        async Task Open()
+        async Task Open(string? path = null)
         {
-            pickers.OpenPath = projectPath;
+            path ??= projectPath;
+            pickers.OpenPath = path;
             Click(window, "_Open project");
-            await WaitFor(() => Status(window, "Opened groups-csv.dcproject"));
+            await WaitFor(() => Status(window, $"Opened {Path.GetFileName(path)}"));
         }
 
         async Task<CsvWindow> Preview(string platform, PeripheralGroup group, string summary)
         {
             pickers.OpenPath = csvPath;
             Click(window, "Import _CSV");
+            return await MapPreview(platform, group, summary);
+        }
+
+        async Task<CsvWindow> MapPreview(string platform, PeripheralGroup group, string summary)
+        {
             CsvWindow? csv = null;
             await WaitFor(() => (csv = desktop.Windows.OfType<CsvWindow>().SingleOrDefault()) is not null);
             var preview = csv!;
@@ -796,6 +873,7 @@ internal sealed class FixtureApp : Application
 
     private sealed class ScriptedPicker
     {
+        private TaskCompletionSource<string?>? nextOpen;
         internal string? IntuneFixture { get; set; }
         internal Task<Stream?> OpenIntune() => Task.FromResult<Stream?>(
             IntuneFixture is { } json ? new MemoryStream(Encoding.UTF8.GetBytes(json)) : null);
@@ -833,7 +911,15 @@ internal sealed class FixtureApp : Application
             throw new IOException("Injected second publication failure.");
         }
 
-        internal Task<string?> Open() => Task.FromResult(OpenPath);
+        internal TaskCompletionSource<string?> HoldNextOpen() =>
+            nextOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Task<string?> Open()
+        {
+            var pending = nextOpen;
+            nextOpen = null;
+            return pending?.Task ?? Task.FromResult(OpenPath);
+        }
 
         internal Task<string?> Save(FilePickerSaveOptions options) => Task.FromResult(Destinations.Dequeue());
     }
