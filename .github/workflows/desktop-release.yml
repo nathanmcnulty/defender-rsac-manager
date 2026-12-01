@@ -1,0 +1,101 @@
+name: Private desktop packages
+
+on:
+  pull_request:
+    paths: ['app/**', 'core/**', 'packaging/**', '.github/workflows/desktop-release.yml']
+  push:
+    branches: [wave/avalonia-packaging]
+  workflow_dispatch:
+    inputs:
+      product_smoke:
+        description: Require product smoke even if the desktop project is absent
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  select:
+    if: >-
+      github.repository == 'nathanmcnulty/defender-rsac-manager' &&
+      github.event.repository.private == true &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kind: ${{ steps.mode.outputs.kind }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Select product or packaging harness
+        id: mode
+        env:
+          REQUIRE_PRODUCT: ${{ inputs.product_smoke == true }}
+        run: |
+          if [[ -f app/DeviceControl.Desktop/DeviceControl.Desktop.csproj ]]; then
+            echo "kind=product" >> "$GITHUB_OUTPUT"
+          elif [[ "$REQUIRE_PRODUCT" == true ]]; then
+            echo "Product smoke required, but the Avalonia project is absent at $SOURCE_SHA."
+            exit 1
+          else
+            echo "kind=fixture" >> "$GITHUB_OUTPUT"
+            echo "Packaging fixture only. Product smoke was not run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  package:
+    needs: select
+    name: Portable ${{ needs.select.outputs.kind }} (${{ matrix.rid }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            rid: linux-x64
+          - runner: windows-2025
+            rid: win-x64
+          - runner: macos-15
+            rid: osx-arm64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: packaging/global.json
+      - name: Install Linux desktop prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libgl1
+      - name: Publish twice and exercise the archived payload
+        env:
+          PACKAGE_RID: ${{ matrix.rid }}
+          PACKAGE_KIND: ${{ needs.select.outputs.kind }}
+        run: |
+          command=(python packaging/desktop.py "$PACKAGE_RID" "$RUNNER_TEMP/desktop-package"
+            --kind "$PACKAGE_KIND" --source-sha "$SOURCE_SHA")
+          if [[ "$RUNNER_OS" == Linux ]]; then command=(xvfb-run -a "${command[@]}"); fi
+          "${command[@]}"
+      - name: Upload private package and evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-${{ needs.select.outputs.kind }}-${{ matrix.rid }}-${{ env.SOURCE_SHA }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-package
+          if-no-files-found: error
+          retention-days: 14
