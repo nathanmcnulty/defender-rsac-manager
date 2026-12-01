@@ -1,0 +1,47 @@
+{
+  "group": {
+    "id": "fixture-group",
+    "displayName": "Synthetic reusable group",
+    "settingDefinitionId": "fixture-group-definition",
+    "settingInstance": {
+      "@odata.type": "#microsoft.graph.deviceManagementConfigurationGroupSettingCollectionInstance",
+      "settingDefinitionId": "fixture-group-definition",
+      "groupSettingCollectionValue": []
+    },
+    "referencingConfigurationPolicyCount": 2
+  },
+  "profile": {
+    "id": "fixture-policy",
+    "name": "Synthetic policy",
+    "platforms": "windows10",
+    "technologies": "mdm",
+    "templateReference": { "templateId": "fixture-template" },
+    "roleScopeTagIds": ["fixture-scope"],
+    "settingCount": 1
+  },
+  "otherProfile": {
+    "id": "fixture-other",
+    "name": "Synthetic other consumer",
+    "platforms": "windows10",
+    "templateReference": null,
+    "roleScopeTagIds": [],
+    "settingCount": 0
+  },
+  "settings": {
+    "value": [
+      {
+        "id": "fixture-setting",
+        "settingInstance": {
+          "@odata.type": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance",
+          "settingDefinitionId": "fixture-other-setting",
+          "simpleSettingValue": {"value": "preserve me"}
+        }
+      }
+    ]
+  },
+  "assignments": {
+    "value": [
+      {"id": "fixture-assignment", "target": {"@odata.type": "#microsoft.graph.allDevicesAssignmentTarget"}}
+    ]
+  }
+}
