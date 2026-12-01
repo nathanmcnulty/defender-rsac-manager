@@ -26,6 +26,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Button drafts;
     private readonly Button intune;
     private readonly Func<Task<Stream?>> openIntuneFixture;
+    private readonly Func<string, Task<string?>>? pickPolicyPath;
     private bool previewInProgress;
     private PolicyEditorService? editor;
 
@@ -33,13 +34,14 @@ internal sealed class PoliciesView : UserControl
     private PolicyItem? Item => (items.SelectedItem as ItemChoice)?.Item;
 
     internal PoliciesView(MainWindow owner, ProjectSession session, OfflinePolicies workflows, PolicyExport policyExport,
-        Func<Task<Stream?>>? openIntuneFixture)
+        Func<Task<Stream?>>? openIntuneFixture, Func<string, Task<string?>>? pickPolicyPath)
     {
         this.owner = owner;
         this.session = session;
         this.workflows = workflows;
         this.policyExport = policyExport;
         this.openIntuneFixture = openIntuneFixture ?? PickIntuneFixture;
+        this.pickPolicyPath = pickPolicyPath;
         import = Ui.Button("Import policy", () => owner.Run(Import));
         intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
@@ -198,8 +200,9 @@ internal sealed class PoliciesView : UserControl
 
     private async Task Import()
     {
-        if (formats.SelectedItem is not PolicyFileFormat format || owner.ActivePlatform is not { } platform)
+        if (session.Current is null || formats.SelectedItem is not PolicyFileFormat format || owner.ActivePlatform is not { } platform)
             return;
+        var openInstance = session.OpenInstance;
         var primary = await Pick(format switch
         {
             PolicyFileFormat.WindowsXmlPair => "Choose Windows Groups XML",
@@ -211,19 +214,34 @@ internal sealed class PoliciesView : UserControl
         string? secondary = null;
         if (format == PolicyFileFormat.WindowsXmlPair)
         {
+            if (!ContextIsCurrent())
+                return;
             var rules = await Pick("Choose Windows Policy Rules XML");
             if (rules is null)
                 return;
             secondary = rules.Value.Text;
         }
+        if (!ContextIsCurrent())
+            return;
         var policy = workflows.Import(platform, format, primary.Value.Name, primary.Value.Text, secondary);
         owner.RefreshContext();
         Refresh(policy.Id);
         owner.Report("Policy imported into the local project. Save the project to keep it.");
+
+        bool ContextIsCurrent()
+        {
+            if (session.OpenInstance == openInstance && owner.ActivePlatform == platform && session.Current is not null)
+                return true;
+            owner.Report("Project or platform changed. Start the policy import again.");
+            return false;
+        }
     }
 
     private async Task<(string Name, string Text)?> Pick(string title)
     {
+        if (pickPolicyPath is not null)
+            return await pickPolicyPath(title) is { } path ? (Path.GetFileName(path), await File.ReadAllTextAsync(path)) : null;
+
         var files = await owner.StorageProvider.OpenFilePickerAsync(new() { Title = title });
         if (files.Count == 0)
             return null;

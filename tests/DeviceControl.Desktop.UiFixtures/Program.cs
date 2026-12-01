@@ -59,7 +59,7 @@ internal sealed class FixtureApp : Application
     {
         var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
         var pickers = new ScriptedPicker();
-        var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move), pickers.OpenIntune);
+        var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move), pickers.OpenIntune, pickers.OpenPolicy);
         desktop.MainWindow = window;
         window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
         {
@@ -69,6 +69,7 @@ internal sealed class FixtureApp : Application
             {
                 await Exercise(desktop, window, pickers, root);
                 await ExerciseGroupsCsvRoundTrip(desktop, window, pickers, root);
+                await ExercisePolicyImport(window, pickers, root);
             }
             catch (Exception error)
             {
@@ -403,6 +404,133 @@ internal sealed class FixtureApp : Application
 
         void Originals() => Require(File.ReadAllText(groups) == "original groups" && File.ReadAllText(rules) == "original rules",
             "Export changed an original file on cancellation or failure.");
+    }
+
+    private static async Task ExercisePolicyImport(MainWindow window, ScriptedPicker pickers, string root)
+    {
+        const string groupsTitle = "Choose Windows Groups XML";
+        const string rulesTitle = "Choose Windows Policy Rules XML";
+        const string contextChanged = "Project or platform changed. Start the policy import again.";
+        var source = Path.Combine(root, "policy-import.dcproject");
+        var replacement = Path.Combine(root, "policy-import-copy.dcproject");
+        var groups = Path.Combine(root, "policy-groups.xml");
+        var rules = Path.Combine(root, "policy-rules.xml");
+        File.WriteAllText(groups, WindowsGroups);
+        File.WriteAllText(rules, WindowsRules);
+
+        var setup = new ProjectSession();
+        setup.Create(source, "Local policy fixture");
+        var existing = new OfflinePolicies(setup).Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair,
+            "Existing Windows policy", WindowsGroups, WindowsRules);
+        setup.Save();
+        File.Copy(source, replacement);
+        var originalBytes = File.ReadAllBytes(source);
+
+        Click(window, "_Close project");
+        await Open(source);
+        window.GetVisualDescendants().OfType<ListBox>()
+            .Single(list => Equals(Avalonia.Automation.AutomationProperties.GetName(list), "Workspace navigation"))
+            .SelectedItem = "Policies";
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        SelectWindowsFormat();
+        var original = window.Session.RequireProject();
+
+        var pendingGroups = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.PolicySelection = title => title == groupsTitle ? pendingGroups.Task
+            : throw new InvalidOperationException("A stale import opened the rules picker.");
+        Click(window, "Import policy");
+        window.SelectPlatform(Platform.MacOS);
+        pendingGroups.SetResult(groups);
+        await WaitFor(() => Status(window, contextChanged) || Status(window, "A stale import opened the rules picker."));
+        Require(Status(window, contextChanged), "The import opened a second picker after the platform changed.");
+        RequireUnchanged(original, source);
+
+        SelectWindowsFormat();
+        var pendingRules = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rulesRequested = false;
+        pickers.PolicySelection = title =>
+        {
+            if (title == groupsTitle)
+                return Task.FromResult<string?>(groups);
+            Require(title == rulesTitle, $"Unexpected picker: {title}");
+            rulesRequested = true;
+            return pendingRules.Task;
+        };
+        Click(window, "Import policy");
+        await WaitFor(() => rulesRequested);
+        await Open(replacement);
+        var copy = window.Session.RequireProject();
+        Require(copy.Id == original.Id && copy.Policies.Single().Id == existing.Id,
+            "The replacement must share the project and policy IDs.");
+        pendingRules.SetResult(rules);
+        await WaitFor(() => Status(window, contextChanged) || window.Session.IsDirty);
+        Require(Status(window, contextChanged), "The completed Windows pair crossed project sessions.");
+        RequireUnchanged(copy, replacement);
+
+        pickers.PolicySelection = title => title == groupsTitle ? Task.FromResult<string?>(null)
+            : throw new InvalidOperationException("Canceling groups opened the rules picker.");
+        Click(window, "Import policy");
+        Require(Status(window, contextChanged), "Canceling groups changed the status.");
+        RequireUnchanged(copy, replacement);
+
+        rulesRequested = false;
+        pickers.PolicySelection = title =>
+        {
+            if (title == groupsTitle)
+                return Task.FromResult<string?>(groups);
+            Require(title == rulesTitle, $"Unexpected picker: {title}");
+            rulesRequested = true;
+            return Task.FromResult<string?>(null);
+        };
+        Click(window, "Import policy");
+        await WaitFor(() => rulesRequested);
+        Require(Status(window, contextChanged), "Canceling rules changed the status.");
+        RequireUnchanged(copy, replacement);
+
+        var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.PolicySelection = title => title == groupsTitle ? pending.Task : Task.FromResult<string?>(rules);
+        Click(window, "Import policy");
+        var added = window.Session.AddGroup(Platform.Windows, "Same-session edit");
+        window.RefreshContext();
+        pending.SetResult(groups);
+        await WaitFor(() => Status(window, "Policy imported into the local project."));
+        var updated = window.Session.RequireProject();
+        Require(window.Session.IsDirty && updated.Groups.Contains(added) && updated.Policies.Length == 2 &&
+            updated.Policies.Any(policy => policy.Id == existing.Id) &&
+            updated.Policies.Any(policy => policy.Id != existing.Id && policy.Platform == Platform.Windows),
+            "The Windows pair did not import alongside the existing policy and same-session edit.");
+        Require(originalBytes.SequenceEqual(File.ReadAllBytes(replacement)), "Import wrote the project before Save.");
+        Click(window, "_Save");
+        const string savedStatus = "Saved policy-import-copy.dcproject";
+        if (window.StatusText != savedStatus)
+        {
+            throw new InvalidOperationException($"Expected '{savedStatus}', got '{window.StatusText}'. " +
+                $"Session dirty: {window.Session.IsDirty}. " +
+                $"Replacement bytes unchanged: {originalBytes.SequenceEqual(File.ReadAllBytes(replacement))}.");
+        }
+        var saved = new ProjectStore(replacement).Load().Project;
+        Require(!window.Session.IsDirty && saved.Groups.Any(group => group.Id == added.Id && group.Name == added.Name) &&
+            saved.Policies.SequenceEqual(updated.Policies) && originalBytes.SequenceEqual(File.ReadAllBytes(source)),
+            "Save did not persist the Windows pair and the same-session edit to the selected project.");
+        Console.WriteLine("UI_FIXTURE_OK PolicyImportContext");
+
+        async Task Open(string path)
+        {
+            pickers.OpenPath = path;
+            Click(window, "_Open project");
+            await WaitFor(() => Status(window, $"Opened {Path.GetFileName(path)}"));
+        }
+
+        void SelectWindowsFormat()
+        {
+            window.SelectPlatform(Platform.Windows);
+            window.ActiveView!.GetVisualDescendants().OfType<ComboBox>()
+                .Single(box => box.ItemsSource is PolicyFileFormat[]).SelectedItem = PolicyFileFormat.WindowsXmlPair;
+        }
+
+        void RequireUnchanged(Project expected, string path) =>
+            Require(ReferenceEquals(expected, window.Session.Current) && !window.Session.IsDirty &&
+                originalBytes.SequenceEqual(File.ReadAllBytes(path)), "A discarded import changed the project.");
     }
 
     private static async Task ExerciseGroupsCsvRoundTrip(IClassicDesktopStyleApplicationLifetime desktop,
@@ -979,6 +1107,9 @@ internal sealed class FixtureApp : Application
     private sealed class ScriptedPicker
     {
         private TaskCompletionSource<string?>? nextOpen;
+        internal Func<string, Task<string?>>? PolicySelection { get; set; }
+        internal Task<string?> OpenPolicy(string title) =>
+            (PolicySelection ?? throw new InvalidOperationException("No scripted policy selection."))(title);
         internal string? IntuneFixture { get; set; }
         internal Task<Stream?> OpenIntune() => Task.FromResult<Stream?>(
             IntuneFixture is { } json ? new MemoryStream(Encoding.UTF8.GetBytes(json)) : null);
