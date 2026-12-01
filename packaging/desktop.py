@@ -1,0 +1,259 @@
+"""Publish and verify a host-native desktop package."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PRODUCT = ROOT / "app/DeviceControl.Desktop/DeviceControl.Desktop.csproj"
+FIXTURE = ROOT / "packaging/SmokeFixture/SmokeFixture.csproj"
+PLATFORMS = {
+    "linux-x64": ("linux", {"x86_64", "amd64"}),
+    "win-x64": ("win32", {"x86_64", "amd64"}),
+    "osx-arm64": ("darwin", {"arm64", "aarch64"}),
+}
+PRODUCT_CHECKS = ("Groups", "Policies", "Hunting", "CSV", "ProjectReopen")
+PROJECT_DIR_ENV = "DEVICECONTROL_SMOKE_PROJECT_DIR"
+
+
+def run(*args):
+    return subprocess.run(args, cwd=ROOT, check=True)
+
+
+def archive_payload(publish, temp, output, app, rid):
+    executable = app + (".exe" if rid == "win-x64" else "")
+    if not (publish / executable).is_file():
+        raise RuntimeError(f"Publish output is missing the apphost {executable}")
+    if rid == "osx-arm64":
+        identifier = ("com.nathanmcnulty.devicecontrol" if app == PRODUCT.stem
+                      else "com.nathanmcnulty.devicecontrol.packagingfixture")
+        bundle = temp / f"{app}.app"
+        contents = bundle / "Contents"
+        contents.mkdir(parents=True)
+        publish.rename(contents / "MacOS")
+        with (contents / "Info.plist").open("wb") as stream:
+            plistlib.dump({
+                "CFBundleExecutable": executable,
+                "CFBundleIdentifier": identifier,
+                "CFBundleName": app,
+                "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": "1.0.0",
+                "CFBundleVersion": "1",
+                "NSHighResolutionCapable": True,
+            }, stream)
+        archive = output / f"{app}-{rid}.zip"
+        run("ditto", "-c", "-k", "--keepParent", bundle, archive)
+        return archive, Path(bundle.name) / "Contents" / "MacOS" / executable
+
+    archive_type = "zip" if rid == "win-x64" else "gztar"
+    archive = shutil.make_archive(
+        str(output / f"{app}-{rid}"), archive_type, root_dir=temp, base_dir=publish.name
+    )
+    return Path(archive), Path(publish.name) / executable
+
+
+def check_smoke(executable, directory, project_dir, product):
+    env = os.environ.copy()
+    env[PROJECT_DIR_ENV] = str(project_dir)
+    for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+                "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+        profile = directory / key
+        profile.mkdir(parents=True)
+        env[key] = str(profile)
+
+    result = subprocess.run(
+        [str(executable), "--smoke"], cwd=directory, env=env, timeout=90,
+        capture_output=True, encoding="utf-8", errors="replace",
+    )
+    for stream, output in (("stdout", result.stdout), ("stderr", result.stderr)):
+        for line in output.splitlines():
+            print(f"smoke {stream} | {line}")
+    result.check_returncode()
+
+    if product:
+        expected = [f"DESKTOP_SMOKE_OK {name}" for name in PRODUCT_CHECKS]
+        expected.append("DESKTOP_SMOKE_OK")
+        actual = [line for line in result.stdout.splitlines()
+                  if line.startswith("DESKTOP_SMOKE_")]
+        if actual != expected or "DESKTOP_SMOKE_FAILED" in result.stderr:
+            raise RuntimeError("Product did not complete the ordered --smoke contract")
+        return list(PRODUCT_CHECKS)
+    if result.stdout.splitlines().count("SMOKE PASS FixtureWindow") != 1:
+        raise RuntimeError("Fixture window did not pass")
+    return ["FixtureWindow"]
+
+
+def extract(archive, digest, destination, rid, entry):
+    if sha256(archive) != digest:
+        raise RuntimeError("Archive SHA256 mismatch")
+    destination.mkdir()
+    if rid == "osx-arm64":
+        run("ditto", "-x", "-k", archive, destination)
+        run("plutil", "-lint", destination / entry.parents[1] / "Info.plist")
+    else:
+        options = {"filter": "data"} if rid == "linux-x64" else {}
+        shutil.unpack_archive(archive, destination, **options)
+
+
+def tree_fingerprint(directory):
+    files = {}
+    for path in sorted(directory.rglob("*")):
+        if path.is_symlink():
+            raise RuntimeError(f"Unexpected symlink: {path.relative_to(directory)}")
+        if path.is_file():
+            files[path.relative_to(directory).as_posix()] = sha256(path)
+    return files
+
+
+def publish_payload(project, workspace, rid):
+    workspace.mkdir()
+    publish = workspace / project.stem
+    run("dotnet", "publish", project, "-c", "Release", "-r", rid,
+        "--self-contained", "true", "-p:ContinuousIntegrationBuild=true",
+        f"-p:PathMap={workspace}=/_/packaging-build", "-warnaserror",
+        "--artifacts-path", workspace / "build", "-o", publish)
+    return publish
+
+
+def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files):
+    installed = temp / "installed"
+    staged = temp / "staged"
+    previous = temp / "previous"
+    projects = temp / "user-projects"
+    projects.mkdir()
+
+    extract(archive, digest, installed, rid, entry)
+    if tree_fingerprint((installed / entry).parent) != payload_files:
+        raise RuntimeError("Extracted files differ from the published payload")
+    fresh_checks = check_smoke(installed / entry, temp / "profile-fresh", projects, product)
+    project_name = "offline-smoke.dcproject" if product else "fixture-project.txt"
+    project_files = tree_fingerprint(projects)
+    if project_name not in project_files or (projects / project_name).stat().st_size == 0:
+        raise RuntimeError("Fresh smoke did not create the expected external project")
+
+    # Stage a verified replacement before touching the active app directory.
+    extract(archive, digest, staged, rid, entry)
+    installed.rename(previous)
+    try:
+        staged.rename(installed)
+        if tree_fingerprint(projects) != project_files:
+            raise RuntimeError("Replacement changed the external project before launch")
+        update_checks = check_smoke(installed / entry, temp / "profile-updated", projects, product)
+        if tree_fingerprint(projects) != project_files:
+            raise RuntimeError("Replacement smoke changed the external project")
+    except Exception:
+        if installed.exists():
+            installed.rename(staged)
+        previous.rename(installed)
+        raise
+
+    shutil.rmtree(previous)
+    shutil.rmtree(installed)
+    if installed.exists() or tree_fingerprint(projects) != project_files:
+        raise RuntimeError("Portable removal did not preserve the external project")
+    return {
+        "fresh_extraction_and_smoke": fresh_checks,
+        "same_artifact_replacement_and_smoke": update_checks,
+        "portable_removal_preserved_project": True,
+        "project_file_sha256": project_files,
+    }
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rid", choices=PLATFORMS)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--kind", required=True, choices=("fixture", "product"))
+    parser.add_argument("--source-sha", required=True)
+    args = parser.parse_args()
+    target_os, target_arches = PLATFORMS[args.rid]
+    if sys.platform != target_os or platform.machine().lower() not in target_arches:
+        parser.error("Smoke requires the target OS and architecture")
+
+    product = args.kind == "product"
+    project = PRODUCT if product else FIXTURE
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+    ).strip()
+    if revision != args.source_sha:
+        parser.error(f"Expected source SHA {args.source_sha}, checked out {revision}")
+    if subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True
+    ).strip():
+        parser.error("Packaging requires a clean source checkout")
+    if not project.is_file():
+        parser.error(f"{args.kind} project is missing at {revision}: {project.relative_to(ROOT)}")
+
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    if any(output.iterdir()):
+        parser.error("Output directory must be empty")
+    sdk = subprocess.check_output(["dotnet", "--version"], cwd=ROOT, text=True).strip()
+
+    with tempfile.TemporaryDirectory(prefix="desktop-package-") as workspace:
+        temp = Path(workspace)
+        publish = publish_payload(project, temp / "first", args.rid)
+        repeat = publish_payload(project, temp / "repeat", args.rid)
+        payload_files = tree_fingerprint(publish)
+        repeated_files = tree_fingerprint(repeat)
+        differences = [name for name in sorted(payload_files.keys() | repeated_files.keys())
+                       if payload_files.get(name) != repeated_files.get(name)]
+        if differences:
+            raise RuntimeError(f"Independent publishes differ: {', '.join(differences)}")
+        archive, entry = archive_payload(publish, publish.parent, output, project.stem, args.rid)
+        digest = sha256(archive)
+        lifecycle = verify_lifecycle(archive, digest, temp, args.rid, entry, product, payload_files)
+
+    manifest = {
+        "source_sha": revision,
+        "kind": args.kind,
+        "product_smoke": "passed" if product else "not-run",
+        "distribution": "portable-archive",
+        "native_installer": "not-tested",
+        "cross_version_update": "not-tested",
+        "runner_os": os.environ.get("RUNNER_OS", sys.platform),
+        "runner_image": os.environ.get("ImageOS"),
+        "runner_image_version": os.environ.get("ImageVersion"),
+        "rid": args.rid,
+        "dotnet_sdk": sdk,
+        "configuration": "Release",
+        "self_contained": True,
+        "archive": archive.name,
+        "archive_size_bytes": archive.stat().st_size,
+        "sha256": digest,
+        "entrypoint": entry.as_posix(),
+        "reproducibility": {
+            "independent_same_sha_publishes_match_file_contents": True,
+            "archive_byte_reproducibility": "not-tested",
+            "payload_file_sha256": payload_files,
+        },
+        "lifecycle": lifecycle,
+    }
+    evidence = json.dumps(manifest, indent=2) + "\n"
+    (output / "manifest.json").write_text(evidence, encoding="utf-8")
+    (output / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    print(f"{args.kind} portable lifecycle passed for {revision} ({args.rid}).")
+    print(f"SHA256 {digest}  {archive.name}")
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(summary).open("a", encoding="utf-8") as stream:
+            stream.write(f"### {args.kind} portable package ({args.rid})\n\n"
+                         f"Source commit `{revision}`\n\n"
+                         f"Product smoke **{manifest['product_smoke']}**\n\n"
+                         f"Same-artifact replacement and portable removal verified. "
+                         f"See the artifact manifest for file digests.\n")
+
+
+if __name__ == "__main__":
+    main()
