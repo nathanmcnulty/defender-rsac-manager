@@ -41,38 +41,46 @@ The [prior private SQLite assessment](https://github.com/nathanmcnulty/defender-
 checked competing claims and process exit before or after commit. It is background
 for the transaction design. Running this preflight requires only the files here.
 
-On each representative desktop, use an ordinary account and an **existing
-disposable fixture file** in a known owner-only directory on the intended
-internal volume. Check its owner, directory and file ACLs, and storage
-against the requirements below before running the probe. Use an absolute
-path, check every ancestor for links, junctions, and unsafe permissions,
-and keep the fixture offline and unused by other processes. Avoid temporary
-locations on a different volume. From the probe source directory, build
-with an installed toolchain and run on that file. On Windows use a
-non-elevated MSVC Developer Command Prompt.
+On each representative desktop, run the probe from an ordinary account
+only on an **existing, verified regular disposable fixture** under trusted
+owner-only ancestor directories on the intended internal volume. Verify the
+fixture's type, owner, link count, effective file and directory permissions,
+and storage before running the probe. Use an absolute path, check every
+ancestor for links, junctions, and unsafe permissions, and keep the fixture
+offline and unused by other processes. Avoid temporary locations on a
+different volume. From the probe source directory, build with an installed
+toolchain and run on the verified fixture. On Windows use a non-elevated MSVC
+Developer Command Prompt.
 
 ```bat
 cl /nologo /W4 /WX flush_probe.c
 flush_probe.exe "C:\path\to\private\disposable-fixture"
-flush_probe.exe "C:\path\to\private\missing-fixture"
 ```
 
 ```sh
 cc -Wall -Wextra -Werror -o flush_probe flush_probe.c
 ./flush_probe /path/to/private/disposable-fixture
-./flush_probe /path/to/private/missing-fixture
 ```
 
 Save the OS build, filesystem, drive/controller and firmware, cache
-policy, encryption or virtualization layers, and both exit codes. Expect
+policy, encryption or virtualization layers, and the exit code. Expect
 exit 0 for an accepted native flush, 1 for a rejected path or failed flush,
-and 2 for incorrect usage. The probe
-opens an existing file and calls `FlushFileBuffers` or `F_FULLFSYNC`
-directly, with no weaker fallback. It issues no file writes. A successful
-call can flush already pending buffers and only shows API acceptance. The
-preflight checks for NTFS or local APFS, leaving effective ACLs, ancestor
-validation, and storage qualification to the operator. The hosted
-checks build the platform binaries and verify argument rejection only.
+and 2 for incorrect usage. Before open, Windows rejects directories, reparse
+points, and device attributes with `GetFileAttributesW`. macOS rejects
+nonregular entries, including symlinks and special files, with `lstat` and
+retains a no-follow, nonblocking open. These path checks do not eliminate
+rebind races between inspection and open. An arbitrary input could still cause
+a nonregular object to be opened. The probe validates the opened handle and
+its NTFS or local APFS volume before calling `FlushFileBuffers` or
+`F_FULLFSYNC` directly, with no weaker fallback. The probe issues no create,
+write, or delete operations. A successful call can flush already pending
+buffers and only shows API acceptance. Effective ACLs, ancestor validation,
+and storage qualification remain operator responsibilities.
+
+Hosted checks compile the native binaries and exercise incorrect usage,
+relative-path rejection, and pre-open rejection of the runner's checkout
+directory. They exercise no successful fixture open or flush and provide
+no evidence about power-loss durability.
 [Microsoft FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers)
 [Apple fcntl](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html)
 

@@ -1,4 +1,4 @@
-/* API smoke test for an existing disposable file in a private local directory. */
+/* API smoke test for a verified regular fixture under trusted owner-only directories. */
 #include <stdio.h>
 
 #if defined(_WIN32)
@@ -21,6 +21,16 @@ static int probe(const wchar_t *path)
     wchar_t extended_path[32768];
     if (swprintf(extended_path, ARRAYSIZE(extended_path), L"\\\\?\\%ls", path) < 0) {
         fputs("Fixture path is too long\n", stderr);
+        return 1;
+    }
+    /* Path attributes can change before open. Validate the resulting handle too. */
+    DWORD attributes = GetFileAttributesW(extended_path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "GetFileAttributesW failed (%lu)\n", GetLastError());
+        return 1;
+    }
+    if (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) {
+        fputs("Expected a regular fixture path before open\n", stderr);
         return 1;
     }
     HANDLE file = CreateFileW(extended_path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
@@ -66,13 +76,22 @@ static int probe(const char *path)
         fputs("Expected an absolute fixture path\n", stderr);
         return 1;
     }
+    /* This rejects known special files before open, but the path can be rebound. */
+    struct stat info;
+    if (lstat(path, &info) == -1) {
+        perror("lstat");
+        return 1;
+    }
+    if (!S_ISREG(info.st_mode)) {
+        fputs("Expected a regular fixture path before open\n", stderr);
+        return 1;
+    }
     int file = open(path, O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (file == -1) {
         perror("open");
         return 1;
     }
 
-    struct stat info;
     struct statfs volume;
     int result = 1;
     if (fstat(file, &info) == -1 || !S_ISREG(info.st_mode) ||
@@ -103,7 +122,7 @@ int main(void)
 #if defined(_WIN32) || defined(__APPLE__)
 {
     if (argc != 2) {
-        fputs("Usage: flush_probe <existing disposable fixture file>\n", stderr);
+        fputs("Usage: flush_probe <verified existing regular fixture file>\n", stderr);
         return 2;
     }
     return probe(argv[1]);

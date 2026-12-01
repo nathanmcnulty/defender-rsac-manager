@@ -26,12 +26,20 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Compile and check argument rejection (no storage qualification)
+      - name: Compile and check usage and path rejection
         run: |
           cc -Wall -Wextra -Werror -o flush_probe flush_probe.c
           status=0
           ./flush_probe || status=$?
           test "$status" -eq 2
+          status=0
+          ./flush_probe relative-fixture || status=$?
+          test "$status" -eq 1
+          status=0
+          output=$(./flush_probe "$PWD" 2>&1) || status=$?
+          printf '%s\n' "$output"
+          test "$status" -eq 1
+          test "$output" = 'Expected a regular fixture path before open'
 
   windows:
     runs-on: windows-latest
@@ -43,7 +51,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Compile and check argument rejection (no storage qualification)
+      - name: Compile and check usage and path rejection
         shell: cmd
         run: |
           setlocal
@@ -53,4 +61,10 @@ jobs:
           cl /nologo /W4 /WX flush_probe.c || exit /b 1
           flush_probe.exe
           if not "%ERRORLEVEL%"=="2" exit /b 1
+          flush_probe.exe relative-fixture
+          if not "%ERRORLEVEL%"=="1" exit /b 1
+          flush_probe.exe "%CD%" > "%RUNNER_TEMP%\flush-probe-directory.log" 2>&1
+          if not "%ERRORLEVEL%"=="1" exit /b 1
+          type "%RUNNER_TEMP%\flush-probe-directory.log"
+          findstr /l /x /c:"Expected a regular fixture path before open" "%RUNNER_TEMP%\flush-probe-directory.log" || exit /b 1
           exit /b 0
