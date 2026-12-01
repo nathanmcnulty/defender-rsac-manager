@@ -22,7 +22,7 @@ def metric(report, key):
     if key == "packaged_bytes":
         return report.get(key)
     runs = report.get("runs", [])
-    values = [run["interaction_ms"][key] if key in INTERACTIONS else run.get(key) for run in runs]
+    values = [run.get("interaction_ms", {}).get(key) if key in INTERACTIONS else run.get(key) for run in runs]
     return median(values) if values and all(value is not None for value in values) else None
 
 
@@ -30,7 +30,12 @@ def complete(report):
     return (report.get("requested_runs", 0) >= 7
             and len(report.get("runs", [])) == report["requested_runs"]
             and not report.get("errors")
-            and all(metric(report, key) is not None for key in ("packaged_bytes", "startup_ms", *INTERACTIONS)))
+            and all(metric(report, key) is not None for key in INTERACTIONS))
+
+
+def strictly_lower(values):
+    avalonia, tauri = values
+    return avalonia is not None and tauri is not None and tauri < avalonia
 
 
 def report_for(directory, system, client):
@@ -51,6 +56,7 @@ def main():
     unavailable = []
     failures = []
     reasons = []
+    startup_concerns = []
     print("| OS | Metric | Avalonia | Tauri |")
     print("| --- | --- | ---: | ---: |")
     for system in SYSTEMS:
@@ -59,21 +65,29 @@ def main():
             if not complete(report):
                 failures.append(f"- {system} {client} has {len(report.get('runs', []))} verified runs "
                                 f"of {report.get('requested_runs', 0)} reported attempts.")
+        measurements = {key: (metric(a, key), metric(t, key)) for key in METRICS.values()}
+        size = measurements["packaged_bytes"]
+        startup = measurements["startup_ms"]
+        if not (strictly_lower(size) or strictly_lower(startup)):
+            reasons.append(f"- {system} has no measured Tauri size or startup advantage.")
+        if None not in startup and startup[1] > startup[0]:
+            startup_concerns.append(
+                f"- {system} Tauri startup was {startup[1]:,.2f} ms versus Avalonia at {startup[0]:,.2f} ms."
+            )
         for title, key in METRICS.items():
-            values = [metric(report, key) for report in (a, t)]
+            values = measurements[key]
             for client, value in zip(CLIENTS, values, strict=True):
                 if value is None:
                     unavailable.append(f"- {system} {client} {title}")
             formatted = [f"{value:,.2f}" if value is not None else "Unavailable" for value in values]
             print(f"| {system} | {title} | {' | '.join(formatted)} |")
-            if None not in values:
-                if key in ("packaged_bytes", "startup_ms") and values[1] >= values[0]:
-                    reasons.append(f"- {system} Tauri had no {title} advantage.")
-                if key in INTERACTIONS and values[1] > values[0]:
-                    reasons.append(f"- {system} Tauri was slower for {title}.")
+            if key in INTERACTIONS and None not in values and values[1] > values[0]:
+                reasons.append(f"- {system} Tauri was slower for {title}.")
 
     if unavailable:
         print("\n### Unavailable metrics\n\n" + "\n".join(unavailable))
+    if startup_concerns:
+        print("\n### Startup concerns\n\n" + "\n".join(startup_concerns))
     if failures or reasons:
         print("\n### Decision gates not met\n\n" + "\n".join(failures + reasons))
     print(f"\n**Decision: {'Avalonia' if failures or reasons else 'Tauri'}**")

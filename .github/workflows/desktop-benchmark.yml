@@ -124,4 +124,6 @@ jobs:
           pattern: desktop-benchmark-*
           path: benchmarks/out/results
           merge-multiple: true
+      - name: Test the decision rule
+        run: python3 -m unittest discover -s benchmarks
       - run: python3 benchmarks/compare.py benchmarks/out/results | tee -a "$GITHUB_STEP_SUMMARY"

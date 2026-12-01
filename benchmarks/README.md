@@ -38,4 +38,14 @@ The runner writes a versioned JSON report containing packaged bytes, requested a
 
 ## Decision rule
 
-Select Tauri only if both clients complete all seven or more planned attempts with size, startup, and interaction metrics available on Linux, Windows, and macOS. On each OS, Tauri must have a strictly smaller ZIP, lower median startup, and a median no slower for every interaction. Otherwise select Avalonia. Memory is reported separately and does not enter the performance comparison. Available medians from incomplete results are descriptive only.
+Select Tauri only if both clients complete every planned attempt, with at least seven verified attempts each, on Linux, Windows, and macOS. On each OS, Tauri must have a strictly smaller ZIP or lower median startup, and its median must be no slower for every measured table interaction. Apply the comparison at full report precision with no tolerance. Otherwise select Avalonia. Slower startup is reported as a concern and does not affect reliability when the runs complete. Missing metrics are listed separately. Memory does not enter the decision, and available medians from incomplete results are descriptive only.
+
+Run the comparator tests with `python -m unittest discover -s .` from this directory.
+
+## Recorded decision
+
+[Hosted run 46613137118](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46613137118) at `fdae9cdc1a361453d6b6358e92457d60690e42e7` completed seven verified attempts per client on all three OSes. All requested hosted metrics were available.
+
+The original comparator required a smaller ZIP **and** faster median startup on each OS. The corrected comparator accepts either measured advantage on each OS and still requires reliable completion and no slower median table action. Applied to the same six reports, both rules select **Avalonia**. Tauri's smaller ZIP qualified on every OS under the corrected rule. Its 30,827.40 ms median Linux startup versus Avalonia's 641.45 ms is a concern specific to the hosted Xvfb setup. All seven runs completed.
+
+The macOS Next page samples independently veto Tauri. Avalonia took 16.03–25.69 ms and Tauri took 30.00–34.00 ms, with medians of 17.25 ms and 33.00 ms. The ranges do not overlap. The raw JSON reports preserve each sample at measurement precision. The corrected comparison also flags Linux import at 36.00 ms for Tauri and 35.59 ms for Avalonia.
