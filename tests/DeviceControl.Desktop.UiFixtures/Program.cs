@@ -522,49 +522,74 @@ internal sealed class FixtureApp : Application
                     $"{input} retained action status or row details, or saved a draft.");
             }
 
+            var transport = new LateHuntingTransport();
+            // Replace the fixture client in this editor only so the normal Run query path uses the gated transport.
+            var fixtureClient = typeof(HuntingEditor).GetField("fixtures",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("The Hunting editor's fixture client was not found.");
+            fixtureClient.SetValue(editor, new GraphHuntingClient(transport));
+
             var cancel = Find<Button>("CancelButton");
-            var sawBusyInputs = false;
-            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            void OnCancelEnabledChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
-            {
-                if (change.Property != Control.IsEnabledProperty)
-                    return;
-
-                if (cancel.IsEnabled)
-                {
-                    // Invalidate at the busy transition, before the fixture work can finish.
-                    sawBusyInputs = !query.IsEnabled && !interval.IsEnabled && !run.IsEnabled;
-                    query.Text += "\n// changed while running";
-                }
-                else
-                {
-                    finished.TrySetResult();
-                }
-            }
-
+            var status = Find<TextBlock>("QueryStatus");
             Require(!cancel.IsEnabled, "Cancellation was enabled before the query started.");
-            cancel.PropertyChanged += OnCancelEnabledChanged;
-            try
-            {
-                Click(window, "Run query");
-                Require(sawBusyInputs, "Running a query did not disable inputs and enable cancellation.");
-                await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            }
-            finally
-            {
-                cancel.PropertyChanged -= OnCancelEnabledChanged;
-            }
+            Click(window, "Run query");
+            var token = await transport.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Require(cancel.IsEnabled && !query.IsEnabled && !interval.IsEnabled && !run.IsEnabled &&
+                !token.IsCancellationRequested, "The in-flight query did not expose the expected busy state.");
 
-            Require(run.IsEnabled && query.IsEnabled && interval.IsEnabled,
-                "Finishing a superseded query did not re-enable inputs.");
-            Require(!results.IsVisible && string.IsNullOrEmpty(Find<TextBlock>("QueryStatus").Text),
-                "A superseded query published results or status after its context changed.");
+            query.Text += "\n// changed while the transport was in flight";
+            Require(token.IsCancellationRequested && !run.IsEnabled && string.IsNullOrEmpty(status.Text),
+                "Invalidating the query did not cancel the in-flight request and clear its status.");
+            transport.ReleaseLateSuccess();
+            await WaitFor(() => run.IsEnabled);
+
+            Require(query.IsEnabled && interval.IsEnabled && !cancel.IsEnabled,
+                "Finishing a superseded query did not restore the idle controls.");
+            Require(!results.IsVisible && rows.ItemCount == 0 && rows.SelectedItem is null &&
+                filterColumn.ItemCount == 0 && string.IsNullOrEmpty(Find<TextBox>("RowDetails").Text),
+                "A superseded success published rows or result metadata.");
+            Require(!csv.IsEnabled && !candidate.IsEnabled && !review.IsEnabled && !confirm.IsEnabled &&
+                !save.IsEnabled && saves == 0, "A superseded success restored a result action.");
+            Require(new[] { "QueryStatus", "CoverageText", "PageText", "ExportStatus", "CandidateStatus", "DraftStatus" }
+                .All(name => string.IsNullOrEmpty(Find<TextBlock>(name).Text)) &&
+                string.IsNullOrEmpty(Find<TextBox>("DraftReview").Text), "A superseded success published late status.");
+
+            Click(window, "Discovery preset");
+            Click(window, "Run query");
+            await WaitFor(() => run.IsEnabled && results.IsVisible);
+            Require(rows.ItemCount == 1 && status.Text?.Contains("Fresh fixture") == true,
+                "A fresh query did not publish its own result after the superseded request finished.");
+            rows.SelectedIndex = 0;
+            Require(Find<TextBox>("RowDetails").Text?.Contains("fresh-device") == true,
+                "A fresh query did not display its own row.");
             Console.WriteLine("UI_FIXTURE_OK HuntingQueryContext");
         }
         finally
         {
             window.Close();
         }
+    }
+
+    private sealed class LateHuntingTransport : IHuntingTransport
+    {
+        internal TaskCompletionSource<CancellationToken> Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<HuntingResponse> lateResponse =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<HuntingResponse> SendAsync(HuntingRequest request, CancellationToken cancellationToken)
+        {
+            // Capture the token as evidence and deliberately leave the first response pending when it is canceled.
+            return Started.TrySetResult(cancellationToken)
+                ? lateResponse.Task
+                : Task.FromResult(Success("Fresh fixture", "fresh-device"));
+        }
+
+        internal void ReleaseLateSuccess() => lateResponse.SetResult(Success("Late fixture", "stale-device"));
+
+        private static HuntingResponse Success(string source, string device) => new(System.Net.HttpStatusCode.OK, $$"""
+            {"schema":[{"name":"DeviceName","type":"String"}],"results":[{"DeviceName":"{{device}}"}]}
+            """, source);
     }
 
     private static bool Status(Window window, string text) =>
