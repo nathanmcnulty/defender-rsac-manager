@@ -41,6 +41,24 @@ public class PolicyTests
     }
 
     [Fact]
+    public void WindowsPreservesVendorGroupIdsDuringEditAndExport()
+    {
+        const string vendorExtension = "<VendorExtension><GroupId>vendor-group</GroupId></VendorExtension>";
+        var groups = XDocument.Parse(Fixture("Printer_Groups.xml"), LoadOptions.PreserveWhitespace);
+        groups.Descendants("DescriptorIdList").First().Add(XElement.Parse(vendorExtension));
+        var rules = XDocument.Parse(Fixture("Printer_Policies.xml"), LoadOptions.PreserveWhitespace);
+        rules.Descendants("Parameters").First().Add(XElement.Parse(vendorExtension));
+        var groupsXml = groups.ToString(SaveOptions.DisableFormatting);
+        var policy = WindowsPolicy.Import(groupsXml, rules.ToString(SaveOptions.DisableFormatting));
+
+        var edited = policy.Edit((_, r) => r.Descendants("PolicyRule").First().Element("Name")!.Value = "Renamed");
+        var exported = edited.Export();
+        rules.Descendants("PolicyRule").First().Element("Name")!.Value = "Renamed";
+        AssertXmlEqual(groupsXml, exported.GroupsXml);
+        AssertXmlEqual(rules.ToString(SaveOptions.DisableFormatting), exported.RulesXml);
+    }
+
+    [Fact]
     public void WindowsRejectsDanglingNestedReferenceAndLeavesOriginalIntact()
     {
         var policy = WindowsPolicy.Import(Fixture("Printer_Groups.xml"), Fixture("Printer_Policies.xml"));
@@ -145,6 +163,21 @@ public class PolicyTests
         var duplicate = Assert.Throws<PolicyValidationException>(() => policy.Edit(p =>
             p["groups"]![1]!["id"] = p["groups"]![0]!["id"]!.GetValue<string>().ToUpperInvariant()));
         Assert.Contains(duplicate.Diagnostics, d => d.Location == "$/groups/1/id");
+    }
+
+    [Fact]
+    public void MacRejectsDuplicateSuppliedEntryIdsWithinEachRule()
+    {
+        var policy = MacPolicy.Import(Fixture("duplicate_entry_ids.json"));
+        var duplicate = Assert.Throws<PolicyValidationException>(() => policy.Export());
+        var diagnostic = Assert.Single(duplicate.Diagnostics);
+        Assert.Equal("$/rules/0/entries/1/id", diagnostic.Location);
+        Assert.Contains("Duplicate", diagnostic.Message);
+
+        var edited = policy.Edit(p => p["rules"]![0]!["entries"]![1]!.AsObject().Remove("id"));
+        var exported = JsonNode.Parse(edited.Export())!;
+        Assert.False(exported["rules"]![0]!["entries"]![1]!.AsObject().ContainsKey("id"));
+        Assert.False(exported["rules"]![0]!["entries"]![2]!.AsObject().ContainsKey("id"));
     }
 
     [Fact]

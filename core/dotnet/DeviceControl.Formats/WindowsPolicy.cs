@@ -48,7 +48,7 @@ public sealed class WindowsPolicy
         {
             var path = $"Groups.xml/Group[{(string?)group.Attribute("Id")}]";
             var id = ValidateId(group, path, groupIds, diagnostics);
-            var references = ReadReferences(group, path, diagnostics);
+            var references = ReadReferences(group.Elements("DescriptorIdList").Elements("GroupId"), path, diagnostics);
             if (id is { } groupId)
                 dependencies[groupId] = references;
 
@@ -78,11 +78,12 @@ public sealed class WindowsPolicy
         {
             var path = $"PolicyRules.xml/PolicyRule[{(string?)rule.Attribute("Id")}]";
             ValidateId(rule, path, ruleIds, diagnostics);
-            ValidateTargets(ReadReferences(rule, path, diagnostics), groupIds, path, diagnostics);
             foreach (var listName in new[] { "IncludedIdList", "ExcludedIdList" })
             {
-                if (rule.Elements(listName).Skip(1).Any())
+                var lists = rule.Elements(listName);
+                if (lists.Skip(1).Any())
                     diagnostics.Add(new(path, $"Expected at most one {listName}."));
+                ValidateTargets(ReadReferences(lists.Elements("GroupId"), path, diagnostics), groupIds, path, diagnostics);
             }
 
             var entries = rule.Elements("Entry").ToArray();
@@ -93,6 +94,11 @@ public sealed class WindowsPolicy
             {
                 var entryPath = $"{path}/Entry[{(string?)entry.Attribute("Id")}]";
                 ValidateId(entry, entryPath, entryIds, diagnostics);
+                var conditions = entry.Elements("Parameters").Elements().Where(condition =>
+                    condition.Name == "Network" || condition.Name == "VPNConnection" ||
+                    condition.Name == "File" || condition.Name == "PrintJob");
+                ValidateTargets(ReadReferences(conditions.Elements("GroupId"), entryPath, diagnostics),
+                    groupIds, entryPath, diagnostics);
                 if (ReadScalar(entry, "Type") is not ("Allow" or "Deny" or "AuditAllowed" or "AuditDenied"))
                     diagnostics.Add(new(entryPath, "Expected a supported entry Type."));
 
@@ -143,10 +149,10 @@ public sealed class WindowsPolicy
     private static bool TryId(string? value, out Guid id) =>
         (Guid.TryParseExact(value, "B", out id) || Guid.TryParseExact(value, "D", out id)) && id != Guid.Empty;
 
-    private static List<Guid> ReadReferences(XElement element, string path, List<PolicyDiagnostic> diagnostics)
+    private static List<Guid> ReadReferences(IEnumerable<XElement> elements, string path, List<PolicyDiagnostic> diagnostics)
     {
         var references = new List<Guid>();
-        foreach (var reference in element.Descendants("GroupId"))
+        foreach (var reference in elements)
         {
             if (!reference.HasElements && TryId(reference.Value.Trim(), out var id))
                 references.Add(id);

@@ -77,6 +77,18 @@ public sealed class MacPolicy
             var rule = ruleArray[index]!.AsObject();
             var path = $"$/rules/{index}";
             ValidateId(rule, rules, path, diagnostics);
+            var entryIds = new HashSet<Guid>();
+            var entries = rule["entries"]!.AsArray();
+            for (var entryIndex = 0; entryIndex < entries.Count; entryIndex++)
+            {
+                if (entries[entryIndex]!["id"] is { } suppliedId)
+                {
+                    var id = Guid.Parse(suppliedId.GetValue<string>());
+                    if (!entryIds.Add(id))
+                        diagnostics.Add(new($"{path}/entries/{entryIndex}/id", $"Duplicate ID {id}."));
+                }
+            }
+
             foreach (var field in new[] { "includeGroups", "excludeGroups" })
             {
                 if (rule[field] is not JsonArray references)
