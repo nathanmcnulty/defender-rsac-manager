@@ -123,7 +123,8 @@ def publish_payload(project, workspace, rid):
     return publish
 
 
-def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files):
+def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files, *,
+                     replacement=None):
     installed = temp / "installed"
     staged = temp / "staged"
     previous = temp / "previous"
@@ -138,9 +139,14 @@ def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files):
     project_files = tree_fingerprint(projects)
     if project_name not in project_files or (projects / project_name).stat().st_size == 0:
         raise RuntimeError("Fresh smoke did not create the expected external project")
+    if replacement is not None and f"{project_name}.lock" not in project_files:
+        raise RuntimeError("Fresh smoke did not create the external project lock")
 
     # Stage a verified replacement before touching the active app directory.
-    extract(archive, digest, staged, rid, entry)
+    update_archive, update_digest, update_payload = replacement or (archive, digest, payload_files)
+    extract(update_archive, update_digest, staged, rid, entry)
+    if replacement is not None and tree_fingerprint((staged / entry).parent) != update_payload:
+        raise RuntimeError("Replacement files differ from the recorded payload")
     installed.rename(previous)
     try:
         staged.rename(installed)
@@ -159,9 +165,11 @@ def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files):
     shutil.rmtree(installed)
     if installed.exists() or tree_fingerprint(projects) != project_files:
         raise RuntimeError("Portable removal did not preserve the external project")
+    update_key = ("cross_version_replacement_and_smoke" if replacement is not None
+                  else "same_artifact_replacement_and_smoke")
     return {
         "fresh_extraction_and_smoke": fresh_checks,
-        "same_artifact_replacement_and_smoke": update_checks,
+        update_key: update_checks,
         "portable_removal_preserved_project": True,
         "project_file_sha256": project_files,
     }
