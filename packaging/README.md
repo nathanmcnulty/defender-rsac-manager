@@ -21,8 +21,8 @@ launches pass only `--smoke` and set an absolute external
 checks the ordered native smoke markers and fingerprints the external project.
 
 The manifest records the exact commit, SDK, runner, archive digest, and file
-digests from two independent publishes. This checks payload file repeatability
-on the same runner. The update test stages another verified copy of the same
+digests from two publishes with fresh intermediates at the same build path.
+This checks payload file repeatability on the same runner. The update test stages another verified copy of the same
 archive before replacing the app directory. Removal deletes that directory
 and checks that the external project survives. Archive byte reproducibility,
 cross-version upgrades, signing, and OS-native installer and uninstaller

@@ -205,8 +205,13 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="desktop-package-") as workspace:
         temp = Path(workspace)
-        publish = publish_payload(project, temp / "first", args.rid)
-        repeat = publish_payload(project, temp / "repeat", args.rid)
+        build = temp / "publish-work"
+        first = temp / "first"
+        first.mkdir()
+        publish = publish_payload(project, build, args.rid).rename(first / project.stem)
+        # Rebuild at the same path so SDK-generated sources have matching paths.
+        shutil.rmtree(build)
+        repeat = publish_payload(project, build, args.rid)
         payload_files = tree_fingerprint(publish)
         repeated_files = tree_fingerprint(repeat)
         differences = [name for name in sorted(payload_files.keys() | repeated_files.keys())
