@@ -30,3 +30,23 @@ behavior require separate evidence.
 
 Verify the downloaded archive against the artifact's `SHA256SUMS` before
 extracting. On Linux, run `sha256sum -c SHA256SUMS` from the artifact directory.
+
+## Cross-version portable check
+
+Use locally available artifact directories from private runs 46632867778 and
+46733211210, in that order. Each directory contains the product archive,
+`manifest.json`, and `SHA256SUMS`. The verifier checks them against
+`upgrade-pins.json` and prints a JSON receipt after the checks complete. It
+copies each archive into a separate subdirectory of a private temporary
+workspace, verifies those copies against the pins, and uses those copies for
+native extraction. The workspace is removed when verification finishes.
+
+```sh
+xvfb-run -a python3 packaging/verify_upgrade.py linux-x64 /path/to/earlier /path/to/later
+```
+
+Use the matching RID on a Windows x64 or macOS arm64 desktop. Add
+`--verify-only` to check the pinned archive bytes on any host. For a native
+run, the earlier app creates a disposable external project and lock. The
+later app reopens and exercises that project after the payload swap. The
+verifier compares both files' digests after staging, launch, and removal.
