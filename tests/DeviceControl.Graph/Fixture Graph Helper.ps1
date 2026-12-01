@@ -16,7 +16,51 @@ function New-FixturePage($Body, $Status = 200) {
     return @{ Status = $Status; Body = $Body; Bytes = [Text.Encoding]::UTF8.GetByteCount($Body) }
 }
 
-function Send-GraphPage($Client, $Plan, $Uri, $Token) {
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+
+public sealed class FixturePageHandler : HttpMessageHandler
+{
+    private readonly HttpContent content;
+
+    public FixturePageHandler(HttpContent content) => this.content = content;
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+}
+
+public sealed class InterruptedPageStream : MemoryStream
+{
+    public InterruptedPageStream() : base(new byte[8192]) { }
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token)
+    {
+        if (Position == Length)
+            throw new IOException("fixture unread body sentinel");
+
+        return base.ReadAsync(buffer, offset, count, token);
+    }
+}
+'@
+
+$sendGraphPage = ${function:Send-GraphPage}
+
+function Send-FixtureStream($Stream, $Plan, $Uri, $Token, $ByteLimit) {
+    $content = [Net.Http.StreamContent]::new($Stream)
+    $client = [Net.Http.HttpClient]::new([FixturePageHandler]::new($content))
+    try {
+        return & $sendGraphPage $client $Plan $Uri $Token $ByteLimit
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Send-GraphPage($Client, $Plan, $Uri, $Token, $ByteLimit) {
     $script:pageCount++
     if ($script:pageCount -gt 5 -or $Token -cne 'fixture bearer sentinel') { throw 'Unexpected request.' }
 
@@ -49,21 +93,17 @@ function Send-GraphPage($Client, $Plan, $Uri, $Token) {
         if ($script:pageCount -eq 1) {
             return New-FixturePage '{"value":[{"id":"sentinel"}],"@odata.nextLink":"https://graph.microsoft.com/beta/deviceManagement/configurationPolicies/oversized/settings?$skip=2"}'
         }
-        $content = [Net.Http.StreamContent]::new([IO.MemoryStream]::new([byte[]]::new($maxPageBytes + 1)))
-        try {
-            $body = Read-GraphBody $content ([Threading.CancellationToken]::None)
-            if ($body.TooLarge) { return @{ Status = 200; TooLarge = $true } }
-            throw 'Oversized body was accepted.'
-        } finally {
-            $content.Dispose()
-        }
+        return Send-FixtureStream ([IO.MemoryStream]::new([byte[]]::new($maxPageBytes + 1))) $Plan $Uri $Token $ByteLimit
     }
     if ($Uri.AbsolutePath -ceq '/beta/deviceManagement/configurationPolicies/aggregate/settings') {
+        # Four full pages exhaust the budget. A second read on the fifth page throws.
+        if ($script:pageCount -eq 5) {
+            return Send-FixtureStream ([InterruptedPageStream]::new()) $Plan $Uri $Token $ByteLimit
+        }
         $next = $script:pageCount + 1
-        $padding = 'x' * ($maxPageBytes - 256)
-        $body = '{"value":[{"id":"sentinel","padding":"' + $padding +
-            '"}],"@odata.nextLink":"https://graph.microsoft.com/beta/deviceManagement/configurationPolicies/aggregate/settings?$skip=' + $next + '"}'
-        return New-FixturePage $body
+        $body = '{"value":[{"id":"sentinel"}],"@odata.nextLink":"https://graph.microsoft.com/beta/deviceManagement/configurationPolicies/aggregate/settings?$skip=' + $next + '"}'
+        $bytes = [Text.Encoding]::UTF8.GetBytes($body.PadRight($maxPageBytes))
+        return Send-FixtureStream ([IO.MemoryStream]::new($bytes)) $Plan $Uri $Token $ByteLimit
     }
     throw 'Unexpected route.'
 }

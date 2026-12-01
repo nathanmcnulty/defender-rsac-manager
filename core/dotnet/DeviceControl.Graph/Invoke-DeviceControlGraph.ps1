@@ -98,13 +98,13 @@ $maxPageBytes = 1MB
 $maxCollectionBytes = 4MB
 $maxOutputBytes = 8MB
 
-function Read-GraphBody($Content, $CancellationToken) {
+function Read-GraphBody($Content, $CancellationToken, $ByteLimit) {
     $stream = $Content.ReadAsStreamAsync().GetAwaiter().GetResult()
     $body = [IO.MemoryStream]::new()
     try {
         $buffer = [byte[]]::new(8192)
         while (($count = $stream.ReadAsync($buffer, 0, $buffer.Length, $CancellationToken).GetAwaiter().GetResult()) -gt 0) {
-            if ($count -gt ($maxPageBytes - $body.Length)) {
+            if ($count -gt ($ByteLimit - $body.Length)) {
                 return @{ TooLarge = $true }
             }
             $body.Write($buffer, 0, $count)
@@ -116,7 +116,7 @@ function Read-GraphBody($Content, $CancellationToken) {
     }
 }
 
-function Send-GraphPage($Client, $Plan, $Uri, $Token) {
+function Send-GraphPage($Client, $Plan, $Uri, $Token, $ByteLimit) {
     $message = [System.Net.Http.HttpRequestMessage]::new($Plan.Method, $Uri)
     $timeout = [System.Threading.CancellationTokenSource]::new($Client.Timeout)
     try {
@@ -129,7 +129,7 @@ function Send-GraphPage($Client, $Plan, $Uri, $Token) {
         try {
             $status = [int]$response.StatusCode
             if (-not $response.IsSuccessStatusCode) { return @{ Status = $status } }
-            $body = Read-GraphBody $response.Content $timeout.Token
+            $body = Read-GraphBody $response.Content $timeout.Token $ByteLimit
             if ($body.TooLarge) { return @{ Status = $status; TooLarge = $true } }
             return @{ Status = $status; Body = $body.Text; Bytes = $body.Bytes }
         } finally {
@@ -146,19 +146,20 @@ function Invoke-GraphPlan($Client, $Plan, $Token) {
     $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $collection = [Text.StringBuilder]::new('{"value":[')
     $hasRows = $false
-    $collectionBytes = 0
+    $remainingCollectionBytes = $maxCollectionBytes
     do {
         if ($visited.Count -ge 100 -or -not $visited.Add($uri.AbsoluteUri)) {
             throw 'Invalid pagination sequence.'
         }
-        $page = Send-GraphPage $Client $Plan $uri $Token
+        $byteLimit = $maxPageBytes
+        if ($Plan.Collection) { $byteLimit = [Math]::Min($byteLimit, $remainingCollectionBytes) }
+        $page = Send-GraphPage $Client $Plan $uri $Token $byteLimit
         if ($page.Status -lt 200 -or $page.Status -ge 300) {
             return @{ code = 'GraphRejected'; status = $page.Status }
         }
         if ($page['TooLarge']) { return @{ code = 'ResponseTooLarge' } }
         if ($Plan.Collection) {
-            $collectionBytes += $page.Bytes
-            if ($collectionBytes -gt $maxCollectionBytes) { return @{ code = 'ResponseTooLarge' } }
+            $remainingCollectionBytes -= $page.Bytes
         }
         $document = [System.Text.Json.JsonDocument]::Parse([string]$page.Body)
         try {
