@@ -30,7 +30,16 @@ The bridge references both libraries directly from this main base.
 | macOS custom configuration | `GET /v1.0/deviceManagement/deviceConfigurations/{id}` and its `/assignments` collection | Confirm the concrete macOS type, payload bytes, explicit scope-tag visibility, assignment targets and filters, and version/ETag availability. |
 | Discovery | The helper has a Windows profile list operation. The bridge accepts identified resources and confirmed catalog IDs. | Catalog enumeration, macOS profile discovery, and reference-slot interpretation are outside the connector. |
 
-The helper owns pagination. It allows HTTPS continuations on the same Microsoft Graph collection path with a single `$skiptoken` or `$skip` parameter (including an encoded dollar sign), bounded by its page and byte limits. It returns one complete `value` envelope and retains each raw row. The connector rejects caller-supplied queries and any unconsumed next link before the adapter can follow it. Adapters still verify resource IDs, row shapes, counts where supplied, and preservation. No new Graph operation or delegated scope was needed.
+The helper owns pagination. It allows HTTPS continuations on the same Microsoft Graph collection path with a single `$skiptoken` or `$skip` parameter (including an encoded dollar sign), bounded by its page and byte limits. It returns one complete `value` envelope and retains each raw row. The connector rejects caller-supplied queries and any unconsumed next link before the adapter can follow it. Adapters still verify resource IDs, row shapes, counts where supplied, and preservation.
+
+### Opt-in Windows profile reads
+
+Compose the bridge with `IntuneBridge.WithDelegatedReads(tenant, transport, slots)` and a
+bundle-capable transport to load the profile, settings, and assignments for Windows profile import
+and preview with one authentication. The bridge applies the existing identity and schema checks
+before projecting state. Reusable-group impact discovers profile IDs dynamically and still uses
+the existing one-shot path. macOS reads also use the one-shot path. Desktop Intune composition
+still awaits lab evidence for schema and permissions.
 
 ## Evidence required for conditional create and update
 

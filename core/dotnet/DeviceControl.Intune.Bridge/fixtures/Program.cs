@@ -255,6 +255,32 @@ var typed = new FixtureDelegatedGraph(graphTenant)
 };
 var reader = new DelegatedIntuneReader(scope, typed);
 var delegatedBridge = new IntuneBridge(scope, reader.GetAsync);
+var bundledBridge = IntuneBridge.WithDelegatedReads(scope, typed, FixtureSlots);
+var completeBundle = JsonSerializer.SerializeToElement(new
+{
+    profile = transport[profileEndpoint],
+    settings = transport[profileSettings],
+    assignments
+});
+typed[GraphOperation.ReadWindowsProfileBundle, "p1"] = completeBundle;
+var profileRequest = new ChangeRequest(scope, new(ResourceKind.WindowsProfile, "p1"),
+    WriteMode.InPlace, [new("s", """{"fixture":"preview"}""")]);
+var readsBeforeBundle = typed.Reads;
+var bundledPreview = await bundledBridge.PreviewAsync(profileRequest, journal, ct);
+Check(typed.Reads == readsBeforeBundle + 1 &&
+    bundledPreview.SafetyPreview.ImpactedResources.Single().Assignments.Count == 2,
+    "Windows profile preview uses one typed bundle and includes complete assignments in impact");
+Check((await bundledBridge.ImportWindowsProfileAsync(scope, "p1", "fixture-template", ct)).Data.Settings.Count == 1,
+    "Windows profile import uses the bundled settings and checks the template");
+await Reject<InvalidOperationException>(() => bundledBridge.PreviewAsync(profileRequest with { Tenant = otherTenant }, journal, ct),
+    "bundled preview rejects a different tenant");
+await Reject<OperationCanceledException>(() => bundledBridge.PreviewAsync(profileRequest, journal, new CancellationToken(true)),
+    "bundled preview preserves cancellation before transport");
+Check(typed.Reads == readsBeforeBundle + 2, "rejected bundled previews made zero transport calls");
+typed[GraphOperation.ReadWindowsProfileBundle, "p1"] = FixtureGraph.Change(completeBundle, "assignments", null);
+await Reject<InvalidDataException>(() => bundledBridge.PreviewAsync(profileRequest, journal, ct),
+    "bundled preview rejects incomplete Graph data without falling back to one-shot reads");
+Check(typed.Reads == readsBeforeBundle + 3, "incomplete bundle issued no fallback reads");
 var delegatedImpact = (await delegatedBridge.ImportImpactAsync(scope, groupId)).Data;
 Check(delegatedImpact.ReferencingProfiles.Count == 2 &&
     delegatedImpact.ReferencingProfiles[0].Resource.GetProperty("metadata").GetRawText() ==

@@ -47,15 +47,82 @@ foreach (var id in new[] { "oversized", "aggregate", "stdout-overflow" })
         GraphFailure.ResponseTooLarge).WaitAsync(TimeSpan.FromSeconds(15));
 }
 
-await AssertPostStartCancellation();
+var bundle = new GraphRequest(tenant, GraphOperation.ReadWindowsProfileBundle, "bundle");
+var oneShot = new GraphRequest(tenant, GraphOperation.ReadWindowsProfile, "profile-depth-64");
+var deepProfile = await transport.SendAsync(oneShot);
+var deepBundle = await transport.SendAsync(bundle with { ResourceId = oneShot.ResourceId });
+Assert(deepBundle.GetProperty("profile").GetRawText() == deepProfile.GetRawText());
+var leaf = deepProfile;
+for (var depth = 0; depth < 64; depth++)
+    leaf = leaf.GetProperty("nested");
+Assert(leaf.GetString() == "leaf");
 
-async Task AssertPostStartCancellation()
+foreach (var request in new[] { oneShot, bundle })
+{
+    foreach (var id in new[] { "profile-depth-65", "profile-malformed" })
+        await AssertFailure(transport, request with { ResourceId = id }, GraphFailure.RequestFailed);
+    foreach (var id in new[] { "stdout-malformed", "stdout-too-deep" })
+        await AssertFailure(transport, request with { ResourceId = id }, GraphFailure.ProtocolError);
+}
+
+var bundledProfile = await transport.SendAsync(bundle);
+Assert(bundledProfile.GetProperty("profile").GetProperty("id").GetString() == "sentinel-profile");
+Assert(bundledProfile.GetProperty("settings").GetProperty("value").GetArrayLength() == 2);
+Assert(bundledProfile.GetProperty("assignments").GetProperty("value").GetArrayLength() == 1);
+Assert(!bundledProfile.GetRawText().Contains("fixture bearer", StringComparison.Ordinal));
+await AssertFailure(transport, bundle with { TenantId = Guid.NewGuid() }, GraphFailure.Unavailable);
+await AssertFailure(transport, bundle with { ResourceId = "bundle-alias" }, GraphFailure.RequestFailed);
+await AssertFailure(transport, bundle with { ResourceId = "bundle-denied" }, GraphFailure.GraphRejected, 403);
+foreach (var id in new[] { "bundle-bytes", "bundle-pages" })
+    await AssertFailure(transport, bundle with { ResourceId = id }, GraphFailure.ResponseTooLarge);
+
+foreach (var extra in new[]
+{
+    """ "scope":"ThreatHunting.Read.All" """,
+    """ "method":"POST" """,
+    """ "query":"DeviceEvents" """,
+    """ "requests":[{"tenantId":"22222222-2222-2222-2222-222222222222","operation":"RunHuntingQuery"}] """
+})
+    await AssertRawFailure("bundle", extra, "InvalidRequest");
+await AssertRawFailure("bundle-denied", null, "GraphRejected");
+
+await AssertPostStartCancellation(useBundle: false);
+await AssertPostStartCancellation(useBundle: true);
+
+async Task AssertRawFailure(string id, string? extra, string code)
+{
+    var start = new ProcessStartInfo(pwshPath)
+    {
+        UseShellExecute = false,
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true
+    };
+    foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-File", fixturePath })
+        start.ArgumentList.Add(argument);
+    using var process = Process.Start(start)!;
+    var extension = extra is null ? "" : "," + extra;
+    await process.StandardInput.WriteAsync($$"""
+        {"version":1,"tenantId":"{{tenant:D}}","operation":"ReadWindowsProfileBundle","resourceId":"{{id}}"{{extension}}}
+        """);
+    process.StandardInput.Close();
+    var stderr = process.StandardError.ReadToEndAsync();
+    using var response = JsonDocument.Parse(await process.StandardOutput.ReadToEndAsync());
+    await stderr;
+    await process.WaitForExitAsync();
+    Assert(process.ExitCode == 0 && response.RootElement.GetProperty("code").GetString() == code);
+    Assert(!response.RootElement.TryGetProperty("body", out _) &&
+           !response.RootElement.GetRawText().Contains("sentinel", StringComparison.Ordinal));
+}
+
+async Task AssertPostStartCancellation(bool useBundle)
 {
     using var cancel = new CancellationTokenSource();
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-    var signal = Path.Combine(Path.GetTempPath(), $"graph-fixture-{Guid.NewGuid():N}");
-    var request = transport.SendAsync(new(tenant, GraphOperation.ReadWindowsProfile, "cancel-after-start",
-        Query: signal), cancel.Token);
+    var id = $"bundle-cancel-{Guid.NewGuid():N}";
+    var signal = Path.Combine(Path.GetTempPath(), $"{id}.signal");
+    var request = transport.SendAsync(useBundle ? bundle with { ResourceId = id }
+        : new(tenant, GraphOperation.ReadWindowsProfile, "cancel-after-start", Query: signal), cancel.Token);
     Process? browser = null;
     try
     {

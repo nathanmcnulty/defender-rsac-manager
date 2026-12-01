@@ -45,6 +45,14 @@ function Resolve-GraphRequest($Request) {
         throw 'Invalid resource ID.'
     }
 
+    if ($operation -ceq 'ReadWindowsProfileBundle') {
+        # Expand only these fixed GETs. The caller supplies a single tenant and profile ID.
+        $plans = foreach ($read in @('ReadWindowsProfile', 'ReadWindowsProfileSettings', 'ReadWindowsProfileAssignments')) {
+            Resolve-GraphRequest @{ version = [long]1; tenantId = $Request['tenantId']; operation = $read; resourceId = $id }
+        }
+        return @{ Tenant = $plans[0].Tenant; Scope = $plans[0].Scope; Plans = $plans }
+    }
+
     $path = switch -CaseSensitive -Exact ($operation) {
         'ListWindowsProfiles' { '/beta/deviceManagement/configurationPolicies' }
         'ReadWindowsProfile' { "/beta/deviceManagement/configurationPolicies/$id" }
@@ -141,7 +149,7 @@ function Send-GraphPage($Client, $Plan, $Uri, $Token, $ByteLimit) {
     }
 }
 
-function Invoke-GraphPlan($Client, $Plan, $Token) {
+function Invoke-GraphPlan($Client, $Plan, $Token, $Budget = $null) {
     $uri = [uri]("https://graph.microsoft.com" + $Plan.Path)
     $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $collection = [Text.StringBuilder]::new('{"value":[')
@@ -153,11 +161,17 @@ function Invoke-GraphPlan($Client, $Plan, $Token) {
         }
         $byteLimit = $maxPageBytes
         if ($Plan.Collection) { $byteLimit = [Math]::Min($byteLimit, $remainingCollectionBytes) }
+        if ($null -ne $Budget) {
+            if ($Budget.Pages -le 0 -or $Budget.Bytes -le 0) { return @{ code = 'ResponseTooLarge' } }
+            $Budget.Pages--
+            $byteLimit = [Math]::Min($byteLimit, $Budget.Bytes)
+        }
         $page = Send-GraphPage $Client $Plan $uri $Token $byteLimit
         if ($page.Status -lt 200 -or $page.Status -ge 300) {
             return @{ code = 'GraphRejected'; status = $page.Status }
         }
         if ($page['TooLarge']) { return @{ code = 'ResponseTooLarge' } }
+        if ($null -ne $Budget) { $Budget.Bytes -= $page.Bytes }
         if ($Plan.Collection) {
             $remainingCollectionBytes -= $page.Bytes
         }
@@ -174,7 +188,12 @@ function Invoke-GraphPlan($Client, $Plan, $Token) {
             }
             $nextLink = [System.Text.Json.JsonElement]::new()
             if (-not $document.RootElement.TryGetProperty('@odata.nextLink', [ref]$nextLink)) { break }
-            $uri = [uri]::new($nextLink.GetString(), [UriKind]::Absolute)
+            $link = $nextLink.GetString()
+            if ($null -ne $Budget -and
+                -not $link.StartsWith("https://graph.microsoft.com$($Plan.Path)?", [StringComparison]::Ordinal)) {
+                throw 'Unexpected Graph continuation.'
+            }
+            $uri = [uri]::new($link, [UriKind]::Absolute)
             if ($uri.Scheme -cne 'https' -or $uri.IdnHost -cne 'graph.microsoft.com' -or
                 -not $uri.IsDefaultPort -or $uri.UserInfo -or $uri.Fragment -or
                 $uri.AbsolutePath -cne $Plan.Path -or $uri.Query -cnotmatch '\A\?(\$|%24)(skiptoken|skip)=([^&#]+)\z') {
@@ -186,6 +205,18 @@ function Invoke-GraphPlan($Client, $Plan, $Token) {
     } while ($true)
 
     return @{ code = 'Ok'; body = $collection.Append(']}').ToString() }
+}
+
+function Invoke-GraphProfileBundle($Client, $Plans, $Token) {
+    $budget = @{ Bytes = $maxCollectionBytes; Pages = 100 }
+    $parts = [System.Collections.Generic.List[string]]::new()
+    foreach ($plan in $Plans) {
+        $result = Invoke-GraphPlan $Client $plan $Token $budget
+        if ($result.code -cne 'Ok') { return $result }
+        $parts.Add($result.body)
+    }
+    return @{ code = 'Ok'; body = '{"profile":' + $parts[0] + ',"settings":' + $parts[1] +
+        ',"assignments":' + $parts[2] + '}' }
 }
 
 function Invoke-GraphHelper($InputJson) {
@@ -211,6 +242,9 @@ function Invoke-GraphHelper($InputJson) {
     $handler.UseCookies = $false
     $client = [System.Net.Http.HttpClient]::new($handler)
     try {
+        if ($plan.ContainsKey('Plans')) {
+            return Invoke-GraphProfileBundle $client $plan.Plans $token
+        }
         return Invoke-GraphPlan $client $plan $token
     } catch {
         return @{ code = 'RequestFailed' }

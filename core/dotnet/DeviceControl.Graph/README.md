@@ -38,6 +38,7 @@ browser exchange and tenant acceptance still require a separate live lab check.
 | `ReadWindowsProfile` | GET `/beta/deviceManagement/configurationPolicies/{id}` | same Intune read scope |
 | `ReadWindowsProfileSettings` | GET `/beta/deviceManagement/configurationPolicies/{id}/settings` | same Intune read scope |
 | `ReadWindowsProfileAssignments` | GET `/beta/deviceManagement/configurationPolicies/{id}/assignments` | same Intune read scope |
+| `ReadWindowsProfileBundle` | The three Windows profile GETs above for the same ID | same Intune read scope |
 | `ReadWindowsReusableGroup` | GET `/beta/deviceManagement/reusablePolicySettings/{id}` | same Intune read scope |
 | `ListReferencingProfiles` | GET `/beta/deviceManagement/reusablePolicySettings/{id}/referencingConfigurationPolicies` | same Intune read scope |
 | `ReadMacCustomConfiguration` | GET `/v1.0/deviceManagement/deviceConfigurations/{id}` | same Intune read scope |
@@ -68,6 +69,18 @@ A successful process invocation returns one UTF-8 JSON object on stdout. An `Ok`
 JSON representation. Failures have a fixed `code` such as `InvalidRequest`, `Unavailable`,
 `AuthenticationFailed`, `RequestFailed`, or `GraphRejected`. Only `GraphRejected` adds numeric
 `status`. Startup, abnormal exit, and malformed response failures map to typed caller failures.
+
+### Windows profile bundle
+
+Send `ReadWindowsProfileBundle` with one tenant GUID and one profile ID. The helper acquires
+one token for the Intune read scope and uses it for the profile, settings, and assignments in
+sequence. The result body contains `profile`, `settings`, and `assignments`. The two collection
+objects each have a complete `value` array. Any failure discards all earlier results.
+
+The three reads share a limit of 100 HTTP requests and 4 MiB of successful HTTP response bodies,
+including pagination. The page and stdout limits still apply. The .NET transport cancels the
+helper after five minutes or when the caller cancels, whichever comes first. Each bundle runs
+in its own helper process. Graph serves the GETs sequentially and may change between reads.
 
 ## Offline verification
 
