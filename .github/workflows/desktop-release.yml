@@ -2,7 +2,17 @@ name: Private desktop packages
 
 on:
   pull_request:
-    paths: ['app/**', 'core/**', 'packaging/**', '.github/workflows/desktop-release.yml']
+    paths:
+      - 'app/**'
+      - 'core/**'
+      - 'packaging/**'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'Directory.Packages.props'
+      - 'NuGet.Config'
+      - 'NuGet.config'
+      - 'nuget.config'
+      - '.github/workflows/desktop-release.yml'
   push:
     branches: [wave/avalonia-packaging]
   workflow_dispatch:
