@@ -229,7 +229,7 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
             return null;
         }
 
-        return string.Join("\n", list.Elements().Select(element => element.Value.Trim()));
+        return string.Join(", ", list.Elements().Select(element => element.Value.Trim()));
     }
 
     private static string? ReadJsonRefs(JsonObject? node, PolicyItemKind kind, string field)
@@ -239,7 +239,7 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         if (!node.ContainsKey(field))
             return "";
         return node[field] is JsonArray array && array.All(value => JsonString(value) is not null)
-            ? string.Join("\n", array.Select(JsonString))
+            ? string.Join(", ", array.Select(JsonString))
             : null;
     }
 
@@ -247,11 +247,11 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     private static string[] References(string text) =>
-        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        text.Split([',', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static void WriteXmlRefs(XElement node, string field, string? before, string? after)
     {
-        if (after is null || after == before)
+        if (after is null || References(after).SequenceEqual(References(before ?? "")))
             return;
         var list = node.Element(field);
         if (list is null)
@@ -270,7 +270,7 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
 
     private static void WriteJsonRefs(JsonObject node, string field, string? before, string? after)
     {
-        if (after is not null && after != before)
+        if (after is not null && !References(after).SequenceEqual(References(before ?? "")))
             node[field] = new JsonArray(References(after).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
     }
 }

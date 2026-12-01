@@ -10,6 +10,7 @@ internal sealed class PoliciesView : UserControl
     private readonly MainWindow owner;
     private readonly ProjectSession session;
     private readonly OfflinePolicies workflows;
+    private readonly PolicyExport policyExport;
     private readonly ComboBox policies = new();
     private readonly ComboBox formats = new();
     private readonly TextBox search = Ui.Input("Search policy groups and rules");
@@ -25,11 +26,12 @@ internal sealed class PoliciesView : UserControl
     private ProjectPolicy? Policy => (policies.SelectedItem as PolicyChoice)?.Policy;
     private PolicyItem? Item => (items.SelectedItem as ItemChoice)?.Item;
 
-    internal PoliciesView(MainWindow owner, ProjectSession session, OfflinePolicies workflows)
+    internal PoliciesView(MainWindow owner, ProjectSession session, OfflinePolicies workflows, PolicyExport policyExport)
     {
         this.owner = owner;
         this.session = session;
         this.workflows = workflows;
+        this.policyExport = policyExport;
         import = Ui.Button("Import policy", () => owner.Run(Import));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
         export = Ui.Button("Export files", () => owner.Run(Export));
@@ -172,16 +174,22 @@ internal sealed class PoliciesView : UserControl
         if (editor?.Report.Format is not { } format)
             return;
         var files = editor.Export(format);
+        var destinations = new List<PolicyExport.Destination>();
         foreach (var file in files)
         {
-            var target = await owner.StorageProvider.SaveFilePickerAsync(new() { Title = "Export policy file", SuggestedFileName = file.Name });
-            if (target is null)
+            var path = await owner.PickExportPath(new()
+            {
+                Title = $"Export {file.Name}",
+                SuggestedFileName = file.Name
+            });
+            if (path is null)
+            {
+                owner.Report("Policy export canceled.");
                 return;
-            await using var stream = await target.OpenWriteAsync();
-            stream.SetLength(0);
-            await using var writer = new StreamWriter(stream);
-            await writer.WriteAsync(file.Text);
+            }
+            destinations.Add(new(path, file.Text));
         }
+        policyExport.Publish(destinations);
         owner.Report("Local policy files exported.");
     }
 

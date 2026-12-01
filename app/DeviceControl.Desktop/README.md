@@ -24,3 +24,10 @@ DESKTOP_SMOKE_OK
 ```
 
 A smoke failure emits `DESKTOP_SMOKE_FAILED` with a diagnostic on stderr and exits 1. Invalid arguments exit 2. The optional `--smoke-fixtures` command checks the shared workflows without opening a desktop window.
+
+
+## Native UI regression harness
+
+Run `dotnet run --project tests/DeviceControl.Desktop.UiFixtures -c Release` from the repository root in a graphical session. The harness drives the Avalonia edit and project dialogs and the save, close, reopen and export buttons. It scripts file-picker results and injects a filesystem publication error. The packaged smoke and this UI harness run separately.
+
+Windows XML export collects both local file paths before staging the files. It resolves directory symlinks and Windows short paths, rejects final-component symlinks and case-equivalent destinations, and restores the original files if publication fails. A rollback error identifies any retained backup. The rollback is for ordinary filesystem errors during export.

@@ -1,0 +1,262 @@
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using DeviceControl.Desktop;
+using DeviceControl.Desktop.Policies;
+using DeviceControl.Formats.MacOS;
+using DeviceControl.Projects;
+
+internal sealed class FixtureApp : Application
+{
+    private const string FirstId = "11111111-1111-4111-8111-111111111111";
+    private const string SecondId = "22222222-2222-4222-8222-222222222222";
+    private const string FirstWindowsId = "{" + FirstId + "}";
+    private const string SecondWindowsId = "{" + SecondId + "}";
+    private const string WindowsGroups = $$"""
+        <Groups>
+          <Group Id="{{FirstWindowsId}}"><Name>First</Name><MatchType>MatchAny</MatchType><DescriptorIdList><PrimaryId>RemovableMediaDevices</PrimaryId></DescriptorIdList></Group>
+          <Group Id="{{SecondWindowsId}}"><Name>Second</Name><MatchType>MatchAny</MatchType><DescriptorIdList><PrimaryId>RemovableMediaDevices</PrimaryId></DescriptorIdList></Group>
+        </Groups>
+        """;
+    private const string WindowsRules = $$"""
+        <PolicyRules><PolicyRule Id="{33333333-3333-4333-8333-333333333333}">
+          <Name>Synthetic Windows rule</Name><IncludedIdList><GroupId>{{FirstWindowsId}}</GroupId></IncludedIdList>
+          <Entry Id="{44444444-4444-4444-8444-444444444444}"><Type>Deny</Type><Options>0</Options><AccessMask>18</AccessMask></Entry>
+        </PolicyRule></PolicyRules>
+        """;
+    private const string MacJson = $$"""
+        {
+          "groups": [
+            { "$type": "device", "id": "{{FirstId}}", "name": "First", "query": { "$type": "all", "clauses": [{ "$type": "primaryId", "value": "removable_media_devices" }] } },
+            { "$type": "device", "id": "{{SecondId}}", "name": "Second", "query": { "$type": "all", "clauses": [{ "$type": "primaryId", "value": "removable_media_devices" }] } }
+          ],
+          "rules": [{
+            "id": "33333333-3333-4333-8333-333333333333", "name": "Synthetic macOS rule", "includeGroups": ["{{FirstId}}"],
+            "entries": [{ "$type": "removableMedia", "id": "44444444-4444-4444-8444-444444444444", "enforcement": { "$type": "deny" }, "access": ["write"] }]
+          }],
+          "settings": { "global": { "defaultEnforcement": "allow" } }
+        }
+        """;
+
+    [STAThread]
+    public static int Main(string[] args) => AppBuilder.Configure<FixtureApp>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+
+    public override void Initialize() => Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
+        var pickers = new ScriptedPicker();
+        var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move));
+        desktop.MainWindow = window;
+        window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
+        {
+            var root = Directory.CreateTempSubdirectory("device-control-ui-fixtures-").FullName;
+            var exitCode = 0;
+            try
+            {
+                await Exercise(desktop, window, pickers, root);
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+                exitCode = 1;
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+                desktop.Shutdown(exitCode);
+            }
+        });
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    private static async Task Exercise(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window, ScriptedPicker pickers, string root)
+    {
+        string At(string name) => Path.Combine(root, name);
+        var projectPath = At("legacy.dcproject");
+        new ProjectStore(projectPath).Create(Project.Create("Legacy fixture"));
+        var legacy = JsonNode.Parse(File.ReadAllText(projectPath))!;
+        legacy["version"] = 1;
+        legacy["project"]!.AsObject().Remove("policies");
+        legacy["project"]!.AsObject().Remove("denyDrafts");
+        File.WriteAllText(projectPath, legacy.ToJsonString());
+        var initialBytes = File.ReadAllBytes(projectPath);
+
+        pickers.OpenPath = projectPath;
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, "Project format 1 · Upgrades on next save"));
+        Require(initialBytes.SequenceEqual(File.ReadAllBytes(projectPath)), "Opening legacy project wrote it.");
+        Console.WriteLine("UI_FIXTURE_OK LegacyOpen");
+
+        var workflows = new OfflinePolicies(window.Session);
+        workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Synthetic Windows", WindowsGroups, WindowsRules);
+        var profile = MacMobileConfig.Create(MacPolicy.Import(MacJson), "example.synthetic.ui", "Synthetic macOS");
+        workflows.Import(Platform.MacOS, PolicyFileFormat.MacMobileConfig, "Synthetic macOS", profile.Export(), null);
+
+        var windowsReferences = $"{FirstWindowsId}, {SecondWindowsId}";
+        await EditReferences(Platform.Windows, windowsReferences);
+        await EditReferences(Platform.MacOS, $"{FirstId}, {SecondId}");
+        Click(window, "_Save");
+        await WaitFor(() => Status(window, "Saved legacy.dcproject"));
+        Require(new ProjectStore(projectPath).Load().FormatVersion == 2, "Saving did not upgrade the project.");
+        Click(window, "_Close project");
+        await WaitFor(() => Status(window, "Project closed."));
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, "Project format 2"));
+
+        window.SelectPlatform(Platform.Windows);
+        var groups = At("Groups.xml");
+        var rules = At("Rules.xml");
+        File.WriteAllText(groups, "original groups");
+        File.WriteAllText(rules, "original rules");
+
+        await Export("Policy export canceled.", groups, null);
+        Originals();
+        await Export("Choose distinct destinations", groups, groups);
+        Originals();
+        await Export("Choose distinct destinations", groups, At("GROUPS.XML"));
+        Originals();
+        if (!OperatingSystem.IsWindows())
+        {
+            var alias = At("alias");
+            Directory.CreateSymbolicLink(alias, root);
+            await Export("Choose distinct destinations", groups, Path.Combine(alias, "Groups.xml"));
+            Originals();
+            var leafAlias = At("alias.xml");
+            File.CreateSymbolicLink(leafAlias, groups);
+            await Export("Choose a regular file destination", groups, leafAlias);
+            Originals();
+        }
+        Console.WriteLine("UI_FIXTURE_OK CancellationAndAliases");
+
+        pickers.FailPath = rules;
+        await Export("Injected second publication failure", groups, rules);
+        Originals();
+        Require(pickers.FirstPublicationObserved, "The fault did not occur after the first file was published.");
+        Require(!Directory.EnumerateFiles(root, ".device-control-export-*").Any(), "Successful rollback left export artifacts.");
+        Console.WriteLine("UI_FIXTURE_OK PairRollback");
+
+        pickers.BlockRollback = true;
+        await Export("Rollback failed", groups, rules);
+        var backup = Directory.EnumerateFiles(root, ".device-control-export-*.bak").Single();
+        Require(Status(window, backup) && File.ReadAllText(backup) == "original rules" &&
+            File.ReadAllText(groups) == "original groups", "Rollback failure did not retain and report the original.");
+        Directory.Delete(rules);
+        File.Move(backup, rules);
+        pickers.FailPath = null;
+        pickers.BlockRollback = false;
+        Console.WriteLine("UI_FIXTURE_OK RollbackFailureReported");
+
+        await Export("Local policy files exported.", groups, rules);
+        var windowsIds = XDocument.Load(rules).Descendants("IncludedIdList").Single().Elements("GroupId").Select(id => id.Value);
+        Require(windowsIds.SequenceEqual(new[] { FirstWindowsId, SecondWindowsId }) &&
+            XDocument.Load(groups).Descendants("Group").Count() == 2, "Windows references did not survive native XML export.");
+
+        window.SelectPlatform(Platform.MacOS);
+        var mobileconfig = At("Synthetic.mobileconfig");
+        await Export("Local policy files exported.", mobileconfig);
+        var mac = MacMobileConfig.Import(File.ReadAllText(mobileconfig));
+        var macIds = mac.Policy.Snapshot()["rules"]![0]!["includeGroups"]!.AsArray().Select(id => id!.GetValue<string>());
+        Require(macIds.SequenceEqual(new[] { FirstId, SecondId }), "macOS references did not survive native profile export.");
+        Console.WriteLine("UI_FIXTURE_OK NativeReferenceExports");
+
+        // Exercise CRLF compatibility using the same editor service with native output.
+        foreach (var policy in window.Session.RequireProject().Policies)
+        {
+            var editor = OfflinePolicies.Read(policy);
+            var rule = editor.Search(null).Single(item => item.Kind == PolicyItemKind.Rule);
+            var detail = editor.Read(rule);
+            var reversed = detail.Include!.Split(", ").Reverse().ToArray();
+            editor.Apply(rule, new(rule.Name, string.Join("\r\n", reversed), detail.Exclude));
+            var updated = editor.Search(null).Single(item => item.Kind == PolicyItemKind.Rule);
+            Require(editor.Read(updated).Include == string.Join(", ", reversed) && editor.Export(editor.Report.Format!.Value).Count > 0,
+                "Legacy newline-separated references failed.");
+        }
+        Console.WriteLine("UI_FIXTURE_OK LegacyReferenceSeparators");
+
+        async Task EditReferences(Platform platform, string input)
+        {
+            window.SelectPlatform(platform);
+            window.SelectView(1);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var itemList = window.ActiveView!.GetVisualDescendants().OfType<ListBox>().Single();
+            itemList.SelectedItem = itemList.Items.Cast<object>().Single(item => item.ToString()!.StartsWith("Rule"));
+            Click(window, "Edit selected item");
+            Window? dialog = null;
+            await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Edit policy item")) is not null);
+            dialog!.GetVisualDescendants().OfType<TextBox>().Single(box => box.Watermark == "Included group IDs (comma separated)").Text = input;
+            Click(dialog!, "Apply");
+            await WaitFor(() => Status(window, "Policy item updated in the local project."));
+        }
+
+        async Task Export(string expected, params string?[] paths)
+        {
+            pickers.Destinations = new(paths);
+            Click(window, "Export files");
+            await WaitFor(() => pickers.Destinations.Count == 0 && Status(window, expected));
+        }
+
+        void Originals() => Require(File.ReadAllText(groups) == "original groups" && File.ReadAllText(rules) == "original rules",
+            "Export changed an original file on cancellation or failure.");
+    }
+
+    private static bool Status(Window window, string text) =>
+        window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text?.Contains(text, StringComparison.Ordinal) == true);
+
+    private static void Click(Window window, string name)
+    {
+        var button = window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, name));
+        Require(button.IsEffectivelyEnabled, $"Button '{name}' is disabled.");
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    private static async Task WaitFor(Func<bool> condition)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            if (condition())
+                return;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException("The UI did not reach the expected state.");
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+
+    private sealed class ScriptedPicker
+    {
+        internal string? OpenPath { get; set; }
+        internal Queue<string?> Destinations { get; set; } = new();
+        internal string? FailPath { get; set; }
+        internal bool BlockRollback { get; set; }
+        internal bool FirstPublicationObserved { get; private set; }
+
+        internal void Move(string source, string destination)
+        {
+            if (destination != FailPath)
+            {
+                File.Move(source, destination);
+                return;
+            }
+            FirstPublicationObserved = File.ReadAllText(Path.Combine(Path.GetDirectoryName(destination)!, "Groups.xml")).Contains("<Groups>", StringComparison.Ordinal);
+            if (BlockRollback)
+                Directory.CreateDirectory(destination);
+            throw new IOException("Injected second publication failure.");
+        }
+
+        internal Task<string?> Open() => Task.FromResult(OpenPath);
+
+        internal Task<string?> Save(FilePickerSaveOptions options) => Task.FromResult(Destinations.Dequeue());
+    }
+}
