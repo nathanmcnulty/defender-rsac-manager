@@ -98,3 +98,25 @@ jobs:
               dotnet run --project "$project" --configuration Release --no-build
             fi
           done
+
+  exact-projects-head:
+    name: Windows Projects at exact draft head
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 3c38ed45496a881789508e158e17686f996368f4
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify checkout and run Projects
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 3c38ed45496a881789508e158e17686f996368f4
+          project=core/dotnet/DeviceControl.Projects/Tests/DeviceControl.Projects.Tests.csproj
+          dotnet build "$project" --configuration Release -warnaserror
+          dotnet test "$project" --configuration Release --no-build -p:IsTestProject=true \
+            -- RunConfiguration.TreatNoTestsAsError=true
