@@ -75,14 +75,22 @@ internal static class Ui
         return dialog.ShowDialog<bool>(owner);
     }
 
-    internal static Task<string[]?> Edit(Window owner, string title, params (string Label, string? Value)[] fields)
+    internal sealed record EditField(string Label, string? Value, bool Multiline = false);
+
+    internal static Task<string[]?> Edit(Window owner, string title, params (string Label, string? Value)[] fields) =>
+        EditFields(owner, title, fields.Select(field => new EditField(field.Label, field.Value)).ToArray());
+
+    internal static Task<string[]?> EditFields(Window owner, string title, IReadOnlyList<EditField> fields)
     {
         var panel = Stack();
         panel.Margin = new Thickness(24);
         var dialog = Dialog(title, panel);
         var inputs = fields.Select(field => Input(field.Label, field.Value)).ToArray();
-        for (var index = 0; index < fields.Length; index++)
+        for (var index = 0; index < fields.Count; index++)
         {
+            inputs[index].AcceptsReturn = fields[index].Multiline;
+            if (fields[index].Multiline)
+                inputs[index].MinHeight = 64;
             panel.Children.Add(Text(fields[index].Label));
             panel.Children.Add(inputs[index]);
         }

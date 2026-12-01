@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Avalonia.Input;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Avalonia;
@@ -103,6 +106,8 @@ internal sealed class FixtureApp : Application
         var windowsReferences = $"{FirstWindowsId}, {SecondWindowsId}";
         await EditReferences(Platform.Windows, windowsReferences);
         await EditReferences(Platform.MacOS, $"{FirstId}, {SecondId}");
+        await EditReferences(Platform.Windows, $"{SecondWindowsId}\n{FirstWindowsId}");
+        await EditReferences(Platform.MacOS, $"{SecondId}\n{FirstId}");
         Click(window, "_Save");
         await WaitFor(() => Status(window, "Saved legacy.dcproject"));
         Require(new ProjectStore(projectPath).Load().FormatVersion == 2, "Saving did not upgrade the project.");
@@ -136,6 +141,29 @@ internal sealed class FixtureApp : Application
         }
         Console.WriteLine("UI_FIXTURE_OK CancellationAndAliases");
 
+        var hardLink = At("hardlink.xml");
+        Require(CreateFileAlias(groups, hardLink),
+            "Could not create a hard link for the identity fixture.");
+        await Export("Choose distinct destinations", groups, hardLink);
+        Originals();
+        Require(File.ReadAllText(hardLink) == "original groups", "Hard-link collision changed the alias.");
+        if (OperatingSystem.IsWindows())
+        {
+            var occupied = DriveInfo.GetDrives().Select(drive => char.ToUpperInvariant(drive.Name[0])).ToHashSet();
+            var freeLetter = "ZYXWVUTSRQPONMLKJIHGFED".First(letter => !occupied.Contains(letter));
+            var mappedDrive = $"{freeLetter}:";
+            RunSubst(mappedDrive, root);
+            try
+            {
+                await Export("Choose distinct destinations", groups, Path.Combine(mappedDrive + "\\", "Groups.xml"));
+                await Export("Choose distinct destinations", At("New.xml"), Path.Combine(mappedDrive + "\\", "New.xml"));
+                Originals();
+                Require(!File.Exists(At("New.xml")), "Duplicate new paths created an output.");
+            }
+            finally { RunSubst(mappedDrive, "/D"); }
+        }
+        Console.WriteLine("UI_FIXTURE_OK FilesystemIdentity");
+
         pickers.FailPath = rules;
         await Export("Injected second publication failure", groups, rules);
         Originals();
@@ -156,7 +184,7 @@ internal sealed class FixtureApp : Application
 
         await Export("Local policy files exported.", groups, rules);
         var windowsIds = XDocument.Load(rules).Descendants("IncludedIdList").Single().Elements("GroupId").Select(id => id.Value);
-        Require(windowsIds.SequenceEqual(new[] { FirstWindowsId, SecondWindowsId }) &&
+        Require(windowsIds.SequenceEqual(new[] { SecondWindowsId, FirstWindowsId }) &&
             XDocument.Load(groups).Descendants("Group").Count() == 2, "Windows references did not survive native XML export.");
 
         window.SelectPlatform(Platform.MacOS);
@@ -164,7 +192,7 @@ internal sealed class FixtureApp : Application
         await Export("Local policy files exported.", mobileconfig);
         var mac = MacMobileConfig.Import(File.ReadAllText(mobileconfig));
         var macIds = mac.Policy.Snapshot()["rules"]![0]!["includeGroups"]!.AsArray().Select(id => id!.GetValue<string>());
-        Require(macIds.SequenceEqual(new[] { FirstId, SecondId }), "macOS references did not survive native profile export.");
+        Require(macIds.SequenceEqual(new[] { SecondId, FirstId }), "macOS references did not survive native profile export.");
         Console.WriteLine("UI_FIXTURE_OK NativeReferenceExports");
 
         // Exercise CRLF compatibility using the same editor service with native output.
@@ -191,7 +219,13 @@ internal sealed class FixtureApp : Application
             Click(window, "Edit selected item");
             Window? dialog = null;
             await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Edit policy item")) is not null);
-            dialog!.GetVisualDescendants().OfType<TextBox>().Single(box => box.Watermark == "Included group IDs (comma separated)").Text = input;
+            var references = dialog!.GetVisualDescendants().OfType<TextBox>()
+                .Single(box => box.Watermark == "Included group IDs (comma or newline separated)");
+            Require(references.AcceptsReturn, "The reference field does not accept newlines.");
+            references.Focus();
+            references.SelectAll();
+            references.RaiseEvent(new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Text = input });
+            Require(references.Text == input, "The reference field did not preserve typed or pasted input.");
             Click(dialog!, "Apply");
             await WaitFor(() => Status(window, "Policy item updated in the local project."));
         }
@@ -233,6 +267,33 @@ internal sealed class FixtureApp : Application
         if (!condition)
             throw new InvalidOperationException(message);
     }
+
+    private static bool CreateFileAlias(string existingPath, string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return CreateHardLink(path, existingPath, IntPtr.Zero);
+        return (OperatingSystem.IsMacOS() ? DarwinLink(existingPath, path) : LinuxLink(existingPath, path)) == 0;
+    }
+
+    private static void RunSubst(string drive, string argument)
+    {
+        var start = new ProcessStartInfo("subst.exe") { UseShellExecute = false };
+        start.ArgumentList.Add(drive);
+        start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        process.WaitForExit();
+        Require(process.ExitCode == 0, $"Could not configure the Windows drive alias {drive}.");
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLink(string path, string existingPath, IntPtr security);
+
+    [DllImport("libc", EntryPoint = "link")]
+    private static extern int LinuxLink(string existingPath, string path);
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "link")]
+    private static extern int DarwinLink(string existingPath, string path);
 
     private sealed class ScriptedPicker
     {

@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Text;
 
 namespace DeviceControl.Desktop;
@@ -10,10 +8,20 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
 
     internal void Publish(IReadOnlyList<Destination> destinations)
     {
-        var entries = destinations.Select(destination => new ExportEntry(ResolveDestination(destination.Path), destination.Text)).ToArray();
-        // Conservatively reject names differing only by case or Unicode normalization on all volumes.
-        if (entries.Select(entry => entry.Path.Normalize()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Length)
-            throw new IOException("Choose distinct destinations for the policy files.");
+        var files = new HashSet<ExportFileIdentity>();
+        var names = new HashSet<(ExportFileIdentity, string)>();
+        var entries = new List<ExportEntry>();
+        foreach (var destination in destinations)
+        {
+            var path = ResolveDestination(destination.Path);
+            var directory = ExportFileIdentity.Read(Path.GetDirectoryName(path)!, directory: true)!.Value;
+            var file = ExportFileIdentity.Read(path);
+            // Use conservative name equality and no-overwrite publication for new paths.
+            var name = Path.GetFileName(path).Normalize().ToUpperInvariant();
+            if (!names.Add((directory, name)) || file is { } existing && !files.Add(existing))
+                throw new IOException("Choose distinct destinations for the policy files.");
+            entries.Add(new(path, destination.Text, directory, file));
+        }
 
         var cleanupFailures = new List<string>();
         Exception? failure = null;
@@ -27,7 +35,7 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
         catch (Exception error)
         {
             failure = error;
-            foreach (var entry in entries.Reverse())
+            foreach (var entry in Enumerable.Reverse(entries))
                 entry.Rollback(cleanupFailures);
         }
         finally
@@ -52,13 +60,7 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
             (name.EndsWith('.') || name.EndsWith(' ') || name.Contains(':'))))
             throw new IOException($"Choose a regular file destination for '{path}'.");
         var directory = Path.GetDirectoryName(path) ?? throw new IOException($"Choose a file destination for '{path}'.");
-        path = Path.Combine(ResolveDirectory(new(directory)), name);
-        var file = new FileInfo(path);
-        if (file.LinkTarget is not null || Directory.Exists(path) ||
-            (file.Exists && (file.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0))
-            throw new IOException($"Choose a regular file destination for '{path}'.");
-
-        return OperatingSystem.IsWindows() && file.Exists ? ExpandWindowsPath(path) : path;
+        return Path.Combine(ResolveDirectory(new(directory)), name);
     }
 
     private static string ResolveDirectory(DirectoryInfo directory, int links = 0)
@@ -74,23 +76,10 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
             throw new DirectoryNotFoundException($"The export directory '{candidate.FullName}' does not exist.");
         if ((candidate.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException($"Unsupported directory alias '{candidate.FullName}'.");
-        return OperatingSystem.IsWindows() ? ExpandWindowsPath(candidate.FullName) : candidate.FullName;
+        return candidate.FullName;
     }
 
-    [SupportedOSPlatform("windows")]
-    private static string ExpandWindowsPath(string path)
-    {
-        var buffer = new StringBuilder(32768);
-        var length = GetLongPathName(path, buffer, (uint)buffer.Capacity);
-        if (length == 0 || length >= buffer.Capacity)
-            throw new IOException($"Could not resolve the Windows destination '{path}'.");
-        return buffer.ToString();
-    }
-
-    [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint bufferLength);
-
-    private sealed class ExportEntry(string path, string text)
+    private sealed class ExportEntry(string path, string text, ExportFileIdentity directory, ExportFileIdentity? original)
     {
         internal string Path { get; } = path;
         private readonly string temporary = Sibling(path, "tmp");
@@ -118,7 +107,10 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
 
         internal void Publish(Action<string, string> move)
         {
-            if (File.Exists(Path))
+            if (ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(Path)!, directory: true) != directory ||
+                ExportFileIdentity.Read(Path) != original)
+                throw new IOException($"Export destination changed after selection: '{Path}'.");
+            if (original is not null)
             {
                 File.Move(Path, backup);
                 backedUp = true;
