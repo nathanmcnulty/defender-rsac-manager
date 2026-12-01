@@ -447,13 +447,11 @@ public sealed class ProjectStore
         var expectedFlags = expected.ControlFlags;
         var actualFlags = actual.ControlFlags;
 
-        // NTFS can add this propagation marker when setting a protected file DACL.
-        // The protection flag and the complete ordered ACEs must still match.
-        if (original.AreAccessRulesProtected && observed.AreAccessRulesProtected &&
-            (expectedFlags & ControlFlags.DiscretionaryAclAutoInherited) == 0)
-        {
-            actualFlags &= ~ControlFlags.DiscretionaryAclAutoInherited;
-        }
+        // SetSecurityInfo can set the auto-inheritance marker when it restores a DACL.
+        // In particular, File.Copy can leave an unprotected DACL with inherited ACEs
+        // and no marker. Accept its addition while still comparing protection, every
+        // ordered ACE (including its inheritance flags), and all other control bits.
+        expectedFlags |= actualFlags & ControlFlags.DiscretionaryAclAutoInherited;
 
         var differences = new List<string>();
         if (expectedFlags != actualFlags)
