@@ -9,9 +9,7 @@ cd "$scratch/repo"
 git config user.name "Fixture scope test"
 git config user.email "fixture-scope@example.invalid"
 mkdir -p core/dotnet/DeviceControl.{Graph,Hunting} tests/DeviceControl.Graph
-mkdir -p app/DeviceControl.Desktop{,.Hunting,.Policies} tests/DeviceControl.Desktop.UiFixtures
 touch core/dotnet/DeviceControl.{Graph,Hunting}/project
-touch tests/DeviceControl.Desktop.UiFixtures/DeviceControl.Desktop.UiFixtures.csproj
 git add .
 git commit -qm base
 
@@ -35,13 +33,22 @@ assert_scope() {
 
 for directory in '' core/ core/dotnet/ tests/; do
   for config in Directory.Build.targets Directory.Build.props Directory.Packages.props NuGet.Config nuget.config global.json; do
-    assert_scope "$directory$config" 'suites=Desktop Graph Hunting'
+    assert_scope "$directory$config" 'suites=Graph Hunting'
   done
 done
 assert_scope tests/DeviceControl.Graph/fixture 'suites=Graph'
 assert_scope core/dotnet/DeviceControl.Hunting/source 'suites=Hunting'
+assert_scope tests/README.md ''
+
+mkdir -p app/DeviceControl.Desktop{,.Hunting,.Policies} tests/DeviceControl.Desktop.UiFixtures
 assert_scope tests/DeviceControl.Desktop.UiFixtures/.gitignore 'suites=Desktop'
+assert_scope tests/DeviceControl.Desktop.UiFixtures/DeviceControl.Desktop.UiFixtures.csproj 'suites=Desktop'
 assert_scope app/DeviceControl.Desktop/MainWindow.cs 'suites=Desktop'
 assert_scope app/DeviceControl.Desktop.Hunting/HuntingEditor.axaml 'suites=Desktop'
 assert_scope app/DeviceControl.Desktop.Policies/PolicyEditorService.cs 'suites=Desktop'
-assert_scope tests/README.md ''
+
+desktop_shared='suites=Desktop Graph Hunting'
+if [[ -d core/dotnet/DeviceControl.Intune.Bridge ]]; then
+  desktop_shared+=' Intune Intune.Adapters Intune.Bridge'
+fi
+assert_scope tests/Nuget.Config "$desktop_shared"
