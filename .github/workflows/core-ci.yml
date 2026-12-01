@@ -1,0 +1,133 @@
+name: .NET core fixtures
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    name: Identify changed core libraries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.scope.outputs.suites }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ "$base" == 0000000000000000000000000000000000000000 ]]; then
+            base="$(git hash-object -w -t tree --stdin </dev/null)"
+          fi
+
+          changes="$(mktemp)"
+          trap 'rm -f "$changes"' EXIT
+          git diff --name-only --no-renames -z "$base" HEAD > "$changes"
+
+          suites=()
+          shared=false
+          while IFS= read -r -d '' path; do
+            if [[ "$path" =~ ^(core/dotnet/|core/)?(Directory[.]Build[.](props|targets)|Directory[.]Packages[.]props|[Nn]u[Gg]et[.][Cc]onfig|global[.]json)$ ]]; then
+              shared=true
+              continue
+            fi
+            case "$path" in
+              core/dotnet/DeviceControl.Hunting/*) suites+=(Hunting) ;;
+              core/dotnet/DeviceControl.Projects/*) suites+=(Projects) ;;
+              core/dotnet/DeviceControl.Formats/*) suites+=(Formats) ;;
+              core/dotnet/DeviceControl.Graph/*|tests/DeviceControl.Graph/*) suites+=(Graph) ;;
+              core/dotnet/DeviceControl.Intune/*) suites+=(Intune) ;;
+              core/dotnet/DeviceControl.Intune.Adapters/*) suites+=(Intune.Adapters) ;;
+              core/dotnet/*|tests/DeviceControl.*)
+                printf 'No fixture suite registered for changed path: %q\n' "$path" >&2
+                exit 1 ;;
+            esac
+          done < "$changes"
+
+          if [[ "$shared" == true ]]; then
+            for suite in Hunting Projects Formats Graph Intune Intune.Adapters; do
+              if [[ -d "core/dotnet/DeviceControl.$suite" ]]; then
+                suites+=("$suite")
+              fi
+            done
+            if (( ${#suites[@]} == 0 )); then
+              echo "Shared .NET configuration changed, but no registered core library is present." >&2
+              exit 1
+            fi
+          fi
+
+          if (( ${#suites[@]} == 0 )); then
+            echo "No .NET core changes. Fixture jobs are skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          selected="$(printf '%s\n' "${suites[@]}" | sort -u | paste -sd ' ' -)"
+          echo "suites=$selected" >> "$GITHUB_OUTPUT"
+          echo "Selected fixture suites: $selected" >> "$GITHUB_STEP_SUMMARY"
+
+  fixtures:
+    name: Core fixtures (${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.suites != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and run fixtures
+        shell: bash
+        env:
+          SUITES: ${{ needs.scope.outputs.suites }}
+        run: |
+          set -euo pipefail
+
+          read -r -a suites <<< "$SUITES"
+          for suite in "${suites[@]}"; do
+            library="core/dotnet/DeviceControl.$suite"
+            case "$suite" in
+              Hunting) project="$library/tests/DeviceControl.Hunting.Tests.csproj"; mode=run ;;
+              Projects|Formats) project="$library/Tests/DeviceControl.$suite.Tests.csproj"; mode=test ;;
+              Graph)
+                project="tests/DeviceControl.Graph/DeviceControl.Graph.Fixtures.csproj"
+                mode=run ;;
+              Intune) project="$library/tests/DeviceControl.Intune.Tests.csproj"; mode=test ;;
+              Intune.Adapters) project="$library/fixtures/Fixtures.csproj"; mode=run ;;
+              *) echo "Unknown fixture suite: $suite" >&2; exit 1 ;;
+            esac
+
+            if [[ ! -f "$project" || ! -f "$library/DeviceControl.$suite.csproj" ]]; then
+              echo "Missing library or fixture project for $suite (expected $project)." >&2
+              exit 1
+            fi
+
+            dotnet build "$project" --configuration Release -warnaserror
+            if [[ "$mode" == test ]]; then
+              dotnet test "$project" --configuration Release --no-build -p:IsTestProject=true \
+                -- RunConfiguration.TreatNoTestsAsError=true
+            elif [[ "$suite" == Graph ]]; then
+              pwsh_path="$(pwsh -NoProfile -Command '(Get-Process -Id $PID).Path')"
+              dotnet run --project "$project" --configuration Release --no-build -- "${pwsh_path%$'\r'}"
+            else
+              dotnet run --project "$project" --configuration Release --no-build
+            fi
+          done
