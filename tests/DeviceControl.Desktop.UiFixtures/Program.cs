@@ -164,7 +164,7 @@ internal sealed class FixtureApp : Application
         }
         Console.WriteLine("UI_FIXTURE_OK FilesystemIdentity");
 
-        pickers.FailPath = rules;
+        pickers.FailName = Path.GetFileName(rules);
         await Export("Injected second publication failure", groups, rules);
         Originals();
         Require(pickers.FirstPublicationObserved, "The fault did not occur after the first file was published.");
@@ -178,7 +178,7 @@ internal sealed class FixtureApp : Application
             File.ReadAllText(groups) == "original groups", "Rollback failure did not retain and report the original.");
         Directory.Delete(rules);
         File.Move(backup, rules);
-        pickers.FailPath = null;
+        pickers.FailName = null;
         pickers.BlockRollback = false;
         Console.WriteLine("UI_FIXTURE_OK RollbackFailureReported");
 
@@ -299,13 +299,13 @@ internal sealed class FixtureApp : Application
     {
         internal string? OpenPath { get; set; }
         internal Queue<string?> Destinations { get; set; } = new();
-        internal string? FailPath { get; set; }
+        internal string? FailName { get; set; }
         internal bool BlockRollback { get; set; }
         internal bool FirstPublicationObserved { get; private set; }
 
         internal void Move(string source, string destination)
         {
-            if (destination != FailPath)
+            if (Path.GetFileName(destination) != FailName)
             {
                 File.Move(source, destination);
                 return;
