@@ -1,0 +1,56 @@
+name: Desktop journal preflight
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop-journal-preflight.yml'
+      - 'tools/desktop-journal-qualification/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop-journal-preflight.yml'
+      - 'tools/desktop-journal-qualification/**'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tools/desktop-journal-qualification
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Compile and check argument rejection (no storage qualification)
+        run: |
+          cc -Wall -Wextra -Werror -o flush_probe flush_probe.c
+          status=0
+          ./flush_probe || status=$?
+          test "$status" -eq 2
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tools/desktop-journal-qualification
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Compile and check argument rejection (no storage qualification)
+        shell: cmd
+        run: |
+          setlocal
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_INSTALL=%%i"
+          if not defined VS_INSTALL exit /b 1
+          call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 || exit /b 1
+          cl /nologo /W4 /WX flush_probe.c || exit /b 1
+          flush_probe.exe
+          if not "%ERRORLEVEL%"=="2" exit /b 1
+          exit /b 0

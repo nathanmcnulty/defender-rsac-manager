@@ -1,4 +1,4 @@
-# Preprovisioned desktop journal qualification
+# Desktop journal qualification
 
 Apply calls `IOperationJournal.TrySaveAsync` before its first mutation. Success
 must mean that the operation ID and complete before-state can be recovered
@@ -8,8 +8,8 @@ with deployment power-loss validation still pending.
 
 ## Decision
 
-An independently durable file and path can remove apply-time namespace
-dependencies. Open the existing file exclusively and update only reserved
+For the single-file candidate, an independently durable file and path can
+remove apply-time namespace dependencies. Open the existing file exclusively and update only reserved
 ranges. Never create, resize, rename, unlink, or replace it during apply.
 Preallocation can bound the logical address space, but it cannot prove
 physical write isolation or remove filesystem metadata updates. APFS uses
@@ -20,13 +20,15 @@ the failure behavior of a later, interrupted update to that file.
 
 SQLite is the preferred transaction engine if the actual VFS can meet the
 contract. Rollback mode uses a sidecar and WAL uses a separate log. Keeping WAL
-sidecars on last close still requires multiple files. Turning journaling off
-drops crash recovery. SQLite's batch-atomic capability requires an actual
+sidecars on last close still requires multiple files. A qualified multi-file
+design is also permissible if it proves durable publication and recovery for
+every required file and namespace change, including during checkpoint or
+cleanup. Turning journaling off drops crash recovery. SQLite's batch-atomic capability requires an actual
 persistent atomic-commit implementation, for which this assessment found no
 documented contract on the target NTFS or APFS stacks. On macOS the stock Unix
 VFS can fall back to `fsync` after `F_FULLFSYNC` fails, so PRAGMA readback cannot
 qualify the flush path. A patched or custom VFS would still need to demonstrate
-the single-file transaction and recovery guarantees.
+the transaction and recovery guarantees for its chosen layout.
 [SQLite PRAGMAs](https://sqlite.org/pragma.html)
 [SQLite WAL format](https://sqlite.org/walformat.html)
 [SQLite batch-atomic file controls](https://sqlite.org/c3ref/c_fcntl_begin_atomic_write.html)
@@ -35,46 +37,44 @@ the single-file transaction and recovery guarantees.
 
 ## Offline checks
 
-1. Run the prior SQL transaction baseline from the repo root. It races 32
-   attempts across processes for one ID and checks recovery after a process exits before or
-   after commit. The OS and disk remain running. Use a disposable fixture
-   only. The pinned assessment is `e1ef321289c9b64f8edfefc5961b7f4067bd4856`.
+The [prior private SQLite assessment](https://github.com/nathanmcnulty/defender-rsac-manager/commit/e1ef321289c9b64f8edfefc5961b7f4067bd4856)
+checked competing claims and process exit before or after commit. It is background
+for the transaction design. Running this preflight requires only the files here.
 
-   ```sh
-   probe=$(mktemp)
-   git show e1ef321289c9b64f8edfefc5961b7f4067bd4856:core/dotnet/DeviceControl.Intune.DesktopJournal/tests/sqlite_probe.py > "$probe" &&
-     python3 "$probe"
-   rm -f "$probe"
-   ```
+On each representative desktop, use an ordinary account and an **existing
+disposable fixture file** in a known owner-only directory on the intended
+internal volume. Check its owner, directory and file ACLs, and storage
+against the requirements below before running the probe. Use an absolute
+path, check every ancestor for links, junctions, and unsafe permissions,
+and keep the fixture offline and unused by other processes. Avoid temporary
+locations on a different volume. From the probe source directory, build
+with an installed toolchain and run on that file. On Windows use a
+non-elevated MSVC Developer Command Prompt.
 
-2. On each representative desktop, use an ordinary account and an **existing
-   disposable fixture file** in a known owner-only directory on the intended
-   internal volume. Check its owner, directory and file ACLs, and storage
-   against the requirements below before running the probe. Avoid temporary
-   locations on a different volume. From the probe source directory, build
-   with an installed toolchain and run on that file. On Windows use a
-   non-elevated MSVC Developer Command Prompt.
+```bat
+cl /nologo /W4 /WX flush_probe.c
+flush_probe.exe "C:\path\to\private\disposable-fixture"
+flush_probe.exe "C:\path\to\private\missing-fixture"
+```
 
-   ```bat
-   cl /W4 flush_probe.c
-   flush_probe.exe "C:\path\to\private\disposable-fixture"
-   flush_probe.exe "C:\path\to\private\missing-fixture"
-   ```
+```sh
+cc -Wall -Wextra -Werror -o flush_probe flush_probe.c
+./flush_probe /path/to/private/disposable-fixture
+./flush_probe /path/to/private/missing-fixture
+```
 
-   ```sh
-   cc -Wall -Wextra -Werror -o flush_probe flush_probe.c
-   ./flush_probe /path/to/private/disposable-fixture
-   ./flush_probe /path/to/private/missing-fixture
-   ```
-
-   Save the OS build, filesystem, drive/controller and firmware, cache
-   policy, encryption or virtualization layers, and both exit codes. Expect
-   exit 0 for an accepted native flush and 1 for the missing file. The probe
-   opens an existing file and calls `FlushFileBuffers` or `F_FULLFSYNC`
-   directly, with no weaker fallback. It writes no payload and checks API
-   acceptance only. It does not qualify ACLs, storage type, or durability.
-   [Microsoft FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers)
-   [Apple fcntl](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html)
+Save the OS build, filesystem, drive/controller and firmware, cache
+policy, encryption or virtualization layers, and both exit codes. Expect
+exit 0 for an accepted native flush, 1 for a rejected path or failed flush,
+and 2 for incorrect usage. The probe
+opens an existing file and calls `FlushFileBuffers` or `F_FULLFSYNC`
+directly, with no weaker fallback. It issues no file writes. A successful
+call can flush already pending buffers and only shows API acceptance. The
+preflight checks for NTFS or local APFS, leaving effective ACLs, ancestor
+validation, and storage qualification to the operator. The hosted
+checks build the platform binaries and verify argument rejection only.
+[Microsoft FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers)
+[Apple fcntl](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html)
 
 ## Release evidence still required
 
@@ -100,8 +100,10 @@ the single-file transaction and recovery guarantees.
   prove an injected strong-flush failure cannot fall back to a weaker call.
 - On each proposed production storage configuration, obtain independent
   evidence that the provisioned path and initialized file already survive
-  power loss before apply, and that an acknowledged save survives failure
-  during a later save. The recovery oracle is the full set of previously
+  power loss before apply for the preprovisioned candidate. For a multi-file
+  candidate, qualify every required namespace transition and recovery path.
+  For either design, show that an acknowledged save survives failure during
+  a later save. The recovery oracle is the full set of previously
   acknowledged IDs and snapshots, compared against an independent log.
   A torn or unsettled save must block later mutation. Abrupt process exit
   and injected I/O faults exercise application recovery. They cannot show
