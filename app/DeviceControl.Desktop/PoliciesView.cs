@@ -125,7 +125,8 @@ internal sealed class PoliciesView : UserControl
     {
         if (previewInProgress || owner.ActivePlatform is not { } platform)
             return;
-        var project = session.Current;
+        var openInstance = session.OpenInstance;
+        var hasProject = session.Current is not null;
         previewInProgress = true;
         UpdateButtons();
         try
@@ -134,7 +135,7 @@ internal sealed class PoliciesView : UserControl
             if (stream is null)
                 return;
             var preview = await IntuneImportPreview.ReadFixtureAsync(stream, platform);
-            bool SameContext() => ReferenceEquals(project, session.Current) && owner.ActivePlatform == platform;
+            bool SameContext() => session.OpenInstance == openInstance && owner.ActivePlatform == platform;
             if (!SameContext())
             {
                 owner.Report("Project or platform changed. Open the Intune preview again.");
@@ -148,7 +149,7 @@ internal sealed class PoliciesView : UserControl
             };
             AutomationProperties.SetName(summary, "Intune target preview");
             var layout = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new Thickness(20), RowSpacing = 10 };
-            layout.Place(Ui.Text(preview.CanImport && project is null
+            layout.Place(Ui.Text(preview.CanImport && !hasProject
                 ? "Offline preview. Open a local project to enable macOS import."
                 : "Offline preview from a local fixture."), 0);
             layout.Place(summary, 1);
@@ -160,7 +161,7 @@ internal sealed class PoliciesView : UserControl
             var close = Ui.Button("Close preview", () => dialog.Close(false));
             close.IsCancel = true;
             var actions = Ui.Actions(close);
-            if (preview.CanImport && project is not null)
+            if (preview.CanImport && hasProject)
                 actions.Children.Add(Ui.Button("Confirm local macOS import", () => dialog.Close(true)));
             layout.Place(actions, 2);
             dialog.Opened += (_, _) => close.Focus();

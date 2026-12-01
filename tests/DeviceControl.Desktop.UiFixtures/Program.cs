@@ -247,7 +247,7 @@ internal sealed class FixtureApp : Application
         window.SelectPlatform(Platform.MacOS);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         var beforePreview = window.Session.RequireProject();
-        var savedBeforePreview = File.ReadAllBytes(projectPath);
+        const string intuneContextChanged = "Project or platform changed. Open the Intune preview again.";
         const string macPath = "/v1.0/deviceManagement/deviceConfigurations/mac-fixture";
         var originalXml = "\uFEFF<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
             profile.Export().Replace("<plist", "<!-- Preserve this fixture comment -->\r\n<plist", StringComparison.Ordinal);
@@ -272,10 +272,26 @@ internal sealed class FixtureApp : Application
             PreviewText(macPreview).Contains("Unknown (not supplied)"), "macOS provenance or target metadata was missing.");
         Click(macPreview, "Close preview");
         Require(ReferenceEquals(beforePreview, window.Session.Current), "Closing preview modified the project.");
-        macPreview = await OpenIntune(macFixture);
+        var pendingFixture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.IntunePickerGate = pendingFixture.Task;
+        var opening = OpenIntune(macFixture);
+        var savedGroup = window.Session.AddGroup(Platform.MacOS, "Edit during Intune picker");
+        window.RefreshContext();
+        Click(window, "_Save");
+        Require(!window.Session.IsDirty, "The edit during the Intune picker did not save.");
+        var savedBeforePreview = File.ReadAllBytes(projectPath);
+        pendingFixture.SetResult();
+        macPreview = await opening;
+        pickers.IntunePickerGate = Task.CompletedTask;
+        var unsavedGroup = window.Session.AddGroup(Platform.MacOS, "Edit during Intune confirmation");
         Click(macPreview, "Confirm local macOS import");
-        await WaitFor(() => Status(window, "macOS policy imported into the local project."));
+        await WaitFor(() => Status(window, "macOS policy imported into the local project.") ||
+            Status(window, intuneContextChanged));
+        Require(Status(window, "macOS policy imported into the local project."),
+            "The Intune confirmation rejected an edit in the same project session.");
         var imported = window.Session.RequireProject().Policies.Single(policy => policy.Name == "Intune Mac fixture");
+        Require(window.Session.RequireProject().Groups.Contains(savedGroup) &&
+            window.Session.RequireProject().Groups.Contains(unsavedGroup), "Intune import lost a same-session edit.");
         Require(imported.Primary == originalXml && window.Session.IsDirty &&
             savedBeforePreview.SequenceEqual(File.ReadAllBytes(projectPath)), "macOS import changed the source or saved implicitly.");
         Click(window, "_Save");
@@ -344,14 +360,57 @@ internal sealed class FixtureApp : Application
         await WaitFor(() => Status(window, "Intune preview or import failed."));
         Require(!Status(window, "sensitive-mismatched-definition") && ReferenceEquals(beforePreview, window.Session.Current),
             "Rejected fixture exposed source data or modified the project.");
+
+        window.SelectPlatform(Platform.MacOS);
+        pendingFixture = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.IntunePickerGate = pendingFixture.Task;
+        pickers.IntuneFixture = macFixture.ToJsonString();
+        Click(window, "Preview Intune fixture (offline)");
+        window.SelectPlatform(Platform.Windows);
+        pendingFixture.SetResult();
+        pickers.IntunePickerGate = Task.CompletedTask;
+        await WaitFor(() => Status(window, intuneContextChanged) || IntuneDialog() is not null);
+        Require(IntuneDialog() is null && ReferenceEquals(beforePreview, window.Session.Current),
+            "The Intune picker accepted a stale platform.");
+
+        var copyPath = At("intune-copy.dcproject");
+        File.Copy(projectPath, copyPath);
+        window.SelectPlatform(Platform.MacOS);
+        macPreview = await OpenIntune(macFixture);
+        // Simulate switching projects while the modal confirmation is pending.
+        window.Session.Open(copyPath);
+        var copy = window.Session.RequireProject();
+        Require(copy.Id == beforePreview.Id, "The Intune project copy must share the original project ID.");
+        window.RefreshContext();
+        Click(macPreview, "Confirm local macOS import");
+        await WaitFor(() => !macPreview.IsVisible && window.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, "Preview Intune fixture (offline)")).IsEnabled);
+        Require(Status(window, intuneContextChanged) && ReferenceEquals(copy, window.Session.Current) &&
+            !window.Session.IsDirty && savedBytes.SequenceEqual(File.ReadAllBytes(copyPath)),
+            "The Intune confirmation accepted a copy with the same project ID.");
+
+        Click(window, "_Close project");
+        await WaitFor(() => Status(window, "Project closed."));
+        macPreview = await OpenIntune(macFixture);
+        Require(Status(macPreview, "Open a local project to enable macOS import."), "Missing project-free preview guidance.");
+        RequirePreviewOnly(macPreview);
+        Require(window.Session.Current is null, "Intune preview opened a project.");
+        pickers.OpenPath = projectPath;
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, "Project format 2"));
         Console.WriteLine("UI_FIXTURE_OK OfflineIntunePreview");
+
+        Window? IntuneDialog() => desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Intune import preview");
 
         async Task<Window> OpenIntune(JsonNode fixture)
         {
+            var previousStatus = window.StatusText;
             pickers.IntuneFixture = fixture.ToJsonString();
             Click(window, "Preview Intune fixture (offline)");
             Window? dialog = null;
-            await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Intune import preview")) is not null);
+            await WaitFor(() => (dialog = IntuneDialog()) is not null ||
+                (window.StatusText != previousStatus && Status(window, intuneContextChanged)));
+            Require(dialog is not null, "The Intune picker rejected an edit and Save in the same project session.");
             return dialog!;
         }
 
@@ -359,8 +418,9 @@ internal sealed class FixtureApp : Application
 
         static void RequirePreviewOnly(Window dialog)
         {
-            Require(dialog.GetVisualDescendants().OfType<Button>().All(button => !Equals(button.Content, "Confirm local macOS import")),
-                "Windows preview offered import.");
+            Require(dialog.GetVisualDescendants().OfType<TextBox>().Single().IsReadOnly &&
+                dialog.GetVisualDescendants().OfType<Button>().All(button => !Equals(button.Content, "Confirm local macOS import")),
+                "A preview-only fixture allowed editing or import.");
             Click(dialog, "Close preview");
         }
 
@@ -1111,8 +1171,13 @@ internal sealed class FixtureApp : Application
         internal Task<string?> OpenPolicy(string title) =>
             (PolicySelection ?? throw new InvalidOperationException("No scripted policy selection."))(title);
         internal string? IntuneFixture { get; set; }
-        internal Task<Stream?> OpenIntune() => Task.FromResult<Stream?>(
-            IntuneFixture is { } json ? new MemoryStream(Encoding.UTF8.GetBytes(json)) : null);
+        internal Task IntunePickerGate { get; set; } = Task.CompletedTask;
+        internal async Task<Stream?> OpenIntune()
+        {
+            var json = IntuneFixture;
+            await IntunePickerGate;
+            return json is null ? null : new MemoryStream(Encoding.UTF8.GetBytes(json));
+        }
         internal string? OpenPath { get; set; }
         internal Queue<string?> Destinations { get; set; } = new();
         internal string? FailName { get; set; }
