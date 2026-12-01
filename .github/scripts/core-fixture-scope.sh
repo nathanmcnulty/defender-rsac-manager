@@ -17,6 +17,8 @@ while IFS= read -r -d '' path; do
     continue
   fi
   case "$path" in
+    app/DeviceControl.Desktop/*|app/DeviceControl.Desktop.Hunting/*|app/DeviceControl.Desktop.Policies/*|tests/DeviceControl.Desktop.UiFixtures/*)
+      suites+=(Desktop) ;;
     core/dotnet/DeviceControl.Hunting/*) suites+=(Hunting) ;;
     core/dotnet/DeviceControl.Projects/*) suites+=(Projects) ;;
     core/dotnet/DeviceControl.Formats/*) suites+=(Formats) ;;
@@ -35,6 +37,9 @@ if [[ "$shared" == true ]]; then
       suites+=("$suite")
     fi
   done
+  if [[ -f tests/DeviceControl.Desktop.UiFixtures/DeviceControl.Desktop.UiFixtures.csproj ]]; then
+    suites+=(Desktop)
+  fi
   if (( ${#suites[@]} == 0 )); then
     echo "Shared .NET configuration changed, but no registered core library is present." >&2
     exit 1
