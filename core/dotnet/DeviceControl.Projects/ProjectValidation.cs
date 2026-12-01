@@ -92,6 +92,35 @@ public static class ProjectValidation
             }
         }
 
+        var policyIds = new HashSet<Guid>();
+        if (project.Policies.IsDefault)
+            issues.Add(new("policies", "A policy array is required."));
+        else
+        {
+            foreach (var policy in project.Policies)
+            {
+                if (policy is null || policy.Id == Guid.Empty || !policyIds.Add(policy.Id) ||
+                    !Enum.IsDefined(policy.Platform) || string.IsNullOrWhiteSpace(policy.Name) ||
+                    string.IsNullOrWhiteSpace(policy.Format) || string.IsNullOrWhiteSpace(policy.Primary))
+                    issues.Add(new("policies", "Each policy requires a unique ID, platform, name, format and payload."));
+            }
+        }
+
+        if (project.DenyDrafts.IsDefault)
+            issues.Add(new("denyDrafts", "A draft array is required."));
+        else
+        {
+            foreach (var draft in project.DenyDrafts)
+            {
+                if (draft is null || !policyIds.Contains(draft.PolicyId) ||
+                    string.IsNullOrWhiteSpace(draft.RuleId) || string.IsNullOrWhiteSpace(draft.ObservedPolicyName) ||
+                    string.IsNullOrWhiteSpace(draft.Operation) || string.IsNullOrWhiteSpace(draft.IdentifierKind) ||
+                    string.IsNullOrWhiteSpace(draft.Identifier) || string.IsNullOrWhiteSpace(draft.Source) ||
+                    draft.RowNumber <= 0 || draft.OtherMatches < 0 || draft.MissingIdentifiers < 0)
+                    issues.Add(new("denyDrafts", "A draft requires an existing policy and complete review evidence."));
+            }
+        }
+
         return issues.ToImmutable();
     }
 

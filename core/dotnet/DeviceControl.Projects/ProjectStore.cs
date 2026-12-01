@@ -22,21 +22,23 @@ public sealed class ProjectValidationException(ImmutableArray<ValidationIssue> i
 
 public sealed class ProjectSnapshot
 {
-    internal ProjectSnapshot(string path, Project project, string revision)
+    internal ProjectSnapshot(string path, Project project, string revision, int formatVersion)
     {
         Path = path;
         Project = project;
         Revision = revision;
+        FormatVersion = formatVersion;
     }
 
     internal string Path { get; }
     public Project Project { get; }
     public string Revision { get; }
+    public int FormatVersion { get; }
 }
 
 public sealed class ProjectStore
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -87,13 +89,13 @@ public sealed class ProjectStore
             !root.TryGetProperty("version", out var version) ||
             version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number))
             throw new JsonException("A numeric project version is required.");
-        if (number != CurrentVersion)
+        if (number is not (1 or CurrentVersion))
             throw new NotSupportedException($"Project version {number} is unsupported.");
 
         var file = root.Deserialize<ProjectFile>(JsonOptions);
         var project = file?.Project ?? throw new JsonException("The project data is missing.");
         EnsureValid(project);
-        return new(Path, project, RevisionOf(bytes));
+        return new(Path, project, RevisionOf(bytes), number);
     }
 
     public ProjectSnapshot Create(Project project) => Write(project, expected: null);
@@ -174,7 +176,7 @@ public sealed class ProjectStore
             }
         }
 
-        return new(Path, project, RevisionOf(bytes));
+        return new(Path, project, RevisionOf(bytes), CurrentVersion);
     }
 
     private const string Darwin = "libSystem.B.dylib";
