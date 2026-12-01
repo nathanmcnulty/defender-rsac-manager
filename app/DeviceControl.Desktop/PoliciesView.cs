@@ -150,16 +150,16 @@ internal sealed class PoliciesView : UserControl
         if (Policy is not { } policy || Item is not { } item || editor is null)
             return;
         var detail = editor.Read(item);
-        var fields = new List<(string Label, string? Value)>();
+        var fields = new List<Ui.EditField>();
         if (detail.CanRename)
-            fields.Add(("Name", item.Name));
+            fields.Add(new("Name", item.Name));
         if (detail.Include is not null)
-            fields.Add(("Included group IDs (comma separated)", detail.Include));
+            fields.Add(new("Included group IDs (comma or newline separated)", detail.Include, Multiline: true));
         if (detail.Exclude is not null)
-            fields.Add(("Excluded group IDs (comma separated)", detail.Exclude));
+            fields.Add(new("Excluded group IDs (comma or newline separated)", detail.Exclude, Multiline: true));
         if (fields.Count == 0)
             return;
-        var values = await Ui.Edit(owner, "Edit policy item", fields.ToArray());
+        var values = await Ui.EditFields(owner, "Edit policy item", fields);
         if (values is null)
             return;
         var index = 0;
