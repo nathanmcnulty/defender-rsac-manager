@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from desktop import PRODUCT_CHECKS, sha256, verify_lifecycle
+from desktop import PRODUCT_CHECKS, sha256, tree_fingerprint, verify_lifecycle
 from verify_upgrade import main, verify_artifact
 
 RID = "win-x64"
@@ -176,3 +176,55 @@ class UpgradeTests(unittest.TestCase):
             self.lifecycle(smoke)
         installed = self.root / "work" / "installed" / ENTRY
         self.assertEqual(installed.read_text(encoding="ascii"), "earlier")
+
+    def test_bundle_resource_checked_on_both_extractions(self):
+        source = self.root / "source"
+        contents = Path("Fixture.app", "Contents")
+        entry = contents / "MacOS" / "Fixture"
+        resource = contents / "Resources" / "fixture.txt"
+        for path in (entry, contents / "Info.plist", resource):
+            file = source / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(path.name, encoding="ascii")
+        archive = self.root / "bundle.zip"
+        with ZipFile(archive, "w") as package:
+            for name in tree_fingerprint(source):
+                package.write(source / name, name)
+        digest = sha256(archive)
+
+        def smoke(_executable, _profile, projects, _product):
+            (projects / "fixture-project.txt").write_bytes(b"project")
+            return ["FixtureWindow"]
+
+        for name, altered, full_payload, error, smoke_calls in (
+            ("unmodified", None, True, None, 2),
+            ("legacy", "installed", False, None, 2),
+            ("fresh", "installed", True, "Extracted files differ", 0),
+            ("staged", "staged", True, "Replacement files differ", 1),
+        ):
+            with self.subTest(name=name):
+                temp = self.root / name
+                temp.mkdir()
+
+                def native_command(*args):
+                    if args[0] == "ditto":
+                        destination = args[-1]
+                        with ZipFile(args[-2]) as package:
+                            package.extractall(destination)
+                        if destination.name == altered:
+                            (destination / resource).write_bytes(b"changed resource")
+                    else:
+                        self.assertEqual(args[0], "plutil")
+
+                expected = tree_fingerprint(source if full_payload else source / entry.parent)
+                with (
+                    patch("desktop.run", side_effect=native_command),
+                    patch("desktop.check_smoke", side_effect=smoke) as launch,
+                ):
+                    args = (archive, digest, temp, "osx-arm64", entry, False, expected)
+                    if error:
+                        with self.assertRaisesRegex(RuntimeError, error):
+                            verify_lifecycle(*args, full_payload=full_payload)
+                    else:
+                        verify_lifecycle(*args, full_payload=full_payload)
+                    self.assertEqual(launch.call_count, smoke_calls)
