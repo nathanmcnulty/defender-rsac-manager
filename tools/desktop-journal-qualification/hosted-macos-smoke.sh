@@ -13,13 +13,19 @@ gap() {
 }
 
 check_path() {
-  local path=$1 expected_type=$2 permissions entry
+  local path=$1 expected_type=$2 permissions entry acl
   [[ ! -L "$path" ]] || gap "A fixture path component is a symbolic link."
   permissions=$(/bin/ls -ldeb "$path") || gap "Cannot inspect fixture path permissions."
   entry=${permissions%% *}
   [[ ${entry:0:1} == "$expected_type" ]] || gap "Unexpected fixture path component type."
-  # Reject extended ACLs instead of attempting to evaluate them.
-  [[ "$entry" != *+* && "$permissions" != *$'\n'* ]] || gap "A fixture path component has an extended ACL."
+  if [[ "$entry" == *+* || "$permissions" == *$'\n'* ]]; then
+    acl=${permissions#*$'\n'}
+    # macOS home directories can carry this single, non-inheritable deny.
+    # It cannot grant access or let another account replace a child.
+    [[ "$path" != "${scratch:-}" && "$expected_type" == d &&
+       "$acl" =~ ^[[:blank:]]*0:\ group:everyone\ deny\ delete$ ]] ||
+      gap "A fixture path component has an unrecognized extended ACL."
+  fi
 }
 
 [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$EUID" -ne 0 ]] ||
