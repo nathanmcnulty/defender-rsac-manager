@@ -185,11 +185,28 @@ internal sealed class MainWindow : Window
 
     private async Task OpenProject()
     {
+        var openInstance = session.OpenInstance;
+        var approvedChanges = session.IsDirty ? session.Current : null;
         if (!await CanLeave())
             return;
         var path = await (pickOpenPath ?? PickProjectPath)();
         if (path is null)
             return;
+
+        while (openInstance == session.OpenInstance && session.IsDirty &&
+            !ReferenceEquals(approvedChanges, session.Current))
+        {
+            approvedChanges = session.Current;
+            if (!await CanLeave())
+                return;
+        }
+
+        if (openInstance != session.OpenInstance)
+        {
+            Report("Project changed. Start the open again.");
+            return;
+        }
+
         session.Open(path);
         RefreshContext();
         var upgrade = session.FormatVersion < ProjectStore.CurrentVersion ? " · Upgrades on next save" : "";

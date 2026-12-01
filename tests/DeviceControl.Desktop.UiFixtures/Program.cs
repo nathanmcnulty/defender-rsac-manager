@@ -70,6 +70,7 @@ internal sealed class FixtureApp : Application
                 await Exercise(desktop, window, pickers, root);
                 await ExerciseGroupsCsvRoundTrip(desktop, window, pickers, root);
                 await ExercisePolicyImport(window, pickers, root);
+                await ExerciseProjectOpen(desktop, window, pickers, root);
             }
             catch (Exception error)
             {
@@ -531,6 +532,76 @@ internal sealed class FixtureApp : Application
         void RequireUnchanged(Project expected, string path) =>
             Require(ReferenceEquals(expected, window.Session.Current) && !window.Session.IsDirty &&
                 originalBytes.SequenceEqual(File.ReadAllBytes(path)), "A discarded import changed the project.");
+    }
+
+    private static async Task ExerciseProjectOpen(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
+        ScriptedPicker pickers, string root)
+    {
+        var source = Path.Combine(root, "open-source.dcproject");
+        var target = Path.Combine(root, "open-target.dcproject");
+        new ProjectStore(source).Create(Project.Create("Open source"));
+        new ProjectStore(target).Create(Project.Create("Open target"));
+        pickers.OpenPath = source;
+        Click(window, "_Open project");
+        await WaitFor(() => window.Session.Path == source);
+
+        var pending = pickers.HoldNextOpen();
+        Click(window, "_Open project");
+        window.Session.AddGroup(Platform.Windows, "Edit during picker");
+        window.RefreshContext();
+        var edited = window.Session.RequireProject();
+        pending.SetResult(target);
+        await WaitFor(() => Confirmation() is not null || window.Session.Path == target);
+        Require(Confirmation() is not null, "Project open silently discarded an edit made during the picker.");
+        Click(Confirmation()!, "Cancel");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Require(ReferenceEquals(edited, window.Session.Current) && window.Session.IsDirty,
+            "Canceling discard did not retain the intervening edit.");
+
+        pending = await StartDirtyOpen();
+        pending.SetResult(null);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Require(Confirmation() is null && ReferenceEquals(edited, window.Session.Current) &&
+            window.Session.IsDirty, "Canceling the picker did not retain the existing edit.");
+
+        pending = await StartDirtyOpen();
+        window.Session.AddGroup(Platform.Windows, "Edit after discard approval");
+        window.RefreshContext();
+        pending.SetResult(target);
+        await WaitFor(() => Confirmation() is not null || window.Session.Path == target);
+        Require(Confirmation() is not null, "Discard approval carried over to a later edit.");
+        Click(Confirmation()!, "Cancel");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        pending = await StartDirtyOpen();
+        pending.SetResult(target);
+        await WaitFor(() => Confirmation() is not null || window.Session.Path == target);
+        Require(Confirmation() is null && window.Session.Path == target,
+            "Unchanged edits prompted for discard twice.");
+
+        pending = pickers.HoldNextOpen();
+        Click(window, "_Open project");
+        Click(window, "_Close project");
+        pickers.OpenPath = target;
+        Click(window, "_Open project");
+        await WaitFor(() => window.Session.Path == target);
+        var reopened = window.Session.Current;
+        pending.SetResult(source);
+        await WaitFor(() => Status(window, "Project changed. Start the open again.") || window.Session.Path == source);
+        Require(ReferenceEquals(reopened, window.Session.Current),
+            "A pending picker replaced a reopened project session.");
+        Console.WriteLine("UI_FIXTURE_OK ProjectOpenContext");
+
+        Window? Confirmation() => desktop.Windows.SingleOrDefault(dialog => dialog.Title == "Unsaved project");
+
+        async Task<TaskCompletionSource<string?>> StartDirtyOpen()
+        {
+            var selection = pickers.HoldNextOpen();
+            Click(window, "_Open project");
+            Click(Confirmation()!, "Discard changes");
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            return selection;
+        }
     }
 
     private static async Task ExerciseGroupsCsvRoundTrip(IClassicDesktopStyleApplicationLifetime desktop,
