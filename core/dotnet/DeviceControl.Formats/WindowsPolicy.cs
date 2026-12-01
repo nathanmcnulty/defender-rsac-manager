@@ -1,0 +1,192 @@
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace DeviceControl.Formats.Windows;
+
+/// <summary>A paired Windows group and rule document with platform-specific validation.</summary>
+public sealed class WindowsPolicy
+{
+    private readonly XDocument groups;
+    private readonly XDocument rules;
+
+    private WindowsPolicy(XDocument groups, XDocument rules)
+    {
+        this.groups = CheckRoot(groups, "Groups", "PolicyGroups");
+        this.rules = CheckRoot(rules, "PolicyRules");
+    }
+
+    public static WindowsPolicy Import(string groupsXml, string rulesXml) =>
+        new(PolicyXml.Parse(groupsXml), PolicyXml.Parse(rulesXml));
+
+    public (XDocument Groups, XDocument Rules) Snapshot() => (new(groups), new(rules));
+
+    /// <summary>Apply edits to detached documents. Returns a new policy only if validation succeeds.</summary>
+    public WindowsPolicy Edit(Action<XDocument, XDocument> edit)
+    {
+        ArgumentNullException.ThrowIfNull(edit);
+        var (editedGroups, editedRules) = Snapshot();
+        edit(editedGroups, editedRules);
+        var candidate = new WindowsPolicy(new(editedGroups), new(editedRules));
+        PolicyValidationException.ThrowIfInvalid(candidate.Validate());
+        return candidate;
+    }
+
+    public (string GroupsXml, string RulesXml) Export()
+    {
+        PolicyValidationException.ThrowIfInvalid(Validate());
+        return (PolicyXml.Write(groups), PolicyXml.Write(rules));
+    }
+
+    public IReadOnlyList<PolicyDiagnostic> Validate()
+    {
+        var diagnostics = new List<PolicyDiagnostic>();
+        var groupIds = new HashSet<Guid>();
+        var ruleIds = new HashSet<Guid>();
+        var entryIds = new HashSet<Guid>();
+        var dependencies = new Dictionary<Guid, List<Guid>>();
+        foreach (var group in groups.Root!.Elements("Group"))
+        {
+            var path = $"Groups.xml/Group[{(string?)group.Attribute("Id")}]";
+            var id = ValidateId(group, path, groupIds, diagnostics);
+            var references = ReadReferences(group, path, diagnostics);
+            if (id is { } groupId)
+                dependencies[groupId] = references;
+
+            var match = group.Element("MatchType");
+            var matchAttribute = group.Attribute("MatchType");
+            if ((match is not null && matchAttribute is not null) ||
+                group.Elements("MatchType").Skip(1).Any() ||
+                (match?.Value ?? matchAttribute?.Value) is not
+                    ("MatchAll" or "MatchAny" or "MatchExcludeAll" or "MatchExcludeAny"))
+            {
+                diagnostics.Add(new(path, "Expected one supported MatchType."));
+            }
+
+            if (group.Elements("DescriptorIdList").Count() != 1 ||
+                group.Element("DescriptorIdList")?.HasElements != true)
+            {
+                diagnostics.Add(new(path, "Expected one nonempty DescriptorIdList."));
+            }
+        }
+
+        foreach (var (groupId, references) in dependencies)
+            ValidateTargets(references, groupIds, $"Groups.xml/Group[{groupId}]", diagnostics);
+
+        CheckDependencyCycles(dependencies, diagnostics);
+
+        foreach (var rule in rules.Root!.Elements("PolicyRule"))
+        {
+            var path = $"PolicyRules.xml/PolicyRule[{(string?)rule.Attribute("Id")}]";
+            ValidateId(rule, path, ruleIds, diagnostics);
+            ValidateTargets(ReadReferences(rule, path, diagnostics), groupIds, path, diagnostics);
+            foreach (var listName in new[] { "IncludedIdList", "ExcludedIdList" })
+            {
+                if (rule.Elements(listName).Skip(1).Any())
+                    diagnostics.Add(new(path, $"Expected at most one {listName}."));
+            }
+
+            var entries = rule.Elements("Entry").ToArray();
+            if (entries.Length == 0)
+                diagnostics.Add(new(path, "Expected at least one Entry."));
+
+            foreach (var entry in entries)
+            {
+                var entryPath = $"{path}/Entry[{(string?)entry.Attribute("Id")}]";
+                ValidateId(entry, entryPath, entryIds, diagnostics);
+                if (ReadScalar(entry, "Type") is not ("Allow" or "Deny" or "AuditAllowed" or "AuditDenied"))
+                    diagnostics.Add(new(entryPath, "Expected a supported entry Type."));
+
+                foreach (var field in new[] { "AccessMask", "Options" })
+                {
+                    if (!uint.TryParse(ReadScalar(entry, field), NumberStyles.None, CultureInfo.InvariantCulture,
+                            out var number) || (field == "AccessMask" && number == 0))
+                    {
+                        diagnostics.Add(new(entryPath, $"Invalid or missing {field}."));
+                    }
+                }
+            }
+        }
+
+        return diagnostics;
+    }
+
+    private static XDocument CheckRoot(XDocument document, params string[] names)
+    {
+        if (document.Root is null || !names.Any(name => document.Root.Name == name) ||
+            document.DocumentType is not null)
+        {
+            throw new FormatException($"Expected an XML document with root {string.Join(" or ", names)} and no doctype.");
+        }
+
+        return document;
+    }
+
+    private static string? ReadScalar(XElement parent, XName name)
+    {
+        var elements = parent.Elements(name).ToArray();
+        return elements.Length == 1 && !elements[0].HasElements ? elements[0].Value.Trim() : null;
+    }
+
+    private static Guid? ValidateId(XElement element, string path, HashSet<Guid> ids,
+        List<PolicyDiagnostic> diagnostics)
+    {
+        if (!TryId((string?)element.Attribute("Id"), out var id))
+            diagnostics.Add(new(path, "Expected a nonempty GUID Id."));
+        else if (!ids.Add(id))
+            diagnostics.Add(new(path, $"Duplicate Id {id}."));
+        else
+            return id;
+
+        return null;
+    }
+
+    private static bool TryId(string? value, out Guid id) =>
+        (Guid.TryParseExact(value, "B", out id) || Guid.TryParseExact(value, "D", out id)) && id != Guid.Empty;
+
+    private static List<Guid> ReadReferences(XElement element, string path, List<PolicyDiagnostic> diagnostics)
+    {
+        var references = new List<Guid>();
+        foreach (var reference in element.Descendants("GroupId"))
+        {
+            if (!reference.HasElements && TryId(reference.Value.Trim(), out var id))
+                references.Add(id);
+            else
+                diagnostics.Add(new(path, "Expected a nonempty GUID in GroupId."));
+        }
+
+        return references;
+    }
+
+    private static void ValidateTargets(IEnumerable<Guid> references, HashSet<Guid> groups, string path,
+        List<PolicyDiagnostic> diagnostics)
+    {
+        foreach (var reference in references.Where(reference => !groups.Contains(reference)))
+            diagnostics.Add(new(path, $"Unknown group reference {reference}."));
+    }
+
+    private static void CheckDependencyCycles(Dictionary<Guid, List<Guid>> dependencies,
+        List<PolicyDiagnostic> diagnostics)
+    {
+        var incoming = dependencies.Keys.ToDictionary(id => id, _ => 0);
+        foreach (var reference in dependencies.Values.SelectMany(references => references))
+        {
+            if (incoming.ContainsKey(reference))
+                incoming[reference]++;
+        }
+
+        var pending = new Queue<Guid>(incoming.Where(pair => pair.Value == 0).Select(pair => pair.Key));
+        var visited = 0;
+        while (pending.TryDequeue(out var id))
+        {
+            visited++;
+            foreach (var reference in dependencies[id])
+            {
+                if (incoming.ContainsKey(reference) && --incoming[reference] == 0)
+                    pending.Enqueue(reference);
+            }
+        }
+
+        if (visited != dependencies.Count)
+            diagnostics.Add(new("Groups.xml", "Group dependencies contain a cycle."));
+    }
+}
