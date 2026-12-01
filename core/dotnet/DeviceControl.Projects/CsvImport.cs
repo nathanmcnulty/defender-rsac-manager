@@ -16,7 +16,7 @@ public static class CsvImport
     public static ImportPreview Preview(Project project, TextReader reader, CsvMapping mapping) =>
         Preview(project, reader, mapping, null);
 
-    // Map a decoded record before inventory validation, retaining its physical start line.
+    // Map a decoded record with unambiguous source headers, retaining its physical start line.
     public static ImportPreview Preview(Project project, TextReader reader, CsvMapping mapping,
         Func<long, IReadOnlyList<string>, IReadOnlyList<string>, CsvMapping,
             (PeripheralCandidate? Candidate, ValidationIssue? Error)>? mapRecord)
@@ -31,6 +31,14 @@ public static class CsvImport
         if (name == vendor || name == product || vendor == product ||
             serial == name || serial == vendor || serial == product)
             throw new ArgumentException("Each mapped field must use a separate CSV column.", nameof(mapping));
+
+        if (mapRecord is not null)
+        {
+            var usedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var header in headers.Select(header => header.Trim()))
+                if (!usedHeaders.Add(header))
+                    throw new FormatException($"Duplicate CSV header '{header}'. Provenance preview requires unique headers.");
+        }
 
         var sourceMapping = new CsvMapping(headers[name], headers[vendor], headers[product],
             serial is { } column ? headers[column] : null);

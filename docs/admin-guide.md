@@ -34,6 +34,10 @@ Keep a backup before upgrading.
    their Hunting restrictions under either choice. Hunting and unclassified
    rows require macOS field validation before import. If a serial may have
    been spreadsheet-escaped, use the original source value.
+   Unclassified CSV and CSV with the Hunting provenance header require unique
+   column names, including unmapped columns. Header comparison trims surrounding
+   whitespace and uses ordinal case-insensitive matching. Unmarked independent
+   inventory requires uniqueness only for the columns you map.
    Map Name, Vendor and Product, plus Serial when available. Review invalid and duplicate rows.
    Select the rows to apply. A selected duplicate reuses the inventory identity
    and adds group membership once.

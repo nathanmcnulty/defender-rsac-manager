@@ -142,7 +142,7 @@ internal sealed class CsvWindow : Window
     {
         var fields = new Dictionary<string, string?>(StringComparer.Ordinal);
         for (var i = 0; i < headers.Count; i++)
-            fields.TryAdd(headers[i], values[i]); // Projects already rejects ambiguous mapped headers.
+            fields.Add(headers[i], values[i]);
 
         var input = MappingInput.FromCsv(platform == Platform.Windows ? DevicePlatform.Windows : DevicePlatform.MacOS,
             new CsvEvidence(source, checked((int)line), fields, origin), key => key switch

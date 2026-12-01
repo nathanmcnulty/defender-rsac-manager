@@ -469,6 +469,49 @@ internal sealed class FixtureApp : Application
             "The independent choice bypassed the marked Windows serial guard.");
         await Cancel(markedDialog);
 
+        foreach (var (extraHeaders, marked, duplicate) in new[]
+        {
+            ("unused,unused", false, "unused"),
+            ("unused,unused", true, "unused"),
+            ("unused,\" UNUSED \"", false, "UNUSED")
+        })
+        {
+            var markerHeader = marked ? ",DeviceControlHuntingSource" : "";
+            var markerValue = marked ? ",Hunting" : "";
+            var duplicatePath = Path.Combine(root, "groups-duplicate-headers.csv");
+            File.WriteAllText(duplicatePath,
+                $"asset_serial,product_code,asset_label,vendor_code,{extraHeaders}{markerHeader}\n" +
+                $"\nWIN-01,00a1,Windows reader,12ab,extra,extra{markerValue}\n");
+            pickers.OpenPath = duplicatePath;
+            Click(window, "Import _CSV");
+            var duplicateDialog = await MapHeaders("Windows", windowsGroup);
+            Click(duplicateDialog, "Preview rows");
+            await AssertDuplicateRejected();
+            Origin(duplicateDialog).SelectedItem = "Independent inventory";
+            Click(duplicateDialog, "Preview rows");
+            if (marked)
+                await AssertDuplicateRejected();
+            else
+            {
+                Require(Status(duplicateDialog, "1 ready · 0 duplicate · 0 invalid"),
+                    "Unmarked independent inventory rejected unmapped duplicate headers.");
+                await WaitFor(() => duplicateDialog.GetVisualDescendants().OfType<CheckBox>().Any());
+                Row(duplicateDialog, "Line 3 · Ready · Windows reader").IsChecked = true;
+                Require(ApplyButton(duplicateDialog).IsEnabled, "The independent row could not be selected for Apply.");
+            }
+            await Cancel(duplicateDialog);
+
+            async Task AssertDuplicateRejected()
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                Require(Status(duplicateDialog, $"Duplicate CSV header '{duplicate}'") &&
+                    duplicateDialog.GetVisualDescendants().OfType<ListBox>().Single().ItemCount == 0 &&
+                    !ApplyButton(duplicateDialog).IsEnabled,
+                    "Ambiguous provenance headers did not block preview and Apply.");
+            }
+        }
+        Console.WriteLine("UI_FIXTURE_OK GroupsCsvDuplicateHeaders");
+
         SelectGroup("macOS", macGroup);
         markedDialog = await Preview("macOS", macGroup, "0 ready · 0 duplicate · 5 invalid", markedPath);
         Require(Status(markedDialog, "require macOS field validation"), "Marked macOS CSV was not gated.");
@@ -634,6 +677,19 @@ internal sealed class FixtureApp : Application
 
         async Task<CsvWindow> MapPreview(string platform, PeripheralGroup group, string summary)
         {
+            var preview = await MapHeaders(platform, group);
+            Click(preview, "Preview rows");
+            Require(Status(preview, summary), $"Unexpected CSV preview for {platform}.");
+            await WaitFor(() => preview.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
+            Require(!Row(preview, "Line 4 · Invalid").IsEffectivelyEnabled &&
+                preview.GetVisualDescendants().OfType<CheckBox>().All(box => box.IsChecked == false) &&
+                !ApplyButton(preview).IsEnabled,
+                "An invalid or unselected row could be applied.");
+            return preview;
+        }
+
+        async Task<CsvWindow> MapHeaders(string platform, PeripheralGroup group)
+        {
             CsvWindow? csv = null;
             await WaitFor(() => (csv = desktop.Windows.OfType<CsvWindow>().SingleOrDefault()) is not null);
             var preview = csv!;
@@ -645,13 +701,6 @@ internal sealed class FixtureApp : Application
             Map("Vendor ID", "vendor_code");
             Map("Product ID", "product_code");
             Map("Serial number", "asset_serial");
-            Click(preview, "Preview rows");
-            Require(Status(preview, summary), $"Unexpected CSV preview for {platform}.");
-            await WaitFor(() => preview.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
-            Require(!Row(preview, "Line 4 · Invalid").IsEffectivelyEnabled &&
-                preview.GetVisualDescendants().OfType<CheckBox>().All(box => box.IsChecked == false) &&
-                !ApplyButton(preview).IsEnabled,
-                "An invalid or unselected row could be applied.");
             return preview;
 
             void Map(string label, string header)
