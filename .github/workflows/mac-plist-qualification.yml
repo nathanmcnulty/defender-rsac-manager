@@ -1,0 +1,34 @@
+name: Hosted macOS plist qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [wave/mac-plist-qualification]
+    paths:
+      - '.github/workflows/mac-plist-qualification.yml'
+      - 'tools/mac-plist-qualification/**'
+      - 'core/dotnet/DeviceControl.Formats/**'
+
+permissions:
+  contents: read
+
+jobs:
+  native-parser:
+    if: >-
+      github.repository == 'nathanmcnulty/defender-rsac-manager' &&
+      github.event.repository.private == true &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/wave/mac-plist-qualification')
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: '8.0.428'
+      - name: Qualify the synthetic exports
+        shell: bash
+        env:
+          HOSTED_RUNNER: ${{ runner.environment }}
+        run: bash tools/mac-plist-qualification/test-hosted-plist.sh
