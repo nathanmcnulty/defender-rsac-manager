@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+PACKAGING = ROOT / "packaging"
 PRODUCT = ROOT / "app/DeviceControl.Desktop/DeviceControl.Desktop.csproj"
 FIXTURE = ROOT / "packaging/SmokeFixture/SmokeFixture.csproj"
 PLATFORMS = {
@@ -23,8 +24,8 @@ PRODUCT_CHECKS = ("Groups", "Policies", "Hunting", "CSV", "ProjectReopen")
 PROJECT_DIR_ENV = "DEVICECONTROL_SMOKE_PROJECT_DIR"
 
 
-def run(*args):
-    return subprocess.run(args, cwd=ROOT, check=True)
+def run(*args, cwd=ROOT):
+    return subprocess.run(args, cwd=cwd, check=True)
 
 
 def archive_payload(publish, temp, output, app, rid):
@@ -118,7 +119,7 @@ def publish_payload(project, workspace, rid):
     run("dotnet", "publish", project, "-c", "Release", "-r", rid,
         "--self-contained", "true", "-p:ContinuousIntegrationBuild=true",
         f"-p:PathMap={workspace}=/_/packaging-build", "-warnaserror",
-        "--artifacts-path", workspace / "build", "-o", publish)
+        "--artifacts-path", workspace / "build", "-o", publish, cwd=PACKAGING)
     return publish
 
 
@@ -200,7 +201,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         parser.error("Output directory must be empty")
-    sdk = subprocess.check_output(["dotnet", "--version"], cwd=ROOT, text=True).strip()
+    sdk = subprocess.check_output(["dotnet", "--version"], cwd=PACKAGING, text=True).strip()
 
     with tempfile.TemporaryDirectory(prefix="desktop-package-") as workspace:
         temp = Path(workspace)

@@ -5,7 +5,8 @@ target OS and architecture. Jobs labeled `fixture` exercise the harness.
 Product evidence requires jobs labeled `product` at a commit containing both
 the Avalonia project and packaging workflow.
 
-From a clean checkout, with .NET 8 and Python 3.12 or later:
+From a clean checkout, with the .NET SDK specified in `packaging/global.json`
+and Python 3.12 or later:
 
 ```sh
 xvfb-run -a python3 packaging/desktop.py linux-x64 /absolute/empty/output \
