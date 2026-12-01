@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using DeviceControl.Graph;
 using DeviceControl.Hunting;
 using DeviceControl.Projects;
 
@@ -12,12 +13,15 @@ public partial class HuntingEditor : UserControl
     private readonly HuntingEditorOptions options;
     private readonly GraphHuntingClient fixtures = HuntingQueries.Fixtures();
     private CancellationTokenSource? operation;
+    private bool operationCanCancel;
+    private int queryRevision;
     private HuntingResult? result;
     private HuntingRow[] filtered = [];
     private DenyDraftPreview? draft;
     private int page;
 
     private HuntingRow? SelectedRow => (RowsBox.SelectedItem as RowItem)?.Row;
+    private bool IsLive => SourceBox.SelectedIndex == 1;
 
     public HuntingEditor() : this(null) { }
 
@@ -25,9 +29,23 @@ public partial class HuntingEditor : UserControl
     {
         this.options = options ?? new();
         InitializeComponent();
+        SourceBox.SelectedIndex = 0;
         OperationBox.ItemsSource = Enum.GetValues<DeniedOperation>();
         PlatformBox.ItemsSource = Enum.GetValues<Platform>();
 
+        SourceBox.SelectionChanged += (_, _) =>
+        {
+            FixtureHelp.IsVisible = !IsLive;
+            LiveInputs.IsVisible = IsLive;
+            RunButton.Content = IsLive ? "Run live query" : "Run query";
+            InvalidateQuery();
+        };
+        foreach (var input in new[] { QueryBox, IntervalBox, TenantBox, PowerShellBox })
+            input.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == TextBox.TextProperty)
+                    InvalidateQuery();
+            };
         DiscoveryButton.Click += (_, _) => SetPreset(HuntingPresets.Discovery);
         ImpactButton.Click += (_, _) => SetPreset(HuntingPresets.PolicyImpact);
         RunButton.Click += async (_, _) => await RunQueryAsync();
@@ -54,7 +72,6 @@ public partial class HuntingEditor : UserControl
         DetachedFromVisualTree += (_, _) => operation?.Cancel();
 
         SetPreset(HuntingPresets.Discovery);
-        ClearResult();
     }
 
     public void ResetProjectContext()
@@ -69,12 +86,18 @@ public partial class HuntingEditor : UserControl
     {
         QueryBox.Text = preset.Query;
         IntervalBox.Text = preset.Timespan;
+        InvalidateQuery();
     }
 
     private void ClearResult()
     {
         result = null;
         filtered = [];
+        page = 0;
+        PageText.Text = "";
+        FilterColumn.ItemsSource = null;
+        FilterText.Text = "";
+        RowsBox.SelectedIndex = -1;
         RowsBox.ItemsSource = null;
         RowDetails.Text = "";
         CoverageText.Text = "";
@@ -87,8 +110,21 @@ public partial class HuntingEditor : UserControl
         UpdateActions();
     }
 
+    private void InvalidateQuery()
+    {
+        queryRevision++;
+        if (operationCanCancel)
+            operation?.Cancel();
+        QueryStatus.Text = "";
+        ClearResult();
+    }
+
     private async Task RunQueryAsync()
     {
+        if (operation is not null)
+            return;
+
+        var revision = queryRevision;
         ClearResult();
         HuntingQuery query;
         try
@@ -101,22 +137,55 @@ public partial class HuntingEditor : UserControl
             return;
         }
 
-        if (query != HuntingPresets.Discovery && query != HuntingPresets.PolicyImpact)
+        var live = IsLive;
+        GraphHuntingClient client;
+        if (live)
         {
-            QueryStatus.Text = "This query has no embedded fixture. Load a preset.";
-            return;
+            if (!Guid.TryParseExact(TenantBox.Text?.Trim(), "D", out var tenant) || tenant == Guid.Empty)
+            {
+                QueryStatus.Text = "Enter a non-empty tenant GUID in hyphenated format.";
+                return;
+            }
+
+            var executable = PowerShellBox.Text?.Trim() ?? "";
+            if (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))
+            {
+                QueryStatus.Text = "PowerShell 7 was not found. Enter the absolute path to a trusted pwsh executable.";
+                return;
+            }
+
+            var helper = Path.Combine(AppContext.BaseDirectory, LiveHuntingTransport.HelperName);
+            if (!File.Exists(helper))
+            {
+                QueryStatus.Text = "The shipped Invoke-DeviceControlGraph.ps1 helper is missing from the app directory.";
+                return;
+            }
+
+            client = new(new LiveHuntingTransport(tenant, new PowerShellGraphTransport(executable, helper)));
+        }
+        else
+        {
+            if (query != HuntingPresets.Discovery && query != HuntingPresets.PolicyImpact)
+            {
+                QueryStatus.Text = "This query has no embedded fixture. Load a preset.";
+                return;
+            }
+
+            client = fixtures;
         }
 
-        QueryStatus.Text = "Running query…";
-        await PerformAsync(QueryStatus, "The hunting request failed.", async token =>
+        QueryStatus.Text = live ? "Running live query…" : "Running fixture query…";
+        await PerformAsync(QueryStatus, live ? "The live hunting request failed." : "The fixture query failed.", async token =>
         {
-            var response = await Task.Run(() => fixtures.RunAsync(query, token), token);
+            var response = await Task.Run(() => client.RunAsync(query, token), token);
             token.ThrowIfCancellationRequested();
+            if (revision != queryRevision)
+                return;
             result = response;
             var requestId = response.Source.RequestId is { Length: > 0 } id ? $" · Request {id}" : "";
             QueryStatus.Text = $"{response.Source.Name} · {response.Coverage.ReturnedRows:N0} returned{requestId}";
             var limit = response.Coverage.ReachedRowLimit ? "The service row limit was reached. " : "";
-            const string source = "Synthetic sample data. ";
+            var source = live ? "Live tenant data. " : "Synthetic sample data. ";
             CoverageText.Text = $"{source}Interval used: {query.Timespan ?? "omitted"}. {limit}{HuntingCoverage.Qualification}";
             FilterColumn.ItemsSource = response.Schema.Select(column => column.Name).ToArray();
             FilterColumn.SelectedIndex = response.Schema.Count > 0 ? 0 : -1;
@@ -124,6 +193,17 @@ public partial class HuntingEditor : UserControl
             ApplyFilter();
         });
     }
+
+    private static string LiveFailure(GraphTransportException error) => error.Failure switch
+    {
+        GraphFailure.Unavailable => "The live helper could not start or load a compatible Microsoft.Graph.Authentication module (2.37.0 or later).",
+        GraphFailure.AuthenticationFailed => "Live sign-in failed. Check browser access, tenant selection, consent and tenant sign-in policy.",
+        GraphFailure.GraphRejected => $"Microsoft Graph rejected the live query (HTTP {error.Status}). Check query syntax, consent and hunting access.",
+        GraphFailure.ResponseTooLarge => "The live response exceeded the helper size limit. Narrow the query or interval and run it again.",
+        GraphFailure.InvalidRequest => "The live helper rejected the request.",
+        GraphFailure.ProtocolError => "The live helper could not return a valid response. Check the PowerShell 7 executable and shipped helper.",
+        _ => "The live hunting request failed."
+    };
 
     private ResultFilter[] CurrentFilters() =>
         FilterColumn.SelectedItem is string column && FilterText.Text is { Length: > 0 } text
@@ -179,6 +259,7 @@ public partial class HuntingEditor : UserControl
             return;
         }
 
+        var revision = queryRevision;
         await PerformAsync(ExportStatus, "CSV export failed.", async token =>
         {
             using var file = await storage.SaveFilePickerAsync(new()
@@ -188,6 +269,8 @@ public partial class HuntingEditor : UserControl
                 DefaultExtension = "csv",
                 FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }]
             });
+            if (revision != queryRevision)
+                return;
             if (file is null)
             {
                 ExportStatus.Text = "CSV export canceled.";
@@ -203,7 +286,8 @@ public partial class HuntingEditor : UserControl
                 await using var writer = new StreamWriter(stream);
                 current.WriteCsv(writer, filters);
             }, token);
-            ExportStatus.Text = "Filtered rows exported.";
+            if (revision == queryRevision)
+                ExportStatus.Text = "Filtered rows exported.";
         }, canCancel: false);
     }
 
@@ -276,9 +360,12 @@ public partial class HuntingEditor : UserControl
     {
         if (draft is not { } preview || ConfirmBox.IsChecked != true || options.SaveDraftAsync is not { } save)
             return;
+        var revision = queryRevision;
         await PerformAsync(DraftStatus, "The local draft could not be saved.", async token =>
         {
             await save(preview.Confirm(true), token);
+            if (revision != queryRevision)
+                return;
             ResetDraft();
             DraftStatus.Text = "Draft added. Save the project to keep it.";
         }, canCancel: false);
@@ -317,11 +404,17 @@ public partial class HuntingEditor : UserControl
         if (operation is not null)
             return;
         using var cancellation = new CancellationTokenSource();
+        var revision = queryRevision;
         operation = cancellation;
-        UpdateActions(canCancel);
+        operationCanCancel = canCancel;
+        UpdateActions();
         try
         {
             await work(cancellation.Token);
+        }
+        catch (Exception) when (revision != queryRevision)
+        {
+            // The operation's status belongs to the previous query context.
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -331,7 +424,11 @@ public partial class HuntingEditor : UserControl
         {
             status.Text = $"Hunting unavailable · HTTP {(int)error.Response.Status}.";
         }
-        catch (InvalidOperationException error)
+        catch (GraphTransportException error) when (status == QueryStatus)
+        {
+            status.Text = cancellation.IsCancellationRequested ? "Canceled." : LiveFailure(error);
+        }
+        catch (InvalidOperationException error) when (status != QueryStatus)
         {
             status.Text = error.Message;
         }
@@ -342,16 +439,18 @@ public partial class HuntingEditor : UserControl
         finally
         {
             operation = null;
+            operationCanCancel = false;
             UpdateActions();
         }
     }
 
-    private void UpdateActions(bool canCancel = true)
+    private void UpdateActions()
     {
         var ready = operation is null;
+        SourceBox.IsEnabled = TenantBox.IsEnabled = PowerShellBox.IsEnabled = ready;
         DiscoveryButton.IsEnabled = ImpactButton.IsEnabled =
             QueryBox.IsEnabled = IntervalBox.IsEnabled = RunButton.IsEnabled = ready;
-        CancelButton.IsEnabled = !ready && canCancel;
+        CancelButton.IsEnabled = !ready && operationCanCancel;
         ResultPanel.IsVisible = result is not null;
         FilterColumn.IsEnabled = FilterText.IsEnabled = RowsBox.IsEnabled = ready;
         CsvButton.IsEnabled = ready && result is not null && TopLevel.GetTopLevel(this)?.StorageProvider.CanSave == true;

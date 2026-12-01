@@ -4,11 +4,24 @@
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="20" Spacing="10">
       <TextBlock Text="Hunting" FontSize="24" FontWeight="SemiBold" />
+      <ComboBox x:Name="SourceBox" AutomationProperties.Name="Hunting source">
+        <ComboBoxItem Content="Embedded fixtures (offline)" />
+        <ComboBoxItem Content="Live Microsoft Graph (read-only)" />
+      </ComboBox>
+      <TextBlock x:Name="FixtureHelp" Text="Embedded fixtures support the unchanged Discovery and Policy impact presets."
+                 TextWrapping="Wrap" />
+      <StackPanel x:Name="LiveInputs" IsVisible="False" Spacing="6">
+        <TextBlock Text="Live queries use the shipped Invoke-DeviceControlGraph.ps1 helper. Enter the absolute path to a trusted PowerShell 7 (pwsh) executable. Microsoft.Graph.Authentication 2.37.0 or later must be available to that executable."
+                   TextWrapping="Wrap" />
+        <TextBlock Text="Run live query can open your browser for delegated ThreatHunting.Read.All sign-in in the public Microsoft cloud. The run depends on module compatibility, tenant consent and Defender hunting access. Cancel stops the helper. The browser may stay open."
+                   TextWrapping="Wrap" />
+        <TextBox x:Name="PowerShellBox" Watermark="Absolute path to PowerShell 7 (pwsh)" AutomationProperties.Name="PowerShell executable path" />
+        <TextBox x:Name="TenantBox" Watermark="Tenant GUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)" AutomationProperties.Name="Tenant GUID" />
+      </StackPanel>
       <WrapPanel ItemSpacing="8" LineSpacing="8">
         <Button x:Name="DiscoveryButton" Content="Discovery preset" />
         <Button x:Name="ImpactButton" Content="Policy impact preset" />
       </WrapPanel>
-      <TextBlock Text="Embedded fixtures support the unchanged Discovery and Policy impact presets." TextWrapping="Wrap" />
       <TextBox x:Name="QueryBox" Watermark="KQL query" AutomationProperties.Name="KQL query"
                AcceptsReturn="True" Height="150" FontFamily="monospace" TextWrapping="Wrap" />
       <TextBox x:Name="IntervalBox" Watermark="P7D or 2026-01-01T00:00Z/2026-01-02T00:00Z"
