@@ -400,11 +400,41 @@ internal sealed class FixtureApp : Application
                     $"{input} retained action status or row details, or saved a draft.");
             }
 
-            Click(window, "Run query");
-            Require(!query.IsEnabled && !interval.IsEnabled && Find<Button>("CancelButton").IsEnabled,
-                "Running a query did not disable inputs and enable cancellation.");
-            query.Text += "\n// changed while running";
-            await WaitFor(() => run.IsEnabled);
+            var cancel = Find<Button>("CancelButton");
+            var sawBusyInputs = false;
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnCancelEnabledChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
+            {
+                if (change.Property != Control.IsEnabledProperty)
+                    return;
+
+                if (cancel.IsEnabled)
+                {
+                    // Invalidate at the busy transition, before the fixture work can finish.
+                    sawBusyInputs = !query.IsEnabled && !interval.IsEnabled && !run.IsEnabled;
+                    query.Text += "\n// changed while running";
+                }
+                else
+                {
+                    finished.TrySetResult();
+                }
+            }
+
+            Require(!cancel.IsEnabled, "Cancellation was enabled before the query started.");
+            cancel.PropertyChanged += OnCancelEnabledChanged;
+            try
+            {
+                Click(window, "Run query");
+                Require(sawBusyInputs, "Running a query did not disable inputs and enable cancellation.");
+                await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            finally
+            {
+                cancel.PropertyChanged -= OnCancelEnabledChanged;
+            }
+
+            Require(run.IsEnabled && query.IsEnabled && interval.IsEnabled,
+                "Finishing a superseded query did not re-enable inputs.");
             Require(!results.IsVisible && string.IsNullOrEmpty(Find<TextBlock>("QueryStatus").Text),
                 "A superseded query published results or status after its context changed.");
             Console.WriteLine("UI_FIXTURE_OK HuntingQueryContext");
