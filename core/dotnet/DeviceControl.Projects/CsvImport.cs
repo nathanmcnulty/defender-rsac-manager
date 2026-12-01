@@ -1,0 +1,139 @@
+using System.Collections.Immutable;
+using System.Text;
+
+namespace DeviceControl.Projects;
+
+public sealed record CsvMapping(string Name, string VendorId, string ProductId, string? SerialNumber = null);
+
+public static class CsvImport
+{
+    public static ImmutableArray<string> ReadHeaders(TextReader reader)
+    {
+        using var records = ReadRecords(reader).GetEnumerator();
+        return ReadHeader(records).ToImmutableArray();
+    }
+
+    public static ImportPreview Preview(Project project, TextReader reader, CsvMapping mapping)
+    {
+        using var records = ReadRecords(reader).GetEnumerator();
+        var headers = ReadHeader(records);
+        var name = ResolveColumn(headers, mapping.Name);
+        var vendor = ResolveColumn(headers, mapping.VendorId);
+        var product = ResolveColumn(headers, mapping.ProductId);
+        int? serial = mapping.SerialNumber is null ? null : ResolveColumn(headers, mapping.SerialNumber);
+
+        if (name == vendor || name == product || vendor == product ||
+            serial == name || serial == vendor || serial == product)
+            throw new ArgumentException("Each mapped field must use a separate CSV column.", nameof(mapping));
+
+        return InventoryImport.Preview(project, Candidates());
+
+        IEnumerable<(long Line, PeripheralCandidate? Candidate, ValidationIssue? Error)> Candidates()
+        {
+            while (records.MoveNext())
+            {
+                var (line, fields) = records.Current;
+                if (fields is null)
+                    yield return (line, null, new("csv", "Malformed CSV record."));
+                else if (fields.Count != headers.Length)
+                    yield return (line, null, new("csv", "The field count differs from the header."));
+                else
+                    yield return (line, new(fields[name], fields[vendor], fields[product],
+                        serial is { } index ? fields[index] : null), null);
+            }
+        }
+    }
+
+    private static string[] ReadHeader(IEnumerator<(long Line, List<string>? Fields)> records)
+    {
+        if (!records.MoveNext())
+            throw new FormatException("A CSV header is required.");
+        var headers = records.Current.Fields ?? throw new FormatException("Malformed CSV header.");
+        return headers.Select(header => header.Trim()).ToArray();
+    }
+
+    private static int ResolveColumn(string[] headers, string header)
+    {
+        var matches = Enumerable.Range(0, headers.Length)
+            .Where(index => string.Equals(headers[index], header, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return matches.Length == 1 ? matches[0] :
+            throw new ArgumentException($"CSV column '{header}' must match exactly one header.");
+    }
+
+    private enum FieldState { Start, Unquoted, Quoted, AfterQuote, Invalid }
+
+    private static IEnumerable<(long Line, List<string>? Fields)> ReadRecords(TextReader reader)
+    {
+        if (reader.Peek() == '\uFEFF')
+            reader.Read();
+
+        long lineNumber = 0;
+        long recordStart = 0;
+        var fields = new List<string>();
+        var field = new StringBuilder();
+        var state = FieldState.Start;
+        while (reader.ReadLine() is { } line)
+        {
+            lineNumber++;
+            if (state != FieldState.Quoted)
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+                recordStart = lineNumber;
+            }
+            else
+                field.Append('\n');
+
+            foreach (var character in line)
+            {
+                if (character == ',' && state != FieldState.Quoted)
+                {
+                    fields.Add(field.ToString());
+                    field.Clear();
+                    state = FieldState.Start;
+                    continue;
+                }
+
+                switch (state)
+                {
+                    case FieldState.Start when character == '"':
+                        state = FieldState.Quoted;
+                        break;
+                    case FieldState.Start:
+                        field.Append(character);
+                        state = FieldState.Unquoted;
+                        break;
+                    case FieldState.Unquoted when character != '"':
+                    case FieldState.Quoted when character != '"':
+                        field.Append(character);
+                        break;
+                    case FieldState.Quoted:
+                        state = FieldState.AfterQuote;
+                        break;
+                    case FieldState.AfterQuote when character == '"':
+                        field.Append('"');
+                        state = FieldState.Quoted;
+                        break;
+                    default:
+                        state = FieldState.Invalid;
+                        break;
+                }
+
+                if (state == FieldState.Invalid)
+                    break;
+            }
+
+            if (state == FieldState.Quoted)
+                continue;
+
+            fields.Add(field.ToString());
+            yield return (recordStart, state == FieldState.Invalid ? null : fields);
+            fields = [];
+            field.Clear();
+            state = FieldState.Start;
+        }
+
+        if (state == FieldState.Quoted)
+            yield return (recordStart, null);
+    }
+}
