@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DeviceControl.Graph;
 using DeviceControl.Intune;
+using DeviceControl.Intune.Adapters;
 using Mac = DeviceControl.Intune.Adapters.MacCustomConfigurationAdapter;
 using Windows = DeviceControl.Intune.Adapters.WindowsDeviceControlAdapter;
 
@@ -36,17 +37,42 @@ public sealed class DelegatedIntuneReader
         this.transport = transport;
     }
 
+    public async Task<WindowsProfile> ReadWindowsProfileAsync(TenantScope scope, string id, CancellationToken ct)
+    {
+        RequireTenant(scope, ct);
+        if (!IsResourceId(id))
+            throw new ArgumentException("Unsupported Intune resource ID.", nameof(id));
+        var profile = Windows.Profile(id);
+        var settings = Windows.ProfileSettings(id).Endpoint;
+        var assignments = Windows.ProfileAssignments(id).Endpoint;
+        var bundle = await transport.SendAsync(new(tenantId, GraphOperation.ReadWindowsProfileBundle, id), ct)
+            .ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+
+        // Replay only the three completed responses through the existing profile schema checks.
+        var responses = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+        {
+            [profile.OriginalString] = ReadBody(bundle, "profile", collection: false),
+            [settings.OriginalString] = ReadBody(bundle, "settings", collection: true),
+            [assignments.OriginalString] = ReadBody(bundle, "assignments", collection: true)
+        };
+        var result = await Windows.ReadProfileAsync((endpoint, cancellation) =>
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return Task.FromResult(responses[endpoint.OriginalString]);
+        }, id, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return result;
+    }
+
     public async Task<JsonElement> GetAsync(TenantScope scope, Uri endpoint, CancellationToken ct)
     {
-        if (scope != tenant)
-            throw new InvalidOperationException("The requested tenant does not match the reader binding.");
-        ct.ThrowIfCancellationRequested();
+        RequireTenant(scope, ct);
 
         // Compare the original URI to the adapter's canonical route. URI normalization alone
         // would accept aliases such as dot segments, explicit ports, and escaped characters.
         if (endpoint.IsAbsoluteUri && endpoint.Segments is [_, _, _, _, var id, ..] &&
-            id.TrimEnd('/') is { Length: >= 1 and <= 128 } resourceId &&
-            resourceId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            id.TrimEnd('/') is var resourceId && IsResourceId(resourceId))
         {
             foreach (var route in Routes)
             {
@@ -57,14 +83,36 @@ public sealed class DelegatedIntuneReader
                 var body = await transport.SendAsync(new GraphRequest(tenantId, route.Operation, resourceId), ct)
                     .ConfigureAwait(false);
                 // The helper owns pagination and returns a complete envelope for a collection.
-                if (body.ValueKind != JsonValueKind.Object || body.TryGetProperty("@odata.nextLink", out _) ||
-                    (route.Collection && (!body.TryGetProperty("value", out var rows) ||
-                                          rows.ValueKind != JsonValueKind.Array)))
-                    throw new InvalidDataException("Unexpected typed Graph response.");
-                return body;
+                return ValidateBody(body, route.Collection);
             }
         }
 
         throw new ArgumentException("Unsupported Intune read endpoint.", nameof(endpoint));
+    }
+
+    private void RequireTenant(TenantScope scope, CancellationToken ct)
+    {
+        if (scope != tenant)
+            throw new InvalidOperationException("The requested tenant does not match the reader binding.");
+        ct.ThrowIfCancellationRequested();
+    }
+
+    private static bool IsResourceId(string? id) => id is { Length: >= 1 and <= 128 } &&
+        id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    private static JsonElement ReadBody(JsonElement bundle, string key, bool collection)
+    {
+        if (bundle.ValueKind != JsonValueKind.Object || !bundle.TryGetProperty(key, out var body))
+            throw new InvalidDataException("Incomplete Graph profile bundle.");
+        return ValidateBody(body, collection);
+    }
+
+    private static JsonElement ValidateBody(JsonElement body, bool collection)
+    {
+        if (body.ValueKind != JsonValueKind.Object || body.TryGetProperty("@odata.nextLink", out _) ||
+            (collection && (!body.TryGetProperty("value", out var rows) ||
+                            rows.ValueKind != JsonValueKind.Array)))
+            throw new InvalidDataException("Unexpected typed Graph response.");
+        return body;
     }
 }

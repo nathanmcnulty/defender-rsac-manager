@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using DeviceControl.Graph;
 using DeviceControl.Intune.Adapters;
 using Mac = DeviceControl.Intune.Adapters.MacCustomConfigurationAdapter;
 using Windows = DeviceControl.Intune.Adapters.WindowsDeviceControlAdapter;
@@ -23,6 +24,13 @@ public sealed class IntuneBridge : IWindowsIntuneAdapter, IMacIntuneAdapter
     private readonly TenantScope tenant;
     private readonly TenantGraphGet get;
     private readonly ReferenceSlotReader? slots;
+    private readonly DelegatedIntuneReader? delegatedReader;
+
+    public static IntuneBridge WithDelegatedReads(TenantScope tenant, IGraphTransport transport,
+        ReferenceSlotReader? slots = null) => new(tenant, new DelegatedIntuneReader(tenant, transport), slots);
+
+    private IntuneBridge(TenantScope tenant, DelegatedIntuneReader reader, ReferenceSlotReader? slots)
+        : this(tenant, reader.GetAsync, slots) => delegatedReader = reader;
 
     public IntuneBridge(TenantScope tenant, TenantGraphGet get, ReferenceSlotReader? slots = null)
     {
@@ -36,7 +44,7 @@ public sealed class IntuneBridge : IWindowsIntuneAdapter, IMacIntuneAdapter
     public async Task<TenantImport<WindowsProfile>> ImportWindowsProfileAsync(TenantScope scope, string id,
         string confirmedTemplateId, CancellationToken ct = default)
     {
-        var profile = await Windows.ReadProfileAsync(Bind(scope), id, ct);
+        var profile = await ReadWindowsProfileAsync(scope, id, ct);
         if (!Windows.MatchesProfileTemplate(profile.Resource, confirmedTemplateId))
             throw new InvalidDataException("Profile does not match the confirmed Device Control template.");
         return new(tenant, profile);
@@ -66,7 +74,10 @@ public sealed class IntuneBridge : IWindowsIntuneAdapter, IMacIntuneAdapter
     }
 
     public async Task<ResourceState> ReadProfileAsync(TenantScope scope, string id, CancellationToken ct) =>
-        StateProjection.Profile(tenant, await Windows.ReadProfileAsync(Bind(scope), id, ct), slots);
+        StateProjection.Profile(tenant, await ReadWindowsProfileAsync(scope, id, ct), slots);
+
+    private Task<WindowsProfile> ReadWindowsProfileAsync(TenantScope scope, string id, CancellationToken ct) =>
+        delegatedReader?.ReadWindowsProfileAsync(scope, id, ct) ?? Windows.ReadProfileAsync(Bind(scope), id, ct);
 
     public async Task<ResourceState> ReadReusableGroupAsync(TenantScope scope, string id, CancellationToken ct) =>
         StateProjection.Group(tenant, await Windows.ReadGroupAsync(Bind(scope), id, ct));

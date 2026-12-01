@@ -15,7 +15,8 @@ public enum GraphOperation
     ReadWindowsReusableGroup,
     ListReferencingProfiles,
     ReadMacCustomConfiguration,
-    ReadMacCustomConfigurationAssignments
+    ReadMacCustomConfigurationAssignments,
+    ReadWindowsProfileBundle
 }
 
 public sealed record GraphRequest(Guid TenantId, GraphOperation Operation,
@@ -40,12 +41,39 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
 {
     private const int MaxOutputBytes = 8 * 1024 * 1024;
     private static readonly TimeSpan TerminationTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ProfileReadTimeout = TimeSpan.FromMinutes(5);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly UTF8Encoding Utf8 = new(false);
 
     public async Task<JsonElement> SendAsync(GraphRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.Operation != GraphOperation.ReadWindowsProfileBundle)
+            return await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.TenantId == Guid.Empty || request.Query is not null || request.Timespan is not null ||
+            request.ResourceId is not { Length: >= 1 and <= 128 } id ||
+            !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new GraphTransportException(GraphFailure.InvalidRequest);
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(ProfileReadTimeout);
+        try
+        {
+            var response = await SendCoreAsync(request, deadline.Token).ConfigureAwait(false);
+            deadline.Token.ThrowIfCancellationRequested();
+            return response;
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new GraphTransportException(GraphFailure.RequestFailed);
+        }
+    }
+
+    private async Task<JsonElement> SendCoreAsync(GraphRequest request, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (!Path.IsPathFullyQualified(powerShellPath) || !Path.IsPathFullyQualified(helperPath))
             throw new GraphTransportException(GraphFailure.Unavailable);
