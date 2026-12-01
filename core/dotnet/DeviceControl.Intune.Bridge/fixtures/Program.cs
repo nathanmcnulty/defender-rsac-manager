@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DeviceControl.Graph;
@@ -267,16 +268,33 @@ Check((await delegatedBridge.ImportMacAsync(scope, macId)).Data.Payload.Sequence
     "delegated macOS read retains the source payload bytes");
 var delegatedMac = await delegatedBridge.ReadCustomConfigAsync(scope, macId, ct);
 Check(delegatedMac.ScopeTags.SetEquals(["t1", "t2"]) &&
+    delegatedMac.Settings[IntuneBridge.MacPolicyKey] == """{"groups":[],"rules":[]}""" &&
     delegatedMac.Assignments["excluded"].Contains("exclusion-filter", StringComparison.Ordinal),
-    "delegated macOS state retains scope tags and filtered exclusion assignments");
+    "delegated macOS state projects the policy, scope tags and filtered exclusion assignments");
+
+const string privateMarker = "SyntheticPrivateTenantElement";
+typed[GraphOperation.ReadMacCustomConfiguration, macId] = FixtureGraph.Change(original, "payload",
+    Convert.ToBase64String(Encoding.UTF8.GetBytes($"<plist><{privateMarker}></plist>")));
+await Reject<InvalidDataException>(() => delegatedBridge.ReadCustomConfigAsync(scope, macId, ct),
+    "delegated macOS state reports malformed XML without exposing the private element name",
+    error => error.Message == "Malformed macOS configuration XML." && error.InnerException is null &&
+        !error.ToString().Contains(privateMarker, StringComparison.Ordinal));
+
+typed[GraphOperation.ReadMacCustomConfiguration, macId] = FixtureGraph.Change(original, "payload",
+    Convert.ToBase64String("<plist><dict /></plist>"u8.ToArray()));
+await Reject<InvalidDataException>(() => delegatedBridge.ReadCustomConfigAsync(scope, macId, ct),
+    "delegated macOS state preserves plist validation errors",
+    error => error.Message == "Expected an XML configuration plist.");
+typed[GraphOperation.ReadMacCustomConfiguration, macId] = original;
 
 var typedReads = typed.Reads;
 await Reject<InvalidOperationException>(() => reader.GetAsync(otherTenant, macEndpoint, ct),
     "delegated reader rejects tenant mismatch before transport");
 await Reject<ArgumentException>(() => Task.FromResult(new DelegatedIntuneReader(tenant, typed)),
     "delegated reader requires an explicit tenant GUID");
-await Reject<OperationCanceledException>(() => reader.GetAsync(scope, macEndpoint, new CancellationToken(true)),
-    "delegated reader rejects cancellation before transport");
+await Reject<OperationCanceledException>(
+    () => delegatedBridge.ReadCustomConfigAsync(scope, macId, new CancellationToken(true)),
+    "delegated macOS read preserves cancellation before transport");
 foreach (var endpoint in new[]
 {
     next, Windows.Definitions.Endpoint, Windows.Profile("p.1"), new Uri(profileEndpoint + "#"),
@@ -325,9 +343,10 @@ static void Check(bool passed, string name)
     Console.WriteLine($"PASS {name}");
 }
 
-static async Task Reject<TException>(Func<Task> operation, string name) where TException : Exception
+static async Task Reject<TException>(Func<Task> operation, string name, Func<TException, bool>? verify = null)
+    where TException : Exception
 {
     try { await operation(); }
-    catch (TException) { Check(true, name); return; }
+    catch (TException error) { Check(verify?.Invoke(error) ?? true, name); return; }
     Check(false, name);
 }
