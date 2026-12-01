@@ -10,6 +10,7 @@
     <InternalsVisibleTo Include="DeviceControl.Desktop.UiFixtures" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.9" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.9" />
+    <ProjectReference Include="../../core/dotnet/DeviceControl.Intune.Bridge/DeviceControl.Intune.Bridge.csproj" />
     <ProjectReference Include="../../core/dotnet/DeviceControl.Projects/DeviceControl.Projects.csproj" />
     <ProjectReference Include="../DeviceControl.Desktop.Hunting/DeviceControl.Desktop.Hunting.csproj" />
     <ProjectReference Include="../DeviceControl.Desktop.Policies/DeviceControl.Desktop.Policies.csproj" />
