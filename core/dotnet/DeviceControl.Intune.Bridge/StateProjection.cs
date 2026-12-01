@@ -39,7 +39,11 @@ internal static class StateProjection
         {
             if (!assignment.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Assignment row omitted its target object.");
-            _ = Text(target, "@odata.type");
+            var type = Text(target, "@odata.type");
+            if (type.StartsWith('#'))
+                type = type[1..];
+            if (type is "microsoft.graph.groupAssignmentTarget" or "microsoft.graph.exclusionGroupAssignmentTarget")
+                _ = Text(target, "groupId");
         }
 
         var state = State(tenant, ResourceKind.MacCustomConfig, config.Resource, "displayName",

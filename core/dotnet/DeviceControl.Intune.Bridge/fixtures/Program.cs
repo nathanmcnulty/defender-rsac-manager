@@ -119,7 +119,13 @@ transport[profileSettings] = goodSettings;
 var payload = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "device-control.mobileconfig"));
 var macCreate = Mac.Create("Synthetic Mac", "", "Fixture policy", "fixture.mobileconfig", payload);
 var original = FixtureGraph.Change(macCreate.Body!.Value, "id", macId);
-transport[macAssignments] = assignments;
+var macRows = JsonNode.Parse(assignments.GetRawText())!.AsObject();
+macRows["value"]!.AsArray().Add(JsonNode.Parse("""
+    {"id":"excluded","target":{"@odata.type":"microsoft.graph.exclusionGroupAssignmentTarget","groupId":"excluded-group",
+     "deviceAndAppManagementAssignmentFilterId":"exclusion-filter","deviceAndAppManagementAssignmentFilterType":"include"}}
+    """));
+var validMacAssignments = JsonSerializer.SerializeToElement(macRows);
+transport[macAssignments] = validMacAssignments;
 transport[macEndpoint] = original;
 Check((await bridge.ImportMacAsync(tenant, macId)).Data.Payload.SequenceEqual(payload),
     "typed macOS import retains payload bytes when scope tags are unavailable");
@@ -135,6 +141,29 @@ await Reject<NotSupportedException>(() => bridge.PreviewAsync(request with { Edi
     "macOS policy removal is rejected");
 await Reject<InvalidDataException>(() => bridge.PreviewAsync(request with
     { Edits = [new(IntuneBridge.MacPolicyKey, """{"a":1,"a":2}""")] }, journal), "ambiguous JSON is rejected");
+
+var invalidGroupIds = new (string Description, string Property)[]
+{
+    ("missing groupId", ""),
+    ("null groupId", ",\"groupId\":null"),
+    ("numeric groupId", ",\"groupId\":42"),
+    ("empty groupId", ",\"groupId\":\"\""),
+    ("blank groupId", ",\"groupId\":\"  \"")
+};
+foreach (var type in new[] { "groupAssignmentTarget", "exclusionGroupAssignmentTarget" })
+foreach (var prefix in new[] { "", "#" })
+foreach (var (description, property) in invalidGroupIds)
+{
+    var targetType = $"{prefix}microsoft.graph.{type}";
+    transport[macAssignments] = FixtureGraph.Json($$$"""
+        {"value":[{"id":"invalid","target":{"@odata.type":"{{{targetType}}}"{{{property}}}
+        }}]}
+        """);
+    await Reject<InvalidDataException>(() => bridge.PreviewAsync(request, journal),
+        $"macOS preview rejects {targetType} with {description}");
+}
+Check(transport.Patches == 0, "invalid macOS group targets block preview before PATCH");
+transport[macAssignments] = validMacAssignments;
 
 transport[macEndpoint] = FixtureGraph.Change(original, "@odata.etag", "fixture-etag");
 var conditional = await bridge.PreviewAsync(request, journal);
@@ -157,15 +186,21 @@ Check((await orchestrator.ApplyAsync(preview.SafetyPreview, Guid.NewGuid())).Sta
     transport.Patches == 0, "pre-apply assignment drift blocks mutation");
 transport[macAssignments] = JsonSerializer.SerializeToElement(new
 {
-    value = assignments.GetProperty("value").EnumerateArray().Reverse().ToArray()
+    value = validMacAssignments.GetProperty("value").EnumerateArray().Reverse().ToArray()
 });
 transport[macEndpoint] = FixtureGraph.Change(original, "roleScopeTagIds", new JsonArray("t1", "t2"));
 Check((await orchestrator.ApplyAsync(preview.SafetyPreview, Guid.NewGuid())).Status == ApplyStatus.Verified &&
     transport.Patches == 1 && macWriter.LastPlanVerified, "fake PATCH verifies payload and preserved state despite row and tag reordering");
 
 var updated = await bridge.ReadCustomConfigAsync(tenant, macId, ct);
-Check(updated.Assignments.Keys.SequenceEqual(new[] { "A", "b" }) &&
-    updated.Assignments["b"].Contains("\"exclude\"", StringComparison.Ordinal) &&
+Check(updated.Assignments.Keys.SequenceEqual(new[] { "A", "b", "excluded" }) &&
+    updated.Assignments["b"] == """
+        {"id":"b","target":{"@odata.type":"#microsoft.graph.groupAssignmentTarget","deviceAndAppManagementAssignmentFilterId":"filter","deviceAndAppManagementAssignmentFilterType":"exclude","groupId":"target"}}
+        """ &&
+    updated.Assignments["excluded"] == """
+        {"id":"excluded","target":{"@odata.type":"microsoft.graph.exclusionGroupAssignmentTarget","deviceAndAppManagementAssignmentFilterId":"exclusion-filter","deviceAndAppManagementAssignmentFilterType":"include","groupId":"excluded-group"}}
+        """ &&
+    updated.ScopeTags.SetEquals(new[] { "t1", "t2" }) &&
     updated.Assignments.SequenceEqual(preview.SafetyPreview.Before.Assignments) &&
     updated.ScopeTags.SetEquals(preview.SafetyPreview.Before.ScopeTags) &&
     updated.Metadata.SequenceEqual(preview.SafetyPreview.Before.Metadata),
@@ -187,7 +222,7 @@ Check((await orchestrator.ApplyAsync(preview.SafetyPreview, Guid.NewGuid())).Sta
     transport.Patches == 2 && !macWriter.LastPlanVerified, "read-back detects assignment drift during fake PATCH");
 
 transport[macEndpoint] = original;
-transport[macAssignments] = assignments;
+transport[macAssignments] = validMacAssignments;
 transport.LoseNextReply = true;
 var uncertain = Guid.NewGuid();
 Check((await orchestrator.ApplyAsync(preview.SafetyPreview, uncertain)).Status == ApplyStatus.Stopped &&
