@@ -1,0 +1,26 @@
+# Device Control Manager desktop
+
+Build or run `DeviceControl.Desktop.csproj` with .NET 8. Create or open a local `.dcproject` file and explicitly select Windows or macOS. The desktop reads version 1 projects and saves version 2 with policy packages and reviewed drafts in the same document as inventory and groups.
+
+- In **Groups**, create a group for the selected platform. Shared inventory can belong to groups on either platform. Choose a group, import a CSV, map name/vendor/product and optionally serial, preview, and check the rows to apply. Invalid rows are disabled. Selecting a duplicate reuses the same inventory identity and adds membership once.
+- In **Policies**, choose a format and import a Windows XML pair, macOS JSON or a macOS mobileconfig for the active platform. Inspect, edit and export validated policy groups and rules. References belong to the imported policy package. Inventory groups are managed in Groups. Reviewed Hunting drafts are listed under their local policy.
+- In **Hunting**, run an embedded preset, inspect the results, and export filtered results. Select a row and platform to review an inventory candidate and apply it to a group on that platform. For a deny event, load targets from imported Windows policies on the active platform, select the affected rule and operation, review the match evidence, and confirm the local draft. Save the project to keep changes. Live Graph and Intune behavior remains gated.
+
+## Packaged smoke
+
+Run the installed `DeviceControl.Desktop` executable with only `--smoke` in a graphical session. On Linux, an Xvfb session can supply the display. On macOS, invoke the executable inside `.app/Contents/MacOS`. Wait for the process and capture stdout, stderr and exit code.
+
+Set `DEVICECONTROL_SMOKE_PROJECT_DIR` to an absolute, dedicated directory outside the installed payload. It may be absent or empty on first launch. The first invocation creates and saves `offline-smoke.dcproject` and the store's sibling lock file, then closes and reopens the project. Subsequent invocations verify the existing synthetic project without changing its contents. Without the variable, smoke uses a temporary directory and removes it after the check.
+
+Successful stdout contains these complete lines in order and exits 0.
+
+```text
+DESKTOP_SMOKE_OK Groups
+DESKTOP_SMOKE_OK Policies
+DESKTOP_SMOKE_OK Hunting
+DESKTOP_SMOKE_OK CSV
+DESKTOP_SMOKE_OK ProjectReopen
+DESKTOP_SMOKE_OK
+```
+
+A smoke failure emits `DESKTOP_SMOKE_FAILED` with a diagnostic on stderr and exits 1. Invalid arguments exit 2. The optional `--smoke-fixtures` command checks the shared workflows without opening a desktop window.

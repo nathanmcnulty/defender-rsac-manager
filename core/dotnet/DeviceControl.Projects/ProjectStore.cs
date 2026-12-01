@@ -36,7 +36,7 @@ public sealed class ProjectSnapshot
 
 public sealed class ProjectStore
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -87,7 +87,7 @@ public sealed class ProjectStore
             !root.TryGetProperty("version", out var version) ||
             version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number))
             throw new JsonException("A numeric project version is required.");
-        if (number != CurrentVersion)
+        if (number is not (1 or CurrentVersion))
             throw new NotSupportedException($"Project version {number} is unsupported.");
 
         var file = root.Deserialize<ProjectFile>(JsonOptions);

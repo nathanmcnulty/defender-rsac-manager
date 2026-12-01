@@ -11,9 +11,19 @@ public sealed record Peripheral(
 public sealed record PeripheralGroup(
     Guid Id, string Name, [property: JsonRequired] Platform Platform, ImmutableArray<Guid> MemberIds);
 
+public sealed record ProjectPolicy(Guid Id, string Name, [property: JsonRequired] Platform Platform,
+    string Format, string Primary, string? Secondary);
+
+public sealed record ProjectDenyDraft(Guid PolicyId, string RuleId, string ObservedPolicyName,
+    string Operation, string IdentifierKind, string Identifier, string? Product,
+    string Source, int RowNumber, int OtherMatches, int MissingIdentifiers);
+
 public sealed record Project(
     Guid Id, string Name, ImmutableArray<Peripheral> Inventory, ImmutableArray<PeripheralGroup> Groups)
 {
+    public ImmutableArray<ProjectPolicy> Policies { get; init; } = [];
+    public ImmutableArray<ProjectDenyDraft> DenyDrafts { get; init; } = [];
+
     public static Project Create(string name) => new(Guid.NewGuid(), name, [], []);
 }
 

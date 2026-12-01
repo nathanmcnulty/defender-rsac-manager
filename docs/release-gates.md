@@ -4,8 +4,8 @@ All gates start open. Close a gate by recording the tested commit, platform and 
 
 | Gate | Evidence required | Status |
 | --- | --- | --- |
-| Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Open |
-| Packages and smoke | Launch the release-candidate artifact and exercise Groups, Policies, and Hunting on each OS. Record the runner or host and package checksum. | Open |
+| Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Avalonia selected. Comparable macOS total memory remains open. [Decision and evidence](desktop-framework.md) |
+| Packages and smoke | Launch the release-candidate artifact and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives package replacement and uninstall. Record the runner or host and package checksum. | Open |
 | Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Open |
 | Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Open |
 | macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | Open |
