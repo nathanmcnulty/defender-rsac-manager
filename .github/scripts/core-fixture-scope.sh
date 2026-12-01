@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+base="$BASE_SHA"
+if [[ "$base" == 0000000000000000000000000000000000000000 ]]; then
+  base="$(git hash-object -w -t tree --stdin </dev/null)"
+fi
+
+changes="$(mktemp)"
+trap 'rm -f "$changes"' EXIT
+git diff --name-only --no-renames -z "$base" HEAD > "$changes"
+
+suites=()
+shared=false
+while IFS= read -r -d '' path; do
+  if [[ "$path" =~ ^(core/dotnet/|core/|tests/)?(Directory[.]Build[.](props|targets)|Directory[.]Packages[.]props|[Nn]u[Gg]et[.][Cc]onfig|global[.]json)$ ]]; then
+    shared=true
+    continue
+  fi
+  case "$path" in
+    core/dotnet/DeviceControl.Hunting/*) suites+=(Hunting) ;;
+    core/dotnet/DeviceControl.Projects/*) suites+=(Projects) ;;
+    core/dotnet/DeviceControl.Formats/*) suites+=(Formats) ;;
+    core/dotnet/DeviceControl.Graph/*|tests/DeviceControl.Graph/*) suites+=(Graph) ;;
+    core/dotnet/DeviceControl.Intune/*) suites+=(Intune) ;;
+    core/dotnet/DeviceControl.Intune.Adapters/*) suites+=(Intune.Adapters) ;;
+    core/dotnet/*|tests/DeviceControl.*)
+      printf 'No fixture suite registered for changed path: %q\n' "$path" >&2
+      exit 1 ;;
+  esac
+done < "$changes"
+
+if [[ "$shared" == true ]]; then
+  for suite in Hunting Projects Formats Graph Intune Intune.Adapters; do
+    if [[ -d "core/dotnet/DeviceControl.$suite" ]]; then
+      suites+=("$suite")
+    fi
+  done
+  if (( ${#suites[@]} == 0 )); then
+    echo "Shared .NET configuration changed, but no registered core library is present." >&2
+    exit 1
+  fi
+fi
+
+if (( ${#suites[@]} == 0 )); then
+  echo "No .NET core changes. Fixture jobs are skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
+
+selected="$(printf '%s\n' "${suites[@]}" | sort -u | paste -sd ' ' -)"
+echo "suites=$selected" >> "$GITHUB_OUTPUT"
+echo "Selected fixture suites: $selected" >> "$GITHUB_STEP_SUMMARY"

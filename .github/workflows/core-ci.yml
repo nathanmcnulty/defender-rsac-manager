@@ -1,0 +1,85 @@
+name: .NET core fixtures
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    name: Identify changed core libraries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.scope.outputs.suites }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test fixture scope selection
+        run: bash .github/scripts/test-core-fixture-scope.sh
+      - id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/scripts/core-fixture-scope.sh
+
+  fixtures:
+    name: Core fixtures (${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.suites != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and run fixtures
+        shell: bash
+        env:
+          SUITES: ${{ needs.scope.outputs.suites }}
+        run: |
+          set -euo pipefail
+
+          read -r -a suites <<< "$SUITES"
+          for suite in "${suites[@]}"; do
+            library="core/dotnet/DeviceControl.$suite"
+            case "$suite" in
+              Hunting) project="$library/tests/DeviceControl.Hunting.Tests.csproj"; mode=run ;;
+              Projects|Formats) project="$library/Tests/DeviceControl.$suite.Tests.csproj"; mode=test ;;
+              Graph)
+                project="tests/DeviceControl.Graph/DeviceControl.Graph.Fixtures.csproj"
+                mode=run ;;
+              Intune) project="$library/tests/DeviceControl.Intune.Tests.csproj"; mode=test ;;
+              Intune.Adapters) project="$library/fixtures/Fixtures.csproj"; mode=run ;;
+              *) echo "Unknown fixture suite: $suite" >&2; exit 1 ;;
+            esac
+
+            if [[ ! -f "$project" || ! -f "$library/DeviceControl.$suite.csproj" ]]; then
+              echo "Missing library or fixture project for $suite (expected $project)." >&2
+              exit 1
+            fi
+
+            dotnet build "$project" --configuration Release -warnaserror
+            if [[ "$mode" == test ]]; then
+              dotnet test "$project" --configuration Release --no-build -p:IsTestProject=true \
+                -- RunConfiguration.TreatNoTestsAsError=true
+            elif [[ "$suite" == Graph ]]; then
+              pwsh_path="$(pwsh -NoProfile -Command '(Get-Process -Id $PID).Path')"
+              dotnet run --project "$project" --configuration Release --no-build -- "${pwsh_path%$'\r'}"
+            else
+              dotnet run --project "$project" --configuration Release --no-build
+            fi
+          done

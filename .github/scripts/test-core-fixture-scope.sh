@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+selector="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/core-fixture-scope.sh"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+git init -q "$scratch/repo"
+cd "$scratch/repo"
+git config user.name "Fixture scope test"
+git config user.email "fixture-scope@example.invalid"
+mkdir -p core/dotnet/DeviceControl.{Graph,Hunting} tests/DeviceControl.Graph
+touch core/dotnet/DeviceControl.{Graph,Hunting}/project
+git add .
+git commit -qm base
+
+assert_scope() {
+  local path="$1" expected="$2" base actual
+  base="$(git rev-parse HEAD)"
+  touch "$path"
+  git add -- "$path"
+  git commit -qm "Change $path"
+  : > "$scratch/output"
+  : > "$scratch/summary"
+  BASE_SHA="$base" GITHUB_OUTPUT="$scratch/output" GITHUB_STEP_SUMMARY="$scratch/summary" \
+    bash "$selector"
+  actual="$(cat "$scratch/output")"
+  if [[ "$actual" != "$expected" ]]; then
+    printf '%s: expected %q, got %q\n' "$path" "$expected" "$actual" >&2
+    exit 1
+  fi
+  printf '%s -> %s\n' "$path" "${actual:-skipped}"
+}
+
+for directory in '' core/ core/dotnet/ tests/; do
+  for config in Directory.Build.targets Directory.Build.props Directory.Packages.props NuGet.Config nuget.config global.json; do
+    assert_scope "$directory$config" 'suites=Graph Hunting'
+  done
+done
+assert_scope tests/DeviceControl.Graph/fixture 'suites=Graph'
+assert_scope core/dotnet/DeviceControl.Hunting/source 'suites=Hunting'
+assert_scope tests/README.md ''
