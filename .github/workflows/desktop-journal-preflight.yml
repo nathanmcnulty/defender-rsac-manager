@@ -41,6 +41,10 @@ jobs:
           test "$status" -eq 1
           test "$output" = 'Expected a regular fixture path before open'
 
+      - name: Smoke-test F_FULLFSYNC on a private synthetic fixture
+        timeout-minutes: 1
+        run: bash hosted-macos-smoke.sh
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 5
@@ -68,3 +72,9 @@ jobs:
           type "%RUNNER_TEMP%\flush-probe-directory.log"
           findstr /l /x /c:"Expected a regular fixture path before open" "%RUNNER_TEMP%\flush-probe-directory.log" || exit /b 1
           exit /b 0
+      - name: Report Windows native flush evidence gap
+        shell: pwsh
+        run: |
+          $message = 'Evidence gap (Windows): GitHub-hosted Windows runs as administrator with UAC disabled. A positive FlushFileBuffers smoke under an ordinary account is unavailable on this runner.'
+          Write-Output $message
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $message
