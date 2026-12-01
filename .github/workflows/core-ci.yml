@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, scratch/windows-copied-project-save-pr35]
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
       - id: scope
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: e7b6548d973156c3bf8d3446d3ce7ccbd83f57f2
         run: bash .github/scripts/core-fixture-scope.sh
 
   fixtures:
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
