@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Xunit;
 
 namespace DeviceControl.Intune.Tests;
@@ -13,8 +14,8 @@ public sealed class OrchestrationTests : IDisposable
     private readonly FixtureTransport transport = new();
     private readonly string directory = Path.Combine(AppContext.BaseDirectory, $"intune-test-{Guid.NewGuid():N}");
 
-    private FileOperationJournal Journal => new(directory);
-    private IntuneWriteOrchestrator Service => new(transport, transport, Journal);
+    private readonly IOperationJournal journal = new FixtureJournal();
+    private IntuneWriteOrchestrator Service => new(transport, transport, journal);
     private static ChangeRequest GroupEdit => new(Tenant, Group, WriteMode.InPlace, [new("rule", "desired")]);
     private static ChangeRequest Clone => GroupEdit with
     {
@@ -56,23 +57,36 @@ public sealed class OrchestrationTests : IDisposable
     [InlineData(ResourceKind.WindowsReusableGroup, "source-group", "rule", "group-1", 2)]
     [InlineData(ResourceKind.WindowsProfile, "profile-a", "audit", "a-1", 1)]
     [InlineData(ResourceKind.MacCustomConfig, "mac-config", "payload", null, 1)]
-    public async Task InPlaceSnapshotsAndVerifiesNarrowUpdate(ResourceKind kind, string id, string setting,
-        string? version, int impacted)
+    public Task InPlaceSnapshotsAndVerifiesNarrowUpdate(ResourceKind kind, string id, string setting,
+        string? version, int impacted) =>
+        VerifyInPlaceUpdate(journal, kind, id, setting, version, impacted);
+
+    [LinuxX64Theory]
+    [InlineData(ResourceKind.WindowsReusableGroup, "source-group", "rule", "group-1", 2)]
+    [InlineData(ResourceKind.WindowsProfile, "profile-a", "audit", "a-1", 1)]
+    [InlineData(ResourceKind.MacCustomConfig, "mac-config", "payload", null, 1)]
+    public Task NativeJournalSnapshotsAndVerifiesNarrowUpdate(ResourceKind kind, string id, string setting,
+        string? version, int impacted) =>
+        VerifyInPlaceUpdate(new FileOperationJournal(directory), kind, id, setting, version, impacted);
+
+    private async Task VerifyInPlaceUpdate(IOperationJournal operationJournal, ResourceKind kind, string id,
+        string setting, string? version, int impacted)
     {
+        var service = new IntuneWriteOrchestrator(transport, transport, operationJournal);
         var target = new ResourceKey(kind, id);
         var original = transport.States[target];
-        var preview = await Service.PreviewAsync(new(Tenant, target, WriteMode.InPlace, [new(setting, null)]));
+        var preview = await service.PreviewAsync(new(Tenant, target, WriteMode.InPlace, [new(setting, null)]));
         Assert.Equal(impacted, preview.ImpactedResources.Length);
         transport.BeforeWrite = () =>
         {
-            var saved = Journal.ReadAsync(OperationId, default).GetAwaiter().GetResult();
+            var saved = operationJournal.ReadAsync(OperationId, default).GetAwaiter().GetResult();
             Assert.NotNull(saved);
             Assert.Equal(original.Settings.ToArray(), saved.Before.Settings.ToArray());
             Assert.Equal(original.Assignments.ToArray(), saved.Before.Assignments.ToArray());
             Assert.Equal(impacted == 2 ? 2 : 0, saved.ReferencingProfiles.Length);
         };
 
-        Assert.Equal(ApplyStatus.Verified, (await Service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Equal(ApplyStatus.Verified, (await service.ApplyAsync(preview, OperationId)).Status);
         Assert.Equal(version, transport.LastPrecondition);
         Assert.Equal($"update:{kind}", Assert.Single(transport.Writes));
         var actual = transport.States[target];
@@ -104,7 +118,7 @@ public sealed class OrchestrationTests : IDisposable
         }
         Assert.Equal(ApplyStatus.Drift, (await Service.ApplyAsync(preview, OperationId)).Status);
         Assert.Empty(transport.Writes);
-        Assert.Null(await Journal.ReadAsync(OperationId, default));
+        Assert.Null(await journal.ReadAsync(OperationId, default));
     }
 
     [Fact]
@@ -215,7 +229,7 @@ public sealed class OrchestrationTests : IDisposable
         var request = GroupEdit with { Edits = [new("rule", "original"), new("missing", null)] };
         Assert.Equal(ApplyStatus.NoChanges, (await Service.ApplyAsync(await Service.PreviewAsync(request), OperationId)).Status);
         Assert.Empty(transport.Writes);
-        Assert.Null(await Journal.ReadAsync(OperationId, default));
+        Assert.Null(await journal.ReadAsync(OperationId, default));
     }
 
     [Fact]
@@ -227,10 +241,10 @@ public sealed class OrchestrationTests : IDisposable
 
         Assert.Equal(ApplyStatus.Drift, (await Service.ApplyAsync(preview, OperationId)).Status);
         Assert.Empty(transport.Writes);
-        Assert.Null(await Journal.ReadAsync(OperationId, default));
+        Assert.Null(await journal.ReadAsync(OperationId, default));
     }
 
-    [Fact]
+    [LinuxX64Fact]
     public async Task JournalRejectsVolatileFilesystemBeforeMutation()
     {
         var service = new IntuneWriteOrchestrator(transport, transport, new FileOperationJournal(Path.Combine("/dev/shm", $"intune-test-{Guid.NewGuid():N}")));
@@ -240,16 +254,17 @@ public sealed class OrchestrationTests : IDisposable
         Assert.Empty(transport.Writes);
     }
 
-    [Fact]
+    [LinuxX64Fact]
     public async Task SnapshotFailurePreventsMutation()
     {
         await File.WriteAllTextAsync(directory, "fixture path conflict");
-        var preview = await Service.PreviewAsync(Clone);
-        await Assert.ThrowsAnyAsync<IOException>(() => Service.ApplyAsync(preview, OperationId));
+        var service = new IntuneWriteOrchestrator(transport, transport, new FileOperationJournal(directory));
+        var preview = await service.PreviewAsync(Clone);
+        await Assert.ThrowsAnyAsync<IOException>(() => service.ApplyAsync(preview, OperationId));
         Assert.Empty(transport.Writes);
     }
 
-    [Theory]
+    [LinuxX64Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task MissingOrOrdinaryProcFdDirectoryPreventsMutation(bool exists)
@@ -272,17 +287,18 @@ public sealed class OrchestrationTests : IDisposable
             Assert.Empty(Directory.EnumerateFileSystemEntries(procFd));
     }
 
-    [Fact]
+    [LinuxX64Fact]
     public async Task IncompleteClaimBlocksCreateAfterRestart()
     {
         Directory.CreateDirectory(directory);
         await File.WriteAllTextAsync(Path.Combine(directory, $"{OperationId:N}.claim"), "");
-        var preview = await Service.PreviewAsync(Clone);
-        Assert.Equal(ApplyStatus.AlreadyRecorded, (await Service.ApplyAsync(preview, OperationId)).Status);
+        var service = new IntuneWriteOrchestrator(transport, transport, new FileOperationJournal(directory));
+        var preview = await service.PreviewAsync(Clone);
+        Assert.Equal(ApplyStatus.AlreadyRecorded, (await service.ApplyAsync(preview, OperationId)).Status);
         Assert.Empty(transport.Writes);
     }
 
-    [Fact]
+    [LinuxX64Fact]
     public async Task JournalGrantsExactlyOneClaimAcrossConcurrentInstances()
     {
         var preview = await Service.PreviewAsync(Clone);
@@ -297,11 +313,70 @@ public sealed class OrchestrationTests : IDisposable
         Assert.Empty(Directory.GetFiles(nested, "*.tmp"));
     }
 
+    [UnsupportedJournalPlatformFact]
+    public async Task JournalRejectsUnsupportedPlatformBeforeMutation()
+    {
+        var service = new IntuneWriteOrchestrator(transport, transport, new FileOperationJournal(directory));
+        var preview = await service.PreviewAsync(Clone);
+
+        var failure = await Assert.ThrowsAsync<PlatformNotSupportedException>(() => service.ApplyAsync(preview, OperationId));
+        Assert.Contains("Linux x64", failure.Message);
+        Assert.Empty(transport.Writes);
+        Assert.False(Path.Exists(directory));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(directory))
             Directory.Delete(directory, recursive: true);
         else
             File.Delete(directory);
+    }
+
+    private sealed class FixtureJournal : IOperationJournal
+    {
+        private readonly Dictionary<Guid, OperationSnapshot> snapshots = new();
+
+        public Task<bool> TrySaveAsync(OperationSnapshot operation, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(snapshots.TryAdd(operation.OperationId, operation));
+        }
+
+        public Task<OperationSnapshot?> ReadAsync(Guid operationId, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(snapshots.GetValueOrDefault(operationId));
+        }
+    }
+
+    private static bool IsLinuxX64 =>
+        OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+
+    private sealed class LinuxX64FactAttribute : FactAttribute
+    {
+        public LinuxX64FactAttribute()
+        {
+            if (!IsLinuxX64)
+                Skip = "Requires the native Linux x64 file journal.";
+        }
+    }
+
+    private sealed class LinuxX64TheoryAttribute : TheoryAttribute
+    {
+        public LinuxX64TheoryAttribute()
+        {
+            if (!IsLinuxX64)
+                Skip = "Requires the native Linux x64 file journal.";
+        }
+    }
+
+    private sealed class UnsupportedJournalPlatformFactAttribute : FactAttribute
+    {
+        public UnsupportedJournalPlatformFactAttribute()
+        {
+            if (IsLinuxX64)
+                Skip = "Requires a platform outside the Linux x64 file journal support boundary.";
+        }
     }
 }
