@@ -160,10 +160,17 @@ foreach (var serial in new[] { "-ABC", "'-ABC", "'ABC" })
         "marked serial CSV retains the macOS gate");
 
     fields.Remove(HuntingResults.CsvSourceHeader);
+    var markerless = new CsvEvidence("legacy-serial.csv", 2, fields);
+    var markerlessCandidate = MappingInput.FromCsv(DevicePlatform.Windows, markerless, field => field)
+        .ToPeripheralCandidate();
+    Check(ambiguous ? markerlessCandidate is null : markerlessCandidate?.SerialNumber == serial,
+        $"Windows markerless CSV handles source serial {serial}");
+
     var inventory = new CsvEvidence("inventory.csv", 2, fields, CsvOrigin.IndependentInventory);
-    Check(MappingInput.FromCsv(DevicePlatform.MacOS, inventory, field => field)
-        .ToPeripheralCandidate()?.SerialNumber == fields["MediaSerialNumber"],
-        "independent inventory retains literal apostrophe-prefixed serials");
+    foreach (var platform in new[] { DevicePlatform.Windows, DevicePlatform.MacOS })
+        Check(MappingInput.FromCsv(platform, inventory, field => field)
+            .ToPeripheralCandidate()?.SerialNumber == fields["MediaSerialNumber"],
+            $"{platform} independent inventory retains literal apostrophe-prefixed serials");
 }
 
 Check((await client.RunAsync(emptyQuery)).Coverage.ReturnedRows == 0, "empty fixture result");

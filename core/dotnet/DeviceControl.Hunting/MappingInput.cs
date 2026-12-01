@@ -89,7 +89,7 @@ public sealed record MappingInput
     {
         if (RequiresPlatformValidation || string.IsNullOrWhiteSpace(Name) ||
             !MediaFields.IsHexId(Media.VendorId) || !MediaFields.IsHexId(Media.ProductId) ||
-            (Evidence is CsvEvidence { IsMarkedHuntingExport: true } &&
+            (Evidence is CsvEvidence { IsIndependentInventory: false } &&
                 HuntingResults.CouldBeFormulaEscaped(Media.SerialNumber)) ||
             (!string.IsNullOrEmpty(Media.SerialNumber) && !MediaFields.IsLiteral(Media.SerialNumber)))
             return null;
