@@ -63,9 +63,6 @@ public sealed class IntuneWriteOrchestrator(
             throw new ArgumentException("An operation ID is required.", nameof(operationId));
         if (await journal.ReadAsync(operationId, ct) is not null)
             return new(ApplyStatus.AlreadyRecorded, "The operation has already been recorded.");
-        if (preview.Clone is null && preview.Diff.IsEmpty)
-            return new(ApplyStatus.NoChanges, "The requested settings already match.");
-
         var request = preview.Request;
         var current = await ReadAsync(request.Tenant, request.Target, ct);
         var profiles = request.Target.Kind == ResourceKind.WindowsReusableGroup
@@ -74,6 +71,9 @@ public sealed class IntuneWriteOrchestrator(
         if (!Same(preview.Before, current, compareVersion: true) ||
             !SameProfiles(preview.ReferencingProfiles, profiles))
             return new(ApplyStatus.Drift, "The source or its referencing profiles changed since preview.");
+
+        if (preview.Clone is null && preview.Diff.IsEmpty)
+            return new(ApplyStatus.NoChanges, "The requested settings already match.");
 
         var snapshot = new OperationSnapshot(operationId, request, current, profiles, preview.Clone);
         if (!await journal.TrySaveAsync(snapshot, ct))
@@ -124,6 +124,11 @@ public sealed class IntuneWriteOrchestrator(
             };
             if (!Same(expectedProfile, observedProfile))
                 return new(ApplyStatus.Stopped, "Profile read-back differed from the planned state.", createdId);
+
+            stage = "bound clone read-back";
+            var boundClone = await ReadAsync(request.Tenant, clone.Key, ct);
+            if (!IsExpectedClone(snapshot, boundClone))
+                return new(ApplyStatus.Stopped, "Bound clone read-back differed from the planned state.", createdId);
 
             return new(ApplyStatus.Verified, "Clone and profile reference verified.", createdId);
         }
