@@ -131,6 +131,41 @@ var legacyExport = new CsvEvidence("legacy-mount.csv", 2, exportedFields);
 Check(MappingInput.FromCsv(DevicePlatform.MacOS, legacyExport, field => field).ToPeripheralCandidate() is null,
     "unclassified CSV without provenance fails closed");
 
+foreach (var serial in new[] { "-ABC", "'-ABC", "'ABC" })
+{
+    var raw = mount.Raw.EnumerateObject().ToDictionary(field => field.Name, field => field.Value);
+    var serialKey = raw.Keys.Single(key => key.Equals("MediaSerialNumber", StringComparison.OrdinalIgnoreCase));
+    raw[serialKey] = JsonSerializer.SerializeToElement(serial);
+    var row = mount with { Raw = JsonSerializer.SerializeToElement(raw) };
+    Check(MappingInput.FromHunting(DevicePlatform.Windows, row).ToPeripheralCandidate()?.SerialNumber == serial,
+        "original hunting row preserves the exact serial");
+
+    using var serialCsv = new StringWriter();
+    (discovery with { Rows = Array.AsReadOnly(new[] { row }) }).WriteCsv(serialCsv);
+    using var serialParser = new TextFieldParser(new StringReader(serialCsv.ToString())) { TrimWhiteSpace = false };
+    serialParser.SetDelimiters(",");
+    var headers = serialParser.ReadFields()!;
+    var fields = headers.Zip(serialParser.ReadFields()!).ToDictionary(pair => pair.First, pair => (string?)pair.Second);
+    var ambiguous = serial != "'ABC";
+    Check(fields["MediaSerialNumber"] == (ambiguous ? "'-ABC" : "'ABC"),
+        "export protects formula-like serials and retains genuine apostrophes");
+
+    var marked = new CsvEvidence("serial.csv", 2, fields, CsvOrigin.IndependentInventory);
+    var windowsMapping = MappingInput.FromCsv(DevicePlatform.Windows, marked, field => field);
+    Check(ambiguous ? windowsMapping.ToPeripheralCandidate() is null :
+        windowsMapping.ToPeripheralCandidate()?.SerialNumber == serial,
+        "marked CSV rejects ambiguous serials and keeps unambiguous apostrophes");
+    var macSerial = MappingInput.FromCsv(DevicePlatform.MacOS, marked, field => field);
+    Check(macSerial.RequiresPlatformValidation && macSerial.ToPeripheralCandidate() is null,
+        "marked serial CSV retains the macOS gate");
+
+    fields.Remove(HuntingResults.CsvSourceHeader);
+    var inventory = new CsvEvidence("inventory.csv", 2, fields, CsvOrigin.IndependentInventory);
+    Check(MappingInput.FromCsv(DevicePlatform.MacOS, inventory, field => field)
+        .ToPeripheralCandidate()?.SerialNumber == fields["MediaSerialNumber"],
+        "independent inventory retains literal apostrophe-prefixed serials");
+}
+
 Check((await client.RunAsync(emptyQuery)).Coverage.ReturnedRows == 0, "empty fixture result");
 var throttled = await ExpectAsync<HuntingServiceException>(() => client.RunAsync(new("DeviceEvents")));
 Check(throttled.Response.Status == HttpStatusCode.TooManyRequests &&

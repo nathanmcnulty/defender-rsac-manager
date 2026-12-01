@@ -36,10 +36,18 @@ public static class HuntingResults
 
     private static string Quote(string value)
     {
-        var first = value.AsSpan().TrimStart();
-        if ((value.Length > 0 && value[0] is '\t' or '\r' or '\n') ||
-            (!first.IsEmpty && first[0] is '=' or '+' or '-' or '@' or '＝' or '＋' or '－' or '＠'))
+        if (NeedsFormulaProtection(value))
             value = "'" + value;
         return "\"" + value.Replace("\"", "\"\"") + "\"";
+    }
+
+    internal static bool CouldBeFormulaEscaped(string? value) =>
+        value is ['\'', ..] && NeedsFormulaProtection(value.AsSpan(1));
+
+    private static bool NeedsFormulaProtection(ReadOnlySpan<char> value)
+    {
+        var first = value.TrimStart();
+        return (value.Length > 0 && value[0] is '\t' or '\r' or '\n') ||
+            (!first.IsEmpty && first[0] is '=' or '+' or '-' or '@' or '＝' or '＋' or '－' or '＠');
     }
 }

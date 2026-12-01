@@ -53,8 +53,9 @@ public sealed record CsvEvidence : MappingEvidence
     public IReadOnlyDictionary<string, string?> Fields { get; }
     public CsvOrigin Origin { get; }
 
-    internal bool IsIndependentInventory => Origin == CsvOrigin.IndependentInventory &&
-        !Fields.Keys.Any(HuntingResults.IsCsvSourceHeader);
+    internal bool IsMarkedHuntingExport => Fields.Keys.Any(HuntingResults.IsCsvSourceHeader);
+
+    internal bool IsIndependentInventory => Origin == CsvOrigin.IndependentInventory && !IsMarkedHuntingExport;
 }
 
 public sealed record MappingInput
@@ -88,6 +89,8 @@ public sealed record MappingInput
     {
         if (RequiresPlatformValidation || string.IsNullOrWhiteSpace(Name) ||
             !MediaFields.IsHexId(Media.VendorId) || !MediaFields.IsHexId(Media.ProductId) ||
+            (Evidence is CsvEvidence { IsMarkedHuntingExport: true } &&
+                HuntingResults.CouldBeFormulaEscaped(Media.SerialNumber)) ||
             (!string.IsNullOrEmpty(Media.SerialNumber) && !MediaFields.IsLiteral(Media.SerialNumber)))
             return null;
 
