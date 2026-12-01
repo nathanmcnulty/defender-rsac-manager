@@ -307,6 +307,64 @@ public sealed class ProjectTests : IDisposable
 
     [NativeAclFact("windows")]
     [SupportedOSPlatform("windows")]
+    public void WindowsCanSaveFileCopyOfSavedProject()
+    {
+        var source = MakeStore();
+        var created = source.Create(MakeProject());
+        source.Save(created, created.Project with { Name = "Saved source" });
+        var originalBytes = File.ReadAllBytes(source.Path);
+        var copy = new ProjectStore(Path.Combine(directory, "copied.project.json"));
+        File.Copy(source.Path, copy.Path);
+        var initial = copy.Load();
+        var file = new FileInfo(copy.Path);
+        var before = file.GetAccessControl();
+        var expected = new RawSecurityDescriptor(before.GetSecurityDescriptorBinaryForm(), 0);
+
+        var saved = copy.Save(initial, initial.Project with { Name = "Copied edit" });
+
+        var after = file.GetAccessControl();
+        var actual = new RawSecurityDescriptor(after.GetSecurityDescriptorBinaryForm(), 0);
+        // Use boolean assertions so a failure never prints identities or ACE data.
+        Assert.True(Equals(expected.Owner, actual.Owner), "Owner changed.");
+        Assert.True(Equals(expected.Group, actual.Group), "Group changed.");
+        Assert.Equal(before.AreAccessRulesProtected, after.AreAccessRulesProtected);
+        Assert.Equal(before.AreAccessRulesCanonical, after.AreAccessRulesCanonical);
+        Assert.Equal(expected.ControlFlags | (actual.ControlFlags & ControlFlags.DiscretionaryAclAutoInherited),
+            actual.ControlFlags);
+        Assert.Equal(expected.DiscretionaryAcl!.Revision, actual.DiscretionaryAcl!.Revision);
+        Assert.True(expected.DiscretionaryAcl.Cast<GenericAce>().SequenceEqual(actual.DiscretionaryAcl.Cast<GenericAce>()),
+            "Ordered DACL entries changed.");
+        Assert.Equal(saved.Revision, copy.Load().Revision);
+        Assert.Equal("Copied edit", copy.Load().Project.Name);
+        Assert.Equal(originalBytes, File.ReadAllBytes(source.Path));
+    }
+
+    [NativeAclFact("windows")]
+    [SupportedOSPlatform("windows")]
+    public void WindowsCopiedProjectSaveCannotReplaceFileOpenWithoutDeleteSharing()
+    {
+        var source = MakeStore();
+        source.Create(MakeProject());
+        var copy = new ProjectStore(Path.Combine(directory, "locked-copy.project.json"));
+        File.Copy(source.Path, copy.Path);
+        var initial = copy.Load();
+        var originalBytes = File.ReadAllBytes(copy.Path);
+
+        using (File.Open(copy.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            var failure = Assert.Throws<IOException>(() =>
+                copy.Save(initial, initial.Project with { Name = "Blocked edit" }));
+            Assert.Equal("Could not publish the project file.", failure.Message);
+            Assert.Equal(originalBytes, File.ReadAllBytes(copy.Path));
+            Assert.Empty(Directory.EnumerateFiles(directory, ".device-control-*.tmp"));
+        }
+
+        var saved = copy.Save(initial, initial.Project with { Name = "Retried edit" });
+        Assert.Equal(saved.Revision, copy.Load().Revision);
+    }
+
+    [NativeAclFact("windows")]
+    [SupportedOSPlatform("windows")]
     public void WindowsInheritedGrantRemainsRevocableAfterSave()
     {
         var store = MakeStore();
@@ -325,17 +383,27 @@ public sealed class ProjectTests : IDisposable
         var file = new FileInfo(store.Path);
         var initial = store.Load();
         AssertInheritedReadGrant(file, reader);
+        var copy = new ProjectStore(Path.Combine(directory, "inherited-copy.project.json"));
+        File.Copy(store.Path, copy.Path);
+        var copiedFile = new FileInfo(copy.Path);
+        AssertInheritedReadGrant(copiedFile, reader);
 
         var saved = store.Save(initial, initial.Project with { Name = "Inherited edit" });
+        var copied = copy.Load();
+        var savedCopy = copy.Save(copied, copied.Project with { Name = "Inherited copy edit" });
         AssertInheritedReadGrant(file, reader);
+        AssertInheritedReadGrant(copiedFile, reader);
         parentSecurity.RemoveAccessRuleSpecific(grant);
         parent.SetAccessControl(parentSecurity);
 
         Assert.Empty(ReadGrantsFor(file.GetAccessControl(AccessControlSections.Access), reader));
+        Assert.Empty(ReadGrantsFor(copiedFile.GetAccessControl(AccessControlSections.Access), reader));
         parentSecurity.AddAccessRule(grant);
         parent.SetAccessControl(parentSecurity);
         AssertInheritedReadGrant(file, reader);
+        AssertInheritedReadGrant(copiedFile, reader);
         Assert.Equal(saved.Revision, store.Load().Revision);
+        Assert.Equal(savedCopy.Revision, copy.Load().Revision);
     }
 
     [SupportedOSPlatform("windows")]

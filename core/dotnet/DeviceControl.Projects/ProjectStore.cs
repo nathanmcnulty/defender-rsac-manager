@@ -408,8 +408,7 @@ public sealed class ProjectStore
                     {
                         // The exclusive handle blocks data opens during the DACL transition.
                         temporary.SetAccessControl(restore);
-                        if (!WindowsDescriptorMatches(original, temporary.GetAccessControl()))
-                            throw new IOException("The filesystem could not preserve the project security descriptor.");
+                        VerifyWindowsDescriptor(original, temporary.GetAccessControl());
                         RenameWindowsFile(temporary.SafeFileHandle, Path, replacing);
                         published = true;
                     }
@@ -439,7 +438,7 @@ public sealed class ProjectStore
     }
 
     [SupportedOSPlatform("windows")]
-    private static bool WindowsDescriptorMatches(FileSecurity original, FileSecurity observed)
+    private static void VerifyWindowsDescriptor(FileSecurity original, FileSecurity observed)
     {
         var expected = new RawSecurityDescriptor(original.GetSecurityDescriptorBinaryForm(), 0);
         var actual = new RawSecurityDescriptor(observed.GetSecurityDescriptorBinaryForm(), 0);
@@ -448,19 +447,33 @@ public sealed class ProjectStore
         var expectedFlags = expected.ControlFlags;
         var actualFlags = actual.ControlFlags;
 
-        // NTFS can add this propagation marker when setting a protected file DACL.
-        // The protection flag and the complete ordered ACEs must still match.
-        if (original.AreAccessRulesProtected && observed.AreAccessRulesProtected &&
-            (expectedFlags & ControlFlags.DiscretionaryAclAutoInherited) == 0)
+        // SetSecurityInfo can set the auto-inheritance marker when it restores a DACL.
+        // In particular, File.Copy can leave an unprotected DACL with inherited ACEs
+        // and no marker. Accept its addition while still comparing protection, every
+        // ordered ACE (including its inheritance flags), and all other control bits.
+        expectedFlags |= actualFlags & ControlFlags.DiscretionaryAclAutoInherited;
+
+        var differences = new List<string>();
+        if (expectedFlags != actualFlags)
+            differences.Add($"control flags ({expectedFlags ^ actualFlags})");
+        if (!Equals(expected.Owner, actual.Owner))
+            differences.Add("owner");
+        if (!Equals(expected.Group, actual.Group))
+            differences.Add("group");
+        if (original.AreAccessRulesCanonical != observed.AreAccessRulesCanonical)
+            differences.Add("DACL canonicality");
+        if (expectedAcl is null || actualAcl is null)
+            differences.Add("DACL presence");
+        else
         {
-            actualFlags &= ~ControlFlags.DiscretionaryAclAutoInherited;
+            if (expectedAcl.Revision != actualAcl.Revision)
+                differences.Add("DACL revision");
+            if (!expectedAcl.Cast<GenericAce>().SequenceEqual(actualAcl.Cast<GenericAce>()))
+                differences.Add("ordered DACL entries");
         }
 
-        return expectedFlags == actualFlags &&
-            Equals(expected.Owner, actual.Owner) && Equals(expected.Group, actual.Group) &&
-            original.AreAccessRulesCanonical == observed.AreAccessRulesCanonical &&
-            expectedAcl is not null && actualAcl is not null && expectedAcl.Revision == actualAcl.Revision &&
-            expectedAcl.Cast<GenericAce>().SequenceEqual(actualAcl.Cast<GenericAce>());
+        if (differences.Count != 0)
+            throw new IOException($"The filesystem could not preserve the project security descriptor ({string.Join(", ", differences)}).");
     }
 
     [SupportedOSPlatform("windows")]
