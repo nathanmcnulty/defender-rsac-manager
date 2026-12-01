@@ -1,0 +1,53 @@
+{
+  "groups": [
+    {
+      "$type": "device",
+      "id": "3f082cd3-f701-4c21-9a6a-ed115c28e211",
+      "name": "Removable media",
+      "query": {
+        "$type": "all",
+        "clauses": [{ "$type": "primaryId", "value": "removable_media_devices" }]
+      }
+    }
+  ],
+  "rules": [
+    {
+      "id": "772cef80-229f-48b4-bd17-a69130092981",
+      "name": "Duplicate entry IDs",
+      "entries": [
+        {
+          "$type": "removableMedia",
+          "id": "a7cee2f8-ce34-4b34-9cfe-4133f0361035",
+          "enforcement": { "$type": "deny" },
+          "access": ["write"]
+        },
+        {
+          "$type": "removableMedia",
+          "id": "A7CEE2F8-CE34-4B34-9CFE-4133F0361035",
+          "enforcement": { "$type": "auditDeny", "options": ["send_event"] },
+          "access": ["write"]
+        },
+        {
+          "$type": "removableMedia",
+          "enforcement": { "$type": "allow" },
+          "access": ["read"]
+        }
+      ]
+    },
+    {
+      "id": "772cef80-229f-48b4-bd17-a69130092982",
+      "name": "Reuse in a different rule",
+      "entries": [
+        {
+          "$type": "removableMedia",
+          "id": "a7cee2f8-ce34-4b34-9cfe-4133f0361035",
+          "enforcement": { "$type": "deny" },
+          "access": ["execute"]
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "global": { "defaultEnforcement": "allow" }
+  }
+}

@@ -1,0 +1,4 @@
+# Keep the pinned upstream schema and fixtures byte-for-byte.
+Schemas/device_control_policy_schema.json -text -whitespace
+Schemas/Microsoft.LICENSE -text -whitespace
+Tests/Fixtures/* -text -whitespace
