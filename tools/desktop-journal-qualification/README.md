@@ -79,8 +79,19 @@ and storage qualification remain operator responsibilities.
 
 Hosted checks compile the native binaries and exercise incorrect usage,
 relative-path rejection, and pre-open rejection of the runner's checkout
-directory. They exercise no successful fixture open or flush and provide
-no evidence about power-loss durability.
+directory. On macOS, a bounded smoke test checks for a non-root runner and
+trusted scratch storage on local APFS. It creates a private synthetic file,
+expects `F_FULLFSYNC` success, and compares the file's identity, size,
+modification and change times, and SHA-256 before and after the call. The
+workflow summary records API acceptance or the reason the runner could not
+safely exercise it. A failed probe or changed fingerprint fails the job.
+
+The Windows job reports a positive-smoke evidence gap because GitHub-hosted
+Windows runs as administrator with UAC disabled. Hosted acceptance covers
+only the runner configuration. Representative storage and independent
+power-loss evidence remain required by the [release gates](../../docs/release-gates.md).
+[GitHub-hosted runner privileges](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#administrative-privileges)
+
 [Microsoft FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers)
 [Apple fcntl](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html)
 
