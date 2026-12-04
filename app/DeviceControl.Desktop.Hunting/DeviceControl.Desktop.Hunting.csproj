@@ -5,6 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="DeviceControl.Desktop.UiFixtures" />
+    <ProjectReference Include="../DeviceControl.Desktop.FilePublication/DeviceControl.Desktop.FilePublication.csproj" />
     <PackageReference Include="Avalonia" Version="11.3.9" />
     <ProjectReference Include="../../core/dotnet/DeviceControl.Graph/DeviceControl.Graph.csproj" />
     <ProjectReference Include="../../core/dotnet/DeviceControl.Hunting/DeviceControl.Hunting.csproj" />

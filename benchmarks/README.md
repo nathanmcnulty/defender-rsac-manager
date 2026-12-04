@@ -18,12 +18,13 @@ export CARGO_TARGET_DIR="$PWD/out/rust"
 (cd tauri && npm ci && npm run check && npm run tauri -- build --no-bundle -- --locked)
 tauri_entry=$(python package.py tauri linux out/rust/release/tauri-desktop-benchmark out/tauri.zip)
 
-python run.py out/avalonia.zip "$avalonia_entry" out/results/linux-avalonia.json
-python run.py out/tauri.zip "$tauri_entry" out/results/linux-tauri.json
-python compare.py out/results
+source_sha=$(git rev-parse HEAD)
+python run.py out/avalonia.zip "$avalonia_entry" out/results/linux-avalonia.json --client avalonia --measurement-mode standard --source-sha "$source_sha"
+python run.py out/tauri.zip "$tauri_entry" out/results/linux-tauri.json --client tauri --measurement-mode standard --source-sha "$source_sha"
+python compare.py out/results --report-only --source-sha "$source_sha"
 ```
 
-Generate the fixture separately with `python fixture.py devices.tsv`. The package CLI prints the relative executable path. ZIPs contain all published Avalonia runtime files or the Tauri executable with embedded frontend, plus the identical TSV. On macOS both use an app bundle inside the ZIP. Tauri uses the runner's system webview. Sizes describe these unsigned benchmark distributions and exclude OS prerequisites such as WebView2 and WebKitGTK.
+Generate the fixture separately with `python fixture.py devices.tsv`. The package CLI prints the canonical ZIP entry. Linux uses `DesktopBenchmark` and `tauri-desktop-benchmark` at the ZIP root. Windows adds `.exe` to those names. macOS puts the Linux filenames under `Device Benchmark.app/Contents/MacOS/`. The runner requires the exact entry for the selected client and OS. ZIPs contain all published Avalonia runtime files or the Tauri executable with embedded frontend, plus the identical TSV. On macOS both use an app bundle inside the ZIP. Tauri uses the runner's system webview. Sizes describe these unsigned benchmark distributions and exclude OS prerequisites such as WebView2 and WebKitGTK.
 
 ## Measurement contract
 
@@ -35,11 +36,11 @@ Set `DESKTOP_BENCH_EVENTS` to an absolute path to enable automated Open → Impo
 - **Process-tree memory.** Sum of RSS for the app and observable descendants, sampled every 20 ms. Idle is the median from 400–1000 ms after ready. Workload peak is the highest sample from 1500 ms after ready through completion. Summed RSS can count shared pages more than once and excludes OS-managed processes outside the descendant tree, including detached WebKit services.
 - **Interaction.** Monotonic milliseconds for import, each individual filter edit, and page advance. Import includes the file read, parsing, first page construction, and render wait. Filters include both table computation and render wait.
 
-The runner writes a versioned JSON report containing packaged bytes, requested attempts, validated runs, and errors. Missing memory samples are JSON `null`. The GitHub workflow pairs both clients on each runner, publishes their reports even after a measurement failure, and lists unavailable metrics separately. Hosted timing varies with VM load. Desktop launch or rendering may be unavailable in a runner session, and this appears as a run failure.
+The runner writes a versioned JSON report containing the client, measured OS, measurement mode, source commit, SHA-256 of the ZIP it extracted, packaged bytes, requested attempts, validated runs, and errors. Missing memory samples are JSON `null`. GitHub Actions runs the synthetic benchmark tests on public and private repositories. Hosted measurement and report uploads require a private repository. There, the workflow pairs both clients on each runner and retains available results after a measurement failure. The comparison lists missing, partial, malformed, and legacy inputs alongside available measurements and exits with status 1 if any required input is incomplete or unattributed. A Linux-only local comparison therefore reports the Linux measurements and exits with status 1 for missing OS pairs. Legacy reports remain descriptive. Hosted timing varies with VM load. Desktop launch or rendering may be unavailable in a runner session, and this appears as a run failure.
 
 ## Focused measurements
 
-The hosted report uses `--report-only` for this historical comparator. See the [desktop framework decision](../docs/desktop-framework.md) for the selection of Avalonia. It keeps the original Linux Xvfb launch conditions and reports a separate pair of Linux results from `dbus-run-session -- xvfb-run` on the same runner. JSON records whether a session bus was configured, plus timestamps for entry into Rust main, Tauri setup, first frontend IPC, and benchmark readiness. The first three timestamps appear in the Tauri startup stage map. Compare the paired Linux environments before attributing the delay to a normal desktop session.
+The hosted report uses `--report-only` for this historical comparator. See the [desktop framework decision](../docs/desktop-framework.md) for the selection of Avalonia. It keeps the original Linux Xvfb launch conditions and reports a separate pair of Linux results from `dbus-run-session -- xvfb-run` on the same runner. The workflow declares `standard` for the regular launches and `isolated-dbus` for the Linux launches wrapped in `dbus-run-session`. The comparison checks the declared mode against the result slot. JSON also records whether a session bus address was present, plus timestamps for entry into Rust main, Tauri setup, first frontend IPC, and benchmark readiness. The first three timestamps appear in the Tauri startup stage map. Compare the paired Linux environments before attributing the delay to a normal desktop session.
 
 The harness stores the per-process RSS rows for the observed sample closest to the idle median and for the exact sampled workload peak. Each sample sums the root and recursive descendants visible to psutil. On Windows, RSS is the working set. On Linux and macOS, it is resident memory. Shared pages can contribute to multiple rows. The macOS reports separately list newly observed WebKit services outside the tree as unattributed candidates. Host services and private/shared partitioning differ across OSes, so memory totals are comparable within an OS under the same conditions.
 

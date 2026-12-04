@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static DeviceControl.Intune.Tests.FixtureTransport;
 using Xunit;
 
 namespace DeviceControl.Intune.Tests;
@@ -26,22 +27,33 @@ public sealed class OrchestrationTests : IDisposable
     };
 
     [Fact]
-    public async Task CloneBindsOnlySelectedSlotAndPreservesSourceAndProfileState()
+    public Task CloneBindsOnlySelectedSlotAndPreservesSourceAndProfileState() => VerifyCloneBinding(journal);
+
+    [LinuxX64Fact]
+    public Task NativeJournalRecordsCloneThatBindsOnlySelectedSlot() => VerifyCloneBinding(new FileOperationJournal(directory));
+
+    private async Task VerifyCloneBinding(IOperationJournal operationJournal)
     {
+        var service = new IntuneWriteOrchestrator(transport, transport, operationJournal);
         var source = transport.States[Group];
         var profile = transport.States[ProfileA];
         var other = transport.States[ProfileB];
-        var preview = await Service.PreviewAsync(Clone);
+        var preview = await service.PreviewAsync(Clone);
         Assert.Empty(transport.Writes);
         Assert.Equal(new SettingDiff("rule", "original", "desired"), Assert.Single(preview.Diff));
         Assert.Equal(profile, Assert.Single(preview.ImpactedResources));
         Assert.Equal(2, preview.ReferencingProfiles.Length);
+        Assert.False(preview.Clone!.Metadata.ContainsKey(ReferenceCount));
 
-        var result = await Service.ApplyAsync(preview, OperationId);
-        Assert.Equal(ApplyStatus.Verified, result.Status);
+        var result = await service.ApplyAsync(preview, OperationId);
+        var (status, detail, createdGroupId) = result;
+        Assert.Equal(new ApplyResult(status, detail, createdGroupId), result);
+        Assert.Equal(ApplyStatus.Verified, status);
         Assert.Equal(["create", "bind"], transport.Writes);
         Assert.Equal(profile.Version, transport.LastPrecondition);
-        Assert.Equal(source, transport.States[Group]);
+        var currentSource = transport.States[Group];
+        Assert.Equal(source.Metadata.SetItem(ReferenceCount, "1").ToArray(), currentSource.Metadata.ToArray());
+        Assert.Equal(source, currentSource with { Metadata = source.Metadata });
         Assert.Equal(other, transport.States[ProfileB]);
         var updated = transport.States[ProfileA];
         Assert.Equal(profile.ReusableReferences.SetItem("selected", result.CreatedGroupId!).ToArray(),
@@ -50,7 +62,11 @@ public sealed class OrchestrationTests : IDisposable
         var clone = transport.States[new(ResourceKind.WindowsReusableGroup, result.CreatedGroupId!)];
         Assert.Equal("keep", clone.Settings["untouched"]);
         Assert.Equal(source.ScopeTags, clone.ScopeTags);
-        Assert.Equal(source.Metadata, clone.Metadata);
+        Assert.Equal(source.Metadata.SetItem(ReferenceCount, "1").ToArray(), clone.Metadata.ToArray());
+        Assert.Equal(new(ReconciliationStatus.VerifiedClone, result.CreatedGroupId),
+            await service.ReconcileCloneAsync(Tenant, OperationId));
+        Assert.Equal(ApplyStatus.AlreadyRecorded, (await service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Equal(["create", "bind"], transport.Writes);
     }
 
     [Theory]
@@ -121,12 +137,52 @@ public sealed class OrchestrationTests : IDisposable
         Assert.Null(await journal.ReadAsync(OperationId, default));
     }
 
+    [Theory]
+    [InlineData("3", 2)]
+    [InlineData("2", 1)]
+    [InlineData("1", 2)]
+    [InlineData("0", 2)]
+    [InlineData("2", 0)]
+    [InlineData(null, 2)]
+    [InlineData("invalid", 2)]
+    [InlineData("2", -1)] // Two rows for the same consumer.
+    public async Task IncompleteConsumerEvidenceBlocksPreviewAndApply(string? declaredCount, int listedCount)
+    {
+        var clone = await Service.PreviewAsync(Clone);
+        var inPlace = await Service.PreviewAsync(GroupEdit);
+        var source = transport.States[Group];
+        transport.States[Group] = source with
+        {
+            Metadata = declaredCount is null ? source.Metadata.Remove(ReferenceCount)
+                : source.Metadata.SetItem(ReferenceCount, declaredCount)
+        };
+        transport.ProjectReferences = (_, profiles) =>
+            listedCount < 0 ? [profiles[0], profiles[0]] : profiles.Take(listedCount).ToArray();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Service.PreviewAsync(Clone));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Service.PreviewAsync(GroupEdit));
+        foreach (var preview in new[] { clone, inPlace })
+        {
+            if (listedCount < 0)
+                await Assert.ThrowsAsync<InvalidOperationException>(() => Service.ApplyAsync(preview, OperationId));
+            else
+                Assert.Equal(ApplyStatus.Drift, (await Service.ApplyAsync(preview, OperationId)).Status);
+        }
+        Assert.Empty(transport.Writes);
+        Assert.Null(await journal.ReadAsync(OperationId, default));
+    }
+
     [Fact]
     public async Task WritePreconditionRejectsRaceAfterReread()
     {
         var preview = await Service.PreviewAsync(GroupEdit);
         transport.BeforeWrite = () => transport.States[Group] = transport.States[Group] with { Version = "raced" };
-        Assert.Equal(ApplyStatus.Stopped, (await Service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Equal(new ApplyResult(ApplyStatus.Stopped,
+            "Could not verify settings update. Operation recorded for investigation.")
+        {
+            StopStage = ApplyStopStage.SettingsUpdate,
+            StopReason = ApplyStopReason.AdapterFailure
+        }, await Service.ApplyAsync(preview, OperationId));
         Assert.Equal("group-1", transport.LastPrecondition);
         Assert.Equal("original", transport.States[Group].Settings["rule"]);
     }
@@ -175,6 +231,118 @@ public sealed class OrchestrationTests : IDisposable
         Assert.Equal(["create", "bind"], transport.Writes);
     }
 
+    [Theory]
+    [InlineData(false, "count")]
+    [InlineData(false, "identity")]
+    [InlineData(false, "unexpected consumer")]
+    [InlineData(true, "count")]
+    [InlineData(true, "identity")]
+    [InlineData(true, "unexpected consumer")]
+    public async Task CloneStageRejectsCountAndIdentityDrift(bool afterBinding, string drift)
+    {
+        var key = new ResourceKey(ResourceKind.WindowsReusableGroup, $"clone-{OperationId:N}");
+        void IntroduceDrift()
+        {
+            var clone = transport.States[key];
+            switch (drift)
+            {
+                case "count":
+                    transport.States[key] = clone with { Metadata = clone.Metadata.SetItem(ReferenceCount, "2") };
+                    break;
+                case "identity":
+                    transport.States[key] = clone with { Key = Group };
+                    break;
+                case "unexpected consumer":
+                    var other = transport.States[ProfileB];
+                    transport.ProjectReferences = (id, profiles) => id == key.Id
+                        ? [other with { ReusableReferences = other.ReusableReferences.Add("extra", key.Id) }]
+                        : profiles;
+                    break;
+            }
+        }
+
+        if (afterBinding)
+            transport.AfterBinding = _ => IntroduceDrift();
+        else
+            transport.AfterCreate = IntroduceDrift;
+
+        var preview = await Service.PreviewAsync(Clone);
+        var result = await Service.ApplyAsync(preview, OperationId);
+        Assert.Equal(ApplyStatus.Stopped, result.Status);
+        Assert.Equal(key.Id, result.CreatedGroupId);
+        Assert.Equal(afterBinding ? ApplyStopStage.BoundCloneReadBack : ApplyStopStage.CloneReadBack, result.StopStage);
+        Assert.Equal(drift == "identity" ? ApplyStopReason.AdapterFailure : ApplyStopReason.ReadBackMismatch,
+            result.StopReason);
+        var stage = afterBinding ? "bound clone read-back" : "clone read-back";
+        var expectedDetail = drift == "identity" ? $"Could not verify {stage}. Operation recorded for investigation."
+            : $"{char.ToUpperInvariant(stage[0])}{stage[1..]} differed from the planned state.";
+        Assert.Equal(expectedDetail, result.Detail);
+        Assert.Equal(ApplyStatus.AlreadyRecorded, (await Service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Equal(ReconciliationStatus.Unresolved, (await Service.ReconcileCloneAsync(Tenant, OperationId)).Status);
+        Assert.Equal(afterBinding ? new[] { "create", "bind" } : ["create"], transport.Writes);
+    }
+
+    [Fact]
+    public async Task LostSourceConsumerEvidenceAfterCreateStopsBeforeBinding()
+    {
+        transport.AfterCreate = () => transport.ProjectReferences = (id, profiles) =>
+            id == Group.Id ? profiles.Take(1).ToArray() : profiles;
+        var preview = await Service.PreviewAsync(Clone);
+
+        var result = await Service.ApplyAsync(preview, OperationId);
+        Assert.Equal(ApplyStatus.Stopped, result.Status);
+        Assert.Equal(ApplyStopStage.PreBindingDriftCheck, result.StopStage);
+        Assert.Equal(ApplyStopReason.DriftDetected, result.StopReason);
+        Assert.Equal(ApplyStatus.AlreadyRecorded, (await Service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Equal("create", Assert.Single(transport.Writes));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SourceDriftDuringBindingStopsVerification(bool tenantDrift)
+    {
+        transport.AfterBinding = _ =>
+        {
+            var source = transport.States[Group];
+            transport.States[Group] = tenantDrift
+                ? source with { Tenant = new("other-tenant") }
+                : source with { Settings = source.Settings.SetItem("rule", "unexpected") };
+        };
+
+        var preview = await Service.PreviewAsync(Clone);
+        var result = await Service.ApplyAsync(preview, OperationId);
+        Assert.Equal(ApplyStatus.Stopped, result.Status);
+        Assert.Equal(result.CreatedGroupId, transport.States[ProfileA].ReusableReferences["selected"]);
+        Assert.Equal(ApplyStatus.AlreadyRecorded, (await Service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Equal(["create", "bind"], transport.Writes);
+    }
+
+    [Theory]
+    [InlineData(false, "1")]
+    [InlineData(true, "2")]
+    public async Task BindVerifiesExpectedSourceConsumerCount(bool keepsAnotherSlot, string expectedCount)
+    {
+        if (keepsAnotherSlot)
+        {
+            var profile = transport.States[ProfileA];
+            transport.States[ProfileA] = profile with
+            {
+                ReusableReferences = profile.ReusableReferences.SetItem("other", Group.Id)
+            };
+        }
+        transport.AfterBinding = _ =>
+        {
+            var current = transport.States[Group];
+            transport.States[Group] = current with { Version = "group-2" };
+        };
+
+        var result = await Service.ApplyAsync(await Service.PreviewAsync(Clone), OperationId);
+        Assert.Equal(ApplyStatus.Verified, result.Status);
+        Assert.Equal(expectedCount, transport.States[Group].Metadata[ReferenceCount]);
+        Assert.Equal(["create", "bind"], transport.Writes);
+    }
+
     [Fact]
     public async Task CancellationAfterCreateDispatchStopsAndAllowsReadOnlyReconciliation()
     {
@@ -182,10 +350,45 @@ public sealed class OrchestrationTests : IDisposable
         transport.AfterCreate = cancellation.Cancel;
         var preview = await Service.PreviewAsync(Clone);
 
-        Assert.Equal(ApplyStatus.Stopped, (await Service.ApplyAsync(preview, OperationId, cancellation.Token)).Status);
+        Assert.Equal(new ApplyResult(ApplyStatus.Stopped,
+            "Could not verify clone creation. Operation recorded for investigation.")
+        {
+            StopStage = ApplyStopStage.CloneCreation,
+            StopReason = ApplyStopReason.CallerCancellation
+        }, await Service.ApplyAsync(preview, OperationId, cancellation.Token));
         Assert.Equal(ApplyStatus.AlreadyRecorded, (await Service.ApplyAsync(preview, OperationId)).Status);
         Assert.Equal(ReconciliationStatus.VerifiedClone, (await Service.ReconcileCloneAsync(Tenant, OperationId)).Status);
         Assert.Equal("create", Assert.Single(transport.Writes));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancellationAfterBindingPreservesKnownClone(bool callerCancelled)
+    {
+        using var caller = new CancellationTokenSource();
+        using var adapter = new CancellationTokenSource();
+        transport.AfterBinding = _ =>
+        {
+            if (callerCancelled)
+                caller.Cancel();
+            else
+            {
+                adapter.Cancel();
+                adapter.Token.ThrowIfCancellationRequested();
+            }
+        };
+        var preview = await Service.PreviewAsync(Clone);
+
+        var result = await Service.ApplyAsync(preview, OperationId, caller.Token);
+        Assert.Equal(ApplyStatus.Stopped, result.Status);
+        Assert.Equal(callerCancelled ? ApplyStopStage.ProfileReadBack : ApplyStopStage.ProfileReferenceUpdate,
+            result.StopStage);
+        Assert.Equal(callerCancelled ? ApplyStopReason.CallerCancellation : ApplyStopReason.AdapterFailure,
+            result.StopReason);
+        Assert.Equal($"clone-{OperationId:N}", result.CreatedGroupId);
+        Assert.Equal(ApplyStatus.AlreadyRecorded, (await Service.ApplyAsync(preview, OperationId)).Status);
+        Assert.Equal(["create", "bind"], transport.Writes);
     }
 
     [Fact]
@@ -210,7 +413,11 @@ public sealed class OrchestrationTests : IDisposable
     {
         transport.CorruptReadBack = true;
         var request = new ChangeRequest(Tenant, Mac, WriteMode.InPlace, [new("payload", "new synthetic payload")]);
-        Assert.Equal(ApplyStatus.Stopped, (await Service.ApplyAsync(await Service.PreviewAsync(request), OperationId)).Status);
+        Assert.Equal(new ApplyResult(ApplyStatus.Stopped, "Settings read-back differed from the planned state.")
+        {
+            StopStage = ApplyStopStage.SettingsReadBack,
+            StopReason = ApplyStopReason.ReadBackMismatch
+        }, await Service.ApplyAsync(await Service.PreviewAsync(request), OperationId));
         Assert.Equal("update:MacCustomConfig", Assert.Single(transport.Writes));
     }
 
@@ -296,6 +503,48 @@ public sealed class OrchestrationTests : IDisposable
         var preview = await service.PreviewAsync(Clone);
         Assert.Equal(ApplyStatus.AlreadyRecorded, (await service.ApplyAsync(preview, OperationId)).Status);
         Assert.Empty(transport.Writes);
+    }
+
+    [Fact]
+    public async Task JournalReadsExistingCloneSnapshot()
+    {
+        Directory.CreateDirectory(directory);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "journal-clone.json"),
+            Path.Combine(directory, $"{OperationId:N}.json"));
+
+        var snapshot = Assert.IsType<OperationSnapshot>(
+            await new FileOperationJournal(directory).ReadAsync(OperationId, default));
+        Assert.Equal(OperationId, snapshot.OperationId);
+        var request = snapshot.Request;
+        Assert.Equal(new ChangeRequest(Tenant, Group, WriteMode.CloneForProfile, request.Edits,
+            "profile-a", "selected", "isolated"), request);
+        Assert.Equal(new SettingEdit[] { new("Rule", "desired"), new("obsolete", null) }, request.Edits);
+
+        var before = snapshot.Before;
+        Assert.Equal((Tenant, Group, "source", "group-1"), (before.Tenant, before.Key, before.Name, before.Version));
+        Assert.Equal(new[] { "Rule", "obsolete", "rule" }, before.Settings.Keys);
+        Assert.Equal(new[] { "original", "remove", "keep" }, before.Settings.Values);
+        Assert.False(before.Settings.ContainsKey("RULE"));
+        Assert.Empty(before.Assignments);
+        Assert.Equal(new[] { "Tag", "tag" }, before.ScopeTags);
+        Assert.Empty(before.ReusableReferences);
+        Assert.Equal(new KeyValuePair<string, string>(ReferenceCount, "1"), Assert.Single(before.Metadata));
+
+        var profile = Assert.Single(snapshot.ReferencingProfiles);
+        Assert.Equal((Tenant, ProfileA, "profile", "profile-1"), (profile.Tenant, profile.Key, profile.Name, profile.Version));
+        Assert.Equal(new KeyValuePair<string, string>("audit", "enabled"), Assert.Single(profile.Settings));
+        Assert.Equal(new KeyValuePair<string, string>("assignment-a", "included"), Assert.Single(profile.Assignments));
+        Assert.Equal("profile-tag", Assert.Single(profile.ScopeTags));
+        Assert.Equal(new[] { "other", "selected" }, profile.ReusableReferences.Keys);
+        Assert.Equal(new[] { "other-group", "source-group" }, profile.ReusableReferences.Values);
+        Assert.Equal(new KeyValuePair<string, string>("platform", "windows"), Assert.Single(profile.Metadata));
+
+        var planned = Assert.IsType<CloneSpec>(snapshot.PlannedClone);
+        Assert.Equal("isolated", planned.Name);
+        Assert.Equal(new[] { "Rule", "rule" }, planned.Settings.Keys);
+        Assert.Equal(new[] { "desired", "keep" }, planned.Settings.Values);
+        Assert.Equal(new[] { "Tag", "tag" }, planned.ScopeTags);
+        Assert.Empty(planned.Metadata);
     }
 
     [LinuxX64Fact]

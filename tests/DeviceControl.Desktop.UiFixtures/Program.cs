@@ -5,6 +5,9 @@ using Avalonia.Input;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
@@ -51,7 +54,20 @@ internal sealed class FixtureApp : Application
         """;
 
     [STAThread]
-    public static int Main(string[] args) => AppBuilder.Configure<FixtureApp>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+    public static int Main(string[] args)
+    {
+        if (args is ["--policy-export"])
+        {
+            ExercisePolicyExportArtifactRetention();
+            return 0;
+        }
+        if (args is ["--hunting-csv-publication"])
+        {
+            ExerciseHuntingCsvPublication().GetAwaiter().GetResult();
+            return 0;
+        }
+        return AppBuilder.Configure<FixtureApp>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+    }
 
     public override void Initialize() => Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
 
@@ -59,17 +75,56 @@ internal sealed class FixtureApp : Application
     {
         var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
         var pickers = new ScriptedPicker();
-        var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move), pickers.OpenIntune, pickers.OpenPolicy);
+        var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move, pickers.MoveBackup),
+            pickers.OpenIntune, pickers.OpenPolicy, pickers.NewProjectPath);
         desktop.MainWindow = window;
         window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
         {
-            var root = Directory.CreateTempSubdirectory("device-control-ui-fixtures-").FullName;
+            var root = CreateFixtureDirectory("device-control-ui-fixtures-");
             var exitCode = 0;
             try
             {
-                await Exercise(desktop, window, pickers, root);
-                await ExerciseGroupsCsvRoundTrip(desktop, window, pickers, root);
-                await ExercisePolicyImport(window, pickers, root);
+                switch (desktop.Args?.FirstOrDefault())
+                {
+                    case "--policy-selection":
+                        await ExercisePolicySelection(desktop, window, pickers, root);
+                        break;
+                    case "--first-run":
+                        await ExerciseFirstRun(desktop, window, pickers, root);
+                        break;
+                    case "--project-create":
+                        await ExerciseProjectCreate(desktop, window, pickers, root);
+                        break;
+                    case "--project-close":
+                        await ExerciseClose(desktop, window, root, closeWindow: false);
+                        break;
+                    case "--window-close":
+                        await ExerciseClose(desktop, window, root, closeWindow: true);
+                        break;
+                    case "--group-editor":
+                        await ExerciseGroupEditor(desktop, window, root, group: true);
+                        break;
+                    case "--device-editor":
+                        await ExerciseGroupEditor(desktop, window, root, group: false);
+                        break;
+                    default:
+                        ExercisePolicyExportArtifactRetention();
+                        await ExerciseHuntingCsvPublication();
+                        await ExerciseKeyboardWorkflow(desktop, window, root);
+                        await ExerciseFirstRun(desktop, window, pickers, root);
+                        await Exercise(desktop, window, pickers, root);
+                        await ExerciseGroupsCsvRoundTrip(desktop, window, pickers, root);
+                        await ExercisePolicyImport(window, pickers, root);
+                        await ExercisePolicySelection(desktop, window, pickers, root);
+                        await ExerciseProjectOpen(desktop, window, pickers, root);
+                        await ExerciseProjectCreate(desktop, window, pickers, root);
+                        await ExerciseOfflineDenyDrafts(root, desktop, window);
+                        await ExerciseClose(desktop, window, root, closeWindow: false);
+                        await ExerciseClose(desktop, window, root, closeWindow: true);
+                        await ExerciseGroupEditor(desktop, window, root, group: true);
+                        await ExerciseGroupEditor(desktop, window, root, group: false);
+                        break;
+                }
             }
             catch (Exception error)
             {
@@ -83,6 +138,381 @@ internal sealed class FixtureApp : Application
             }
         });
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static async Task ExerciseOfflineDenyDrafts(string root,
+        IClassicDesktopStyleApplicationLifetime desktop, Window owner)
+    {
+        var session = new ProjectSession();
+        var path = Path.Combine(root, "deny-drafts.dcproject");
+        session.Create(path, "Offline deny drafts");
+        var policies = new OfflinePolicies(session);
+        var result = await HuntingQueries.Fixtures().RunAsync(HuntingPresets.PolicyImpact, CancellationToken.None);
+        var deny = result.Rows.Single(row => row.Value("RemovableStoragePolicyVerdict") == "Deny");
+        var ruleName = deny.Value("RemovableStoragePolicy");
+        foreach (var (name, type, mask, canSave) in new[]
+        {
+            ("padded Deny", " Deny ", "18", true),
+            ("high-bit Write", "Deny", "2147483666", true),
+            ("high-bit Read only", " Deny ", "2147483657", false)
+        })
+        {
+            var rules = WindowsRules.Replace("Synthetic Windows rule", ruleName)
+                .Replace("<Type>Deny</Type>", $"<Type>{type}</Type>")
+                .Replace("<AccessMask>18</AccessMask>", $"<AccessMask>{mask}</AccessMask>");
+            var policy = policies.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, name, WindowsGroups, rules);
+            Require(OfflinePolicies.Read(policy).Report.CanExport, $"{name}: Windows format validation failed.");
+            var target = policies.Targets(Platform.Windows).SingleOrDefault(item => item.Target.PolicyId == policy.Id.ToString());
+            Require(target is not null, $"{name}: valid Deny rule was missing from offline targets.");
+            var review = DenyDraftPreview.Create(result, deny.RowNumber, target!.Target, target.Rules.Single(), DeniedOperation.Write);
+            var draft = review.Confirm(true);
+
+            if (canSave)
+                policies.SaveDraft(draft, Platform.Windows);
+            else
+            {
+                var rejected = false;
+                try
+                {
+                    policies.SaveDraft(draft, Platform.Windows);
+                }
+                catch (InvalidOperationException error) when (error.Message == "The selected rule has no deny entry for the reviewed operation.")
+                {
+                    rejected = true;
+                }
+                Require(rejected, $"{name}: saved a Write draft without a Write deny bit.");
+            }
+            Require(session.RequireProject().DenyDrafts.Any(item => item.PolicyId == policy.Id) == canSave,
+                $"{name}: unexpected stored draft state.");
+        }
+
+        session.Save();
+        Require(new ProjectStore(path).Load().Project.DenyDrafts.Length == 2, "The two confirmed Write drafts did not persist.");
+        var reopened = new MainWindow(pickOpenPath: () => Task.FromResult<string?>(path));
+        reopened.Show(owner);
+        try
+        {
+            Click(reopened, "_Open project");
+            await WaitFor(() => Status(reopened, "Opened deny-drafts.dcproject"));
+            reopened.SelectPlatform(Platform.Windows);
+            reopened.SelectView(1);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Click(reopened, "View reviewed drafts");
+            Window? dialog = null;
+            await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate =>
+                candidate.Owner == reopened && candidate.Title == "Local reviewed drafts"))?.FocusManager?.GetFocusedElement()
+                is Button { Content: "Close" });
+            var draftsDialog = dialog ?? throw new InvalidOperationException("The reviewed drafts dialog did not open.");
+            var list = draftsDialog.GetVisualDescendants().OfType<ListBox>()
+                .Single(control => AutomationProperties.GetName(control) == "Reviewed local drafts");
+            Require(list.ItemCount == 1 &&
+                list.ItemTemplate?.Build(list.Items[0]) is TextBlock { TextWrapping: Avalonia.Media.TextWrapping.Wrap } text &&
+                text.Text?.Contains("rows without comparable identifiers") == true,
+                "The reopened policy draft did not expose its full wrapped details.");
+            Click(draftsDialog, "Close");
+            await WaitFor(() => !draftsDialog.IsVisible);
+        }
+        finally { reopened.Close(); }
+        var mixedRules = new XElement("PolicyRules",
+            Rule(1, "First eligible", " Deny "), Rule(2, "Allow only", "Allow"),
+            Rule(3, " ", "Deny"), Rule(4, "Second eligible", "Allow", "Deny"));
+        var mixed = policies.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Mixed rules", WindowsGroups, mixedRules.ToString());
+        var invalid = policies.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Invalid rules", WindowsGroups,
+            new XElement("PolicyRules", Rule(5, "Eligible looking", "Deny"), Rule(6, "Invalid sibling", "Unknown")).ToString());
+        var allowOnly = policies.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Allow only", WindowsGroups,
+            new XElement("PolicyRules", Rule(7, "Allow only", "Allow")).ToString());
+        var targets = policies.Targets(Platform.Windows);
+        Require(targets.Select(target => target.Target.PolicyId).SequenceEqual(session.RequireProject().Policies
+            .Where(policy => policy != invalid && policy != allowOnly).Select(policy => policy.Id.ToString())),
+            "Draft target enumeration changed project policy order or included an invalid or allow-only policy.");
+        Require(targets.Single(target => target.Target.PolicyId == mixed.Id.ToString()).Rules.SequenceEqual(
+            new[] { new AffectedDenyRule(RuleId(1), "First eligible"), new AffectedDenyRule(RuleId(4), "Second eligible") }),
+            "Draft target enumeration changed rule order, IDs, names, or eligibility.");
+        Require(policies.Targets(Platform.MacOS).Count == 0 && policies.Targets(null).Count == 0,
+            "Windows draft targets leaked into another platform.");
+        Console.WriteLine("UI_FIXTURE_OK OfflineDenyDrafts");
+
+        static string RuleId(int id) => $"{{{id:x8}-3333-4333-8333-333333333333}}";
+
+        static XElement Rule(int id, string name, params string[] entryTypes) => new("PolicyRule",
+            new XAttribute("Id", RuleId(id)), new XElement("Name", name),
+            entryTypes.Select((type, index) => new XElement("Entry",
+                new XAttribute("Id", $"{{{id * 10 + index:x8}-4444-4444-8444-444444444444}}"),
+                new XElement("Type", type), new XElement("Options", 0), new XElement("AccessMask", 18))));
+    }
+
+    private static string CreateFixtureDirectory(string prefix)
+    {
+        var directory = Directory.CreateTempSubdirectory(prefix).FullName;
+        // The publisher reports resolved paths. The system temp directory may be an alias on macOS.
+        return Path.GetDirectoryName(ExportDestinationPath.Resolve(Path.Combine(directory, "fixture")))!;
+    }
+
+    private static string FindStage(string root, string prefix) =>
+        OperatingSystem.IsWindows()
+            ? Directory.EnumerateFiles(root, prefix + "*.tmp").Single()
+            : Path.Combine(Directory.EnumerateDirectories(root, prefix + "*").Single(), "stage.tmp");
+
+    private static IOException ExpectExportFailure(Action action)
+    {
+        try { action(); }
+        catch (IOException error) { return error; }
+        throw new InvalidOperationException("Expected publication to fail.");
+    }
+
+    private static void ExerciseExportMoveRaces(string mode, string exportText,
+        Func<string, Action<string, string>?, Func<string, string, ExportFilePin>?,
+            Action<string, string>?, string?> export)
+    {
+        var root = CreateFixtureDirectory("device-control-export-races-");
+        byte[] unexpected = [0xFF, 0x00, 0x49];
+        byte[] original = [0x01, 0xFE, 0x02];
+        var expected = new UTF8Encoding(false).GetBytes(exportText);
+        try
+        {
+            string NewDestination(string name, bool exists = true)
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+                var file = Path.Combine(directory, "export");
+                if (exists)
+                    File.WriteAllBytes(file, original);
+                return file;
+            }
+
+            var path = NewDestination("vacant", exists: false);
+            Require(export(path, null, null, null) is null && File.ReadAllBytes(path).SequenceEqual(expected),
+                "Vacant export changed UTF-8 encoding or reported a backup.");
+            path = NewDestination("overwrite");
+            var retained = export(path, null, null, null);
+            Require(retained is not null && File.ReadAllBytes(retained).SequenceEqual(original) &&
+                File.ReadAllBytes(path).SequenceEqual(expected), "Replacement changed UTF-8 encoding or lost the original.");
+
+            path = NewDestination("stage-swap");
+            var stagedCopy = path + ".staged-copy";
+            string? stagePath = null;
+            var error = ExpectExportFailure(() => export(path, (source, target) =>
+            {
+                stagePath = source;
+                if (!OperatingSystem.IsWindows())
+                    Require(File.GetUnixFileMode(Path.GetDirectoryName(source)!) ==
+                        (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute),
+                        "Staging directory permissions were not owner-only.");
+                File.Move(source, stagedCopy);
+                File.WriteAllBytes(source, unexpected);
+                ExportFileMove.ToVacantPath(source, target);
+            }, null, null));
+            Require(error.Message.Contains("Could not verify the file moved") && error.Message.Contains(stagePath!) &&
+                error.Message.Contains(path) && error.Message.Contains("Original retained at") &&
+                File.ReadAllBytes(path).SequenceEqual(unexpected) && File.ReadAllBytes(stagedCopy).SequenceEqual(expected),
+                "A late stage swap was accepted, lost bytes, or gave inaccurate recovery information.");
+
+            path = NewDestination("backup-arrival-swap");
+            string? backupPath = null;
+            error = ExpectExportFailure(() => export(path, (_, _) =>
+                throw new InvalidOperationException("Publication ran after an unverified backup move."),
+                (source, backup) =>
+                {
+                    backupPath = backup;
+                    var moved = ExportFileMove.ToBackup(source, backup);
+                    File.Move(backup, path + ".original");
+                    File.WriteAllBytes(backup, unexpected);
+                    return moved;
+                }, null));
+            Require(!File.Exists(path) && error.Message.Contains(backupPath!) &&
+                !error.Message.Contains("Original retained at") &&
+                File.ReadAllBytes(backupPath!).SequenceEqual(unexpected) &&
+                File.ReadAllBytes(path + ".original").SequenceEqual(original),
+                "An unverified backup arrival was restored or misreported.");
+
+            foreach (var scenario in new[] { "pre-restore", "during-restore", "after-restore", "blocked" })
+            {
+                path = NewDestination(scenario);
+                backupPath = null;
+                var saved = path + ".original";
+                var restoreAttempted = false;
+                error = ExpectExportFailure(() => export(path, (_, _) =>
+                {
+                    if (scenario == "pre-restore")
+                    {
+                        File.Move(backupPath!, saved);
+                        File.WriteAllBytes(backupPath!, unexpected);
+                    }
+                    if (scenario == "blocked")
+                        File.WriteAllBytes(path, unexpected);
+                    throw new IOException("Injected publication failure.");
+                }, (source, backup) =>
+                {
+                    backupPath = backup;
+                    return ExportFileMove.ToBackup(source, backup);
+                }, (backup, target) =>
+                {
+                    restoreAttempted = true;
+                    if (scenario == "during-restore")
+                    {
+                        File.Move(backup, saved);
+                        File.WriteAllBytes(backup, unexpected);
+                    }
+                    ExportFileMove.ToVacantPath(backup, target);
+                    if (scenario == "after-restore")
+                    {
+                        File.Move(target, saved);
+                        File.WriteAllBytes(target, unexpected);
+                    }
+                }));
+                Require(error.Message.Contains("Injected publication failure") && error.Message.Contains(path) &&
+                    error.Message.Contains(backupPath!), "Recovery omitted the failure or inspection paths.");
+                if (scenario == "pre-restore")
+                {
+                    Require(!restoreAttempted && !File.Exists(path) &&
+                        error.Message.Contains("Backup ownership could not be verified") &&
+                        File.ReadAllBytes(backupPath!).SequenceEqual(unexpected), "Rollback moved a substituted backup.");
+                }
+                else
+                {
+                    Require(restoreAttempted && File.ReadAllBytes(path).SequenceEqual(unexpected),
+                        "Rollback lost unexpected destination bytes.");
+                }
+
+                if (scenario == "blocked")
+                    Require(error.Message.Contains("Original retained at") && File.ReadAllBytes(backupPath!).SequenceEqual(original),
+                        "Blocked restoration failed to report the observed original backup.");
+                else
+                    Require(!error.Message.Contains("Original retained at") && File.ReadAllBytes(saved).SequenceEqual(original),
+                        "Rollback lost or misreported the displaced original.");
+
+                if (scenario is "during-restore" or "after-restore")
+                    Require(error.Message.Contains("Could not verify the file moved") && !File.Exists(backupPath),
+                        "Rollback accepted a substituted arrival or reported the old backup location.");
+            }
+
+            if (OperatingSystem.IsLinux() && Directory.Exists("/proc/self/fd"))
+                ExerciseExportPins(mode, NewDestination("pins"), export);
+
+            Console.WriteLine($"UI_FIXTURE_OK {mode}MoveRacesAndUtf8");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static void ExerciseExportPins(string mode, string path,
+        Func<string, Action<string, string>?, Func<string, string, ExportFilePin>?,
+            Action<string, string>?, string?> export)
+    {
+        // Observe the kernel's open descriptors, including unlinked files. This
+        // catches premature close without relying on the filesystem to reuse IDs.
+        static int OpenCount(string file) => Directory.EnumerateFiles("/proc/self/fd")
+            .Count(fd => new FileInfo(fd).LinkTarget == file);
+
+        var original = Path.Combine(Path.GetDirectoryName(path)!, "selected-original");
+        var displaced = Path.Combine(Path.GetDirectoryName(path)!, "displaced-file");
+        string? staged = null;
+        string? backup = null;
+        var error = ExpectExportFailure(() => export(path, (source, _) =>
+        {
+            throw new InvalidOperationException($"Publication ran after backing up a changed original: '{source}'.");
+        }, (source, target) =>
+        {
+            backup = target;
+            Require(OpenCount(source) == 1, "The selected original was not pinned before backup.");
+            staged = FindStage(Path.GetDirectoryName(path)!,
+                mode == "PolicyExport" ? ".device-control-export-" : ".device-control-csv-");
+            Require(OpenCount(staged) == 1, "The staged file was not pinned after its writer closed.");
+            File.Move(source, original);
+            File.Delete(original);
+            File.WriteAllText(source, "displaced bytes");
+            var pin = ExportFileMove.ToBackup(source, target);
+            Require(OpenCount(original + " (deleted)") == 1 && OpenCount(target) == 1,
+                "Backup lost the original or displaced-file pin.");
+            return pin;
+        }, (source, target) =>
+        {
+            Require(OpenCount(source) == 1 && OpenCount(original + " (deleted)") == 1,
+                "A pin closed before rollback.");
+            ExportFileMove.ToVacantPath(source, target);
+            Require(OpenCount(target) == 1, "The displaced file was not pinned after restoration.");
+            File.Move(target, displaced);
+            File.Delete(displaced);
+            File.WriteAllText(target, "restore replacement");
+            Require(OpenCount(displaced + " (deleted)") == 1, "The displaced file was not pinned after unlink.");
+        }));
+        Require(error.Message.Contains("Could not verify the file moved") &&
+            error.Message.Contains(backup!) && File.ReadAllText(path) == "restore replacement",
+            "Restoration accepted or removed the replacement.");
+        Require(staged is not null && OpenCount(staged) == 0 && OpenCount(original + " (deleted)") == 0 &&
+            OpenCount(displaced + " (deleted)") == 0, "Export leaked a pin after failed restoration.");
+
+        var published = path + ".published";
+        error = ExpectExportFailure(() => export(published, (source, target) =>
+        {
+            staged = source;
+            Require(OpenCount(source) == 1, "The staged file was not pinned before publication.");
+            ExportFileMove.ToVacantPath(source, target);
+            Require(OpenCount(target) == 1, "The staged file was not pinned after publication.");
+            File.Delete(target);
+            File.WriteAllText(target, "publication replacement");
+            Require(OpenCount(target + " (deleted)") == 1, "The staged file was not pinned after unlink.");
+        }, null, null));
+        Require(error.Message.Contains("Could not verify the file moved") &&
+            File.ReadAllText(published) == "publication replacement" && OpenCount(published + " (deleted)") == 0,
+            "Publication accepted or removed the replacement, or leaked its staging pin.");
+        Console.WriteLine($"UI_FIXTURE_OK {mode}PinnedMoveIdentity");
+    }
+
+    private static void ExercisePolicyExportArtifactRetention()
+    {
+        const string exportText = "<Policy>café 雪</Policy>";
+        ExerciseExportMoveRaces("PolicyExport", exportText, (path, publish, backup, restore) =>
+        {
+            using var destination = PolicyExport.Destination.Capture(path, exportText);
+            return new PolicyExport(publish, backup, restore).Publish([destination]).SingleOrDefault();
+        });
+        var root = CreateFixtureDirectory("device-control-policy-export-");
+        try
+        {
+            var destination = Path.Combine(root, "Policy.xml");
+            var preserved = Path.Combine(root, "PreservedOriginal.xml");
+            var replacement = new byte[] { 0xFF, 0x00, 0x49 };
+            File.WriteAllText(destination, "original");
+            var export = new PolicyExport(publish: (stage, path) =>
+            {
+                var backup = Directory.EnumerateFiles(root, ".device-control-export-*.bak").Single();
+                File.Move(backup, preserved);
+                File.WriteAllBytes(backup, replacement);
+                ExportFileMove.ToVacantPath(stage, path);
+            });
+            using var selected = PolicyExport.Destination.Capture(destination, "exported");
+            var backupError = ExpectExportFailure(() => export.Publish([selected]));
+            var retained = Directory.EnumerateFiles(root, ".device-control-export-*.bak").Single();
+            Require(File.ReadAllText(destination) == "exported" && File.ReadAllText(preserved) == "original" &&
+                File.ReadAllBytes(retained).SequenceEqual(replacement) &&
+                backupError.Message.Contains(retained) && !backupError.Message.Contains("Original retained at"),
+                "A replaced backup was removed or reported as the original.");
+
+            var vacant = Path.Combine(root, "Vacant.xml");
+            var movedStage = Path.Combine(root, "MovedStage.xml");
+            export = new PolicyExport(publish: (stage, _) =>
+            {
+                File.Move(stage, movedStage);
+                File.WriteAllBytes(stage, replacement);
+                throw new IOException("Injected publication failure after staging path replacement.");
+            });
+            try
+            {
+                using var vacantDestination = PolicyExport.Destination.Capture(vacant, "staged");
+                export.Publish([vacantDestination]);
+                throw new InvalidOperationException("Expected the injected publication failure.");
+            }
+            catch (IOException error)
+            {
+                var stage = FindStage(root, ".device-control-export-");
+                Require(error.Message.Contains("Injected publication failure") &&
+                    error.Message.Contains($"Staging path left untouched: '{stage}'.") &&
+                    File.ReadAllBytes(stage).SequenceEqual(replacement) &&
+                    File.ReadAllText(movedStage) == "staged" && !File.Exists(vacant),
+                    "Failed export changed a replacement at the staging path or failed to report it.");
+            }
+            Console.WriteLine("UI_FIXTURE_OK PolicyExportArtifactRetention");
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     private static async Task Exercise(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window, ScriptedPicker pickers, string root)
@@ -103,10 +533,20 @@ internal sealed class FixtureApp : Application
         Require(initialBytes.SequenceEqual(File.ReadAllBytes(projectPath)), "Opening legacy project wrote it.");
         Console.WriteLine("UI_FIXTURE_OK LegacyOpen");
 
+        window.SelectPlatform(Platform.Windows);
+        window.SelectView(1);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        var importFormat = window.ActiveView!.GetVisualDescendants().OfType<ComboBox>()
+            .Single(control => AutomationProperties.GetName(control) == "Policy import format");
+        Require(importFormat.ItemTemplate?.Build(PolicyFileFormat.WindowsXmlPair) is
+            TextBlock { Text: "Windows XML (Groups and PolicyRules)" } &&
+            Status(window, "Choose an import format, then select Import policy."),
+            "The empty policy view did not explain the Windows XML import.");
         var workflows = new OfflinePolicies(window.Session);
         workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Synthetic Windows", WindowsGroups, WindowsRules);
         var profile = MacMobileConfig.Create(MacPolicy.Import(MacJson), "example.synthetic.ui", "Synthetic macOS");
         workflows.Import(Platform.MacOS, PolicyFileFormat.MacMobileConfig, "Synthetic macOS", profile.Export(), null);
+        window.RefreshContext();
 
         var windowsReferences = $"{FirstWindowsId}, {SecondWindowsId}";
         await EditReferences(Platform.Windows, windowsReferences);
@@ -127,8 +567,23 @@ internal sealed class FixtureApp : Application
         File.WriteAllText(groups, "original groups");
         File.WriteAllText(rules, "original rules");
 
-        await Export("Policy export canceled.", groups, null);
+        pickers.ExportPickerTitles.Clear();
+        await Export("Policy export canceled. No files were written.", groups, null);
+        Require(pickers.ExportPickerTitles.SequenceEqual(["Export Groups.xml (1 of 2)", "Export PolicyRules.xml (2 of 2)"]),
+            "The policy pickers did not identify both steps of a paired export.");
         Originals();
+        pickers.Destinations = new([groups, rules]);
+        Click(window, "Export files");
+        await WaitFor(() => ReplacementConfirmation()?.FocusManager?.GetFocusedElement() is Button { Content: "Cancel" });
+        var confirmation = ReplacementConfirmation()!;
+        Require(Status(confirmation, "Existing files will be moved to backup paths.") &&
+            Status(confirmation, groups) && Status(confirmation, rules),
+            "Policy replacement did not explain the affected paths and focus Cancel.");
+        Click(confirmation, "Cancel");
+        await WaitFor(() => Status(window, "Policy export canceled. No files were written."));
+        Originals();
+        Require(!Backups().Any(), "Declining consent created policy export backups.");
+        Console.WriteLine("UI_FIXTURE_OK PolicyExportReplacementConsent");
         await Export("Choose distinct destinations", groups, groups);
         Originals();
         await Export("Choose distinct destinations", groups, At("GROUPS.XML"));
@@ -169,6 +624,67 @@ internal sealed class FixtureApp : Application
         }
         Console.WriteLine("UI_FIXTURE_OK FilesystemIdentity");
 
+        var vacantGroups = At("VacantGroups.xml");
+        var vacantRules = At("VacantRules.xml");
+        var pendingRulesExport = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.Destinations = new([vacantGroups]);
+        pickers.PendingSave = pendingRulesExport.Task;
+        Click(window, "Export files");
+        await WaitFor(() => pickers.PendingSave is null);
+        File.WriteAllBytes(vacantGroups, ScriptedPicker.ThirdPartyBytes);
+        pendingRulesExport.SetResult(vacantRules);
+        await WaitFor(() => Status(window, "Export destination changed after selection") ||
+            Status(window, "Local policy files exported."));
+        Require(Status(window, "Export destination changed after selection") &&
+            File.ReadAllBytes(vacantGroups).SequenceEqual(ScriptedPicker.ThirdPartyBytes) &&
+            !File.Exists(vacantRules), "An occupant introduced during the rules picker changed the export outcome.");
+        Console.WriteLine("UI_FIXTURE_OK OccupantIntroducedDuringRulesPicker");
+
+        // Change the second destination after its final revalidation, during the backup move.
+        var displacedRules = At("DisplacedRules.xml");
+        byte[] recoveryOccupant = [0xFF, 0x00, 0x49];
+        foreach (var blockRestore in new[] { false, true })
+        {
+            var publicationAttempts = pickers.PublicationAttempts;
+            pickers.BackupMove = (source, backup) =>
+            {
+                if (source == rules)
+                {
+                    File.Move(rules, displacedRules);
+                    File.WriteAllBytes(rules, ScriptedPicker.ThirdPartyBytes);
+                }
+                var moved = ExportFileMove.ToBackup(source, backup);
+                if (source == rules && blockRestore)
+                    File.WriteAllBytes(rules, recoveryOccupant);
+                return moved;
+            };
+            await Export(blockRestore ? "Recovery path for the unverified backup" : "The file moved during backup was restored",
+                groups, rules);
+            Require(Status(window, "Export destination changed during backup") &&
+                pickers.PublicationAttempts == publicationAttempts &&
+                File.ReadAllText(groups) == "original groups" && File.ReadAllText(displacedRules) == "original rules" &&
+                Status(window, "Staging path left untouched"),
+                "A changed backup source allowed publication, lost an original, or failed to report staged output.");
+            var unexpectedFile = rules;
+            if (blockRestore)
+            {
+                unexpectedFile = Backups().Single();
+                Require(Status(window, "Rollback failed") && Status(window, Path.GetFileName(unexpectedFile)) &&
+                    !Status(window, "Original retained at") && File.ReadAllBytes(rules).SequenceEqual(recoveryOccupant),
+                    "Blocked recovery overwrote its occupant or misreported the unverified backup.");
+            }
+            else
+            {
+                Require(!Backups().Any(), "Restoring the unexpected file left a backup.");
+            }
+            Require(File.ReadAllBytes(unexpectedFile).SequenceEqual(ScriptedPicker.ThirdPartyBytes),
+                "Recovery lost bytes from the unexpected file.");
+            File.Delete(unexpectedFile);
+            File.Move(displacedRules, rules, overwrite: blockRestore);
+        }
+        pickers.BackupMove = null;
+        Console.WriteLine("UI_FIXTURE_OK BackupMoveRaceRecovery");
+
         pickers.FailName = Path.GetFileName(groups);
         await Export("Injected publication failure", groups, rules);
         Originals();
@@ -183,11 +699,15 @@ internal sealed class FixtureApp : Application
         RecoverGroups(Backups().Single());
         Console.WriteLine("UI_FIXTURE_OK PairPartialPublication");
 
-        pickers.RemoveFirstOutput = true;
+        var displacedGroups = At($"DisplacedGroups-{Guid.NewGuid():N}.xml");
+        pickers.FirstOutputMoveDestination = displacedGroups;
         await Export("Injected second publication failure", groups, rules);
         Originals();
         Require(!Backups().Any(), "Restoring two empty destinations left a backup.");
-        pickers.RemoveFirstOutput = false;
+        Require(pickers.FirstPublicationObserved && pickers.DisplacedFirstOutputBytes is { } publishedBytes &&
+            File.ReadAllBytes(displacedGroups).SequenceEqual(publishedBytes),
+            "Rollback changed the displaced first publication.");
+        pickers.FirstOutputMoveDestination = null;
         Console.WriteLine("UI_FIXTURE_OK VacantDestinationRollback");
 
         pickers.ReplaceFirstOutput = true;
@@ -215,6 +735,11 @@ internal sealed class FixtureApp : Application
         Console.WriteLine("UI_FIXTURE_OK RollbackFailureReported");
 
         await Export("Local policy files exported.", groups, rules);
+        var successfulBackups = Backups().ToArray();
+        Require(successfulBackups.Length == 2 &&
+            successfulBackups.All(path => Status(window, $"Previous file moved to backup path '{path}'.")) &&
+            successfulBackups.Select(File.ReadAllText).Order().SequenceEqual(new[] { "original groups", "original rules" }),
+            "Successful replacement failed to preserve or report both previous files.");
         var windowsIds = XDocument.Load(rules).Descendants("IncludedIdList").Single().Elements("GroupId").Select(id => id.Value);
         Require(windowsIds.SequenceEqual(new[] { SecondWindowsId, FirstWindowsId }) &&
             XDocument.Load(groups).Descendants("Group").Count() == 2, "Windows references did not survive native XML export.");
@@ -246,11 +771,27 @@ internal sealed class FixtureApp : Application
         window.SelectView(1);
         window.SelectPlatform(Platform.MacOS);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-        var beforePreview = window.Session.RequireProject();
-        var savedBeforePreview = File.ReadAllBytes(projectPath);
+        const string intuneContextChanged = "Project or platform changed. Open the Intune preview again.";
         const string macPath = "/v1.0/deviceManagement/deviceConfigurations/mac-fixture";
         var originalXml = "\uFEFF<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
             profile.Export().Replace("<plist", "<!-- Preserve this fixture comment -->\r\n<plist", StringComparison.Ordinal);
+        var utf16Input = At("Utf16Source.mobileconfig");
+        File.WriteAllText(utf16Input, originalXml[1..].Replace("utf-8", "utf-16", StringComparison.Ordinal), Encoding.Unicode);
+        var formatPicker = window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => box.Items.Contains(PolicyFileFormat.MacMobileConfig));
+        formatPicker.SelectedItem = PolicyFileFormat.MacMobileConfig;
+        pickers.PolicySelection = _ => Task.FromResult<string?>(utf16Input);
+        Click(window, "Import policy");
+        await WaitFor(() => Status(window, "Policy imported into the local project."));
+        var utf16Export = At("Utf16Export.mobileconfig");
+        await Export("Local policy files exported.", utf16Export);
+        var exportedPlist = XDocument.Load(utf16Export);
+        Require(exportedPlist.Declaration?.Encoding == "utf-8" && exportedPlist.Root?.Name == "plist" &&
+            exportedPlist.Nodes().OfType<XComment>().Single().Value.Contains("Preserve this fixture comment"),
+            "UTF-16 policy picker import did not export a valid UTF-8 profile.");
+        Console.WriteLine("UI_FIXTURE_OK Utf16PolicyPickerExport");
+
+        var beforePreview = window.Session.RequireProject();
         var originalBytes = Encoding.UTF8.GetBytes(originalXml);
         var macFixture = JsonNode.Parse($$"""
             {
@@ -272,10 +813,26 @@ internal sealed class FixtureApp : Application
             PreviewText(macPreview).Contains("Unknown (not supplied)"), "macOS provenance or target metadata was missing.");
         Click(macPreview, "Close preview");
         Require(ReferenceEquals(beforePreview, window.Session.Current), "Closing preview modified the project.");
-        macPreview = await OpenIntune(macFixture);
+        var pendingFixture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.IntunePickerGate = pendingFixture.Task;
+        var opening = OpenIntune(macFixture);
+        var savedGroup = window.Session.AddGroup(Platform.MacOS, "Edit during Intune picker");
+        window.RefreshContext();
+        Click(window, "_Save");
+        Require(!window.Session.IsDirty, "The edit during the Intune picker did not save.");
+        var savedBeforePreview = File.ReadAllBytes(projectPath);
+        pendingFixture.SetResult();
+        macPreview = await opening;
+        pickers.IntunePickerGate = Task.CompletedTask;
+        var unsavedGroup = window.Session.AddGroup(Platform.MacOS, "Edit during Intune confirmation");
         Click(macPreview, "Confirm local macOS import");
-        await WaitFor(() => Status(window, "macOS policy imported into the local project."));
+        await WaitFor(() => Status(window, "macOS policy imported into the local project.") ||
+            Status(window, intuneContextChanged));
+        Require(Status(window, "macOS policy imported into the local project."),
+            "The Intune confirmation rejected an edit in the same project session.");
         var imported = window.Session.RequireProject().Policies.Single(policy => policy.Name == "Intune Mac fixture");
+        Require(window.Session.RequireProject().Groups.Contains(savedGroup) &&
+            window.Session.RequireProject().Groups.Contains(unsavedGroup), "Intune import lost a same-session edit.");
         Require(imported.Primary == originalXml && window.Session.IsDirty &&
             savedBeforePreview.SequenceEqual(File.ReadAllBytes(projectPath)), "macOS import changed the source or saved implicitly.");
         Click(window, "_Save");
@@ -305,7 +862,8 @@ internal sealed class FixtureApp : Application
               "confirmedTemplateId": "fixture-template",
               "responses": {
                 "{{profilePath}}": { "id": "windows-fixture", "platforms": "windows10", "settingCount": 0,
-                  "templateReference": { "templateId": "fixture-template" }, "roleScopeTagIds": ["scope-fixture"] },
+                  "templateReference": { "templateId": "earlier-template", "templateId": "fixture-template" },
+                  "roleScopeTagIds": ["scope-fixture"] },
                 "{{profilePath}}/settings": { "value": [] },
                 "{{profilePath}}/assignments": { "value": [
                   { "id": "assignment-2", "target": { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
@@ -327,6 +885,15 @@ internal sealed class FixtureApp : Application
             PreviewText(nativePreview).Contains("allDevicesAssignmentTarget"), "Windows profile target snapshot was incomplete.");
         RequirePreviewOnly(nativePreview);
 
+        foreach (var duplicate in new[]
+        {
+            "\"version\": 2", "\"kind\": \"wrong-kind\"", $"\"tenantId\": \"{SecondId}\"",
+            "\"resourceId\": \"wrong-resource\"", "\"confirmedTemplateId\": \"wrong-template\"",
+            "\"responses\": {}", """ "tenant\u0049d": null """,
+            "\"extension\": 0, \"extension\": 1"
+        })
+            await RejectDuplicate(windowsFixture, duplicate);
+
         windowsFixture["kind"] = "windowsReusableGroup";
         windowsFixture["resourceId"] = "group-fixture";
         windowsFixture["confirmedDefinitionId"] = "fixture-definition";
@@ -338,20 +905,78 @@ internal sealed class FixtureApp : Application
         Require(ReferenceEquals(beforePreview, window.Session.Current) && !window.Session.IsDirty,
             "Windows preview modified the project.");
 
+        await RejectDuplicate(windowsFixture, "\"confirmedDefinitionId\": \"wrong-definition\"");
+
         windowsFixture["confirmedDefinitionId"] = "sensitive-mismatched-definition";
         pickers.IntuneFixture = windowsFixture.ToJsonString();
         Click(window, "Preview Intune fixture (offline)");
         await WaitFor(() => Status(window, "Intune preview or import failed."));
         Require(!Status(window, "sensitive-mismatched-definition") && ReferenceEquals(beforePreview, window.Session.Current),
             "Rejected fixture exposed source data or modified the project.");
+
+        window.SelectPlatform(Platform.MacOS);
+        pendingFixture = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.IntunePickerGate = pendingFixture.Task;
+        pickers.IntuneFixture = macFixture.ToJsonString();
+        Click(window, "Preview Intune fixture (offline)");
+        window.SelectPlatform(Platform.Windows);
+        pendingFixture.SetResult();
+        pickers.IntunePickerGate = Task.CompletedTask;
+        await WaitFor(() => Status(window, intuneContextChanged) || IntuneDialog() is not null);
+        Require(IntuneDialog() is null && ReferenceEquals(beforePreview, window.Session.Current),
+            "The Intune picker accepted a stale platform.");
+
+        var copyPath = At("intune-copy.dcproject");
+        File.Copy(projectPath, copyPath);
+        window.SelectPlatform(Platform.MacOS);
+        macPreview = await OpenIntune(macFixture);
+        // Simulate switching projects while the modal confirmation is pending.
+        window.Session.Open(copyPath);
+        var copy = window.Session.RequireProject();
+        Require(copy.Id == beforePreview.Id, "The Intune project copy must share the original project ID.");
+        window.RefreshContext();
+        Click(macPreview, "Confirm local macOS import");
+        await WaitFor(() => !macPreview.IsVisible && window.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, "Preview Intune fixture (offline)")).IsEnabled);
+        Require(Status(window, intuneContextChanged) && ReferenceEquals(copy, window.Session.Current) &&
+            !window.Session.IsDirty && savedBytes.SequenceEqual(File.ReadAllBytes(copyPath)),
+            "The Intune confirmation accepted a copy with the same project ID.");
+
+        Click(window, "_Close project");
+        await WaitFor(() => Status(window, "Project closed."));
+        macPreview = await OpenIntune(macFixture);
+        Require(Status(macPreview, "Open a local project to enable macOS import."), "Missing project-free preview guidance.");
+        RequirePreviewOnly(macPreview);
+        Require(window.Session.Current is null, "Intune preview opened a project.");
+        pickers.OpenPath = projectPath;
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, "Project format 2"));
         Console.WriteLine("UI_FIXTURE_OK OfflineIntunePreview");
+
+        Window? IntuneDialog() => desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Intune import preview");
+
+        async Task RejectDuplicate(JsonNode fixture, string duplicate)
+        {
+            const string previewTitle = "Intune import preview";
+            const string error = "Intune preview or import failed. Check the fixture format, active platform, and policy validation.";
+            window.Report("Checking offline Intune fixture.");
+            pickers.IntuneFixture = "{" + duplicate + "," + fixture.ToJsonString()[1..];
+            Click(window, "Preview Intune fixture (offline)");
+            await WaitFor(() => Status(window, error) || desktop.Windows.Any(candidate => candidate.Title == previewTitle));
+            Require(window.StatusText == error && desktop.Windows.All(candidate => candidate.Title != previewTitle) &&
+                ReferenceEquals(beforePreview, window.Session.Current) && !window.Session.IsDirty,
+                $"Expected fixed UI error for duplicate fixture metadata ({duplicate}).");
+        }
 
         async Task<Window> OpenIntune(JsonNode fixture)
         {
+            var previousStatus = window.StatusText;
             pickers.IntuneFixture = fixture.ToJsonString();
             Click(window, "Preview Intune fixture (offline)");
             Window? dialog = null;
-            await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Intune import preview")) is not null);
+            await WaitFor(() => (dialog = IntuneDialog()) is not null ||
+                (window.StatusText != previousStatus && Status(window, intuneContextChanged)));
+            Require(dialog is not null, "The Intune picker rejected an edit and Save in the same project session.");
             return dialog!;
         }
 
@@ -359,8 +984,9 @@ internal sealed class FixtureApp : Application
 
         static void RequirePreviewOnly(Window dialog)
         {
-            Require(dialog.GetVisualDescendants().OfType<Button>().All(button => !Equals(button.Content, "Confirm local macOS import")),
-                "Windows preview offered import.");
+            Require(dialog.GetVisualDescendants().OfType<TextBox>().Single().IsReadOnly &&
+                dialog.GetVisualDescendants().OfType<Button>().All(button => !Equals(button.Content, "Confirm local macOS import")),
+                "A preview-only fixture allowed editing or import.");
             Click(dialog, "Close preview");
         }
 
@@ -389,8 +1015,27 @@ internal sealed class FixtureApp : Application
         {
             pickers.Destinations = new(paths);
             Click(window, "Export files");
-            await WaitFor(() => pickers.Destinations.Count == 0 && Status(window, expected));
+            try
+            {
+                await WaitFor(() => ReplacementConfirmation() is not null ||
+                    (pickers.Destinations.Count == 0 && Status(window, expected)));
+                if (ReplacementConfirmation() is { } confirmation)
+                {
+                    var button = confirmation.GetVisualDescendants().OfType<Button>()
+                        .Single(control => control.Content is "Replace file" or "Replace files");
+                    Click(confirmation, (string)button.Content!);
+                    await WaitFor(() => Status(window, expected));
+                }
+            }
+            catch (TimeoutException error)
+            {
+                throw new InvalidOperationException(
+                    $"Expected export status '{expected}'. Actual status: '{window.StatusText}'.", error);
+            }
         }
+
+        Window? ReplacementConfirmation() => desktop.Windows.SingleOrDefault(candidate =>
+            candidate.IsVisible && candidate.Title == "Replace existing policy files?");
 
         IEnumerable<string> Backups() => Directory.EnumerateFiles(root, ".device-control-export-*.bak");
 
@@ -533,6 +1178,551 @@ internal sealed class FixtureApp : Application
                 originalBytes.SequenceEqual(File.ReadAllBytes(path)), "A discarded import changed the project.");
     }
 
+    private static async Task ExercisePolicySelection(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
+        ScriptedPicker pickers, string root)
+    {
+        const string readOnlyReason = "Read-only. The selected item has no editable fields.";
+        const string nameField = "Name";
+        const string refsField = "Included group IDs (comma or newline separated)";
+        var path = Path.Combine(root, "policy-selection.dcproject");
+        var setup = new ProjectSession();
+        setup.Create(path, "Policy editor selections");
+        var workflows = new OfflinePolicies(setup);
+        var groups = WindowsGroups.Replace("<Name>First", """<Name source="preserve">First""");
+        var rules = WindowsRules.Replace("<Name>Synthetic Windows rule", """<Name source="preserve">Synthetic Windows rule""");
+        var valid = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Editable policy", groups, rules);
+
+        var invalidRules = XElement.Parse(rules);
+        var firstRule = invalidRules.Element("PolicyRule")!;
+        firstRule.Element("Entry")!.SetElementValue("Type", "Unknown");
+        firstRule.Element("Entry")!.SetElementValue("Options", "invalid");
+        firstRule.Element("Entry")!.SetElementValue("AccessMask", "0");
+        var secondRule = new XElement(firstRule);
+        secondRule.SetAttributeValue("Id", "{55555555-5555-4555-8555-555555555555}");
+        secondRule.Element("Entry")!.SetAttributeValue("Id", "{66666666-6666-4666-8666-666666666666}");
+        invalidRules.Add(secondRule);
+        var invalid = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Invalid policy", groups, invalidRules.ToString());
+        setup.Save();
+
+        pickers.OpenPath = path;
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, $"Opened {Path.GetFileName(path)}"));
+        window.SelectPlatform(Platform.Windows);
+        window.SelectView(1);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        var view = window.ActiveView!;
+        var chooser = view.GetVisualDescendants().OfType<ComboBox>()
+            .Single(control => control.Items.Cast<object>().Any(item => item.ToString() == valid.Name));
+        var items = view.GetVisualDescendants().OfType<ListBox>().Single();
+        var edit = view.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Edit selected item"));
+        var reason = view.GetVisualDescendants().OfType<TextBlock>().Single(block => block.Text == readOnlyReason);
+        var diagnostics = view.GetVisualDescendants().OfType<TextBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Policy diagnostics");
+
+        SelectPolicy(valid);
+        Require(!edit.IsEnabled && !reason.IsVisible && !diagnostics.IsVisible, "The empty selection was not reset.");
+        SelectItem("Group · First · ");
+        Require(!edit.IsEnabled && reason.IsVisible && AutomationProperties.GetHelpText(edit) == readOnlyReason,
+            "The attributed group name did not expose a read-only reason.");
+        Require(view.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text?.Contains("""<Name source="preserve">First""") == true),
+            "The attributed group name was missing from the item details.");
+
+        SelectItem("Group · Second · ");
+        var dialog = await OpenEdit();
+        Require(dialog.GetVisualDescendants().OfType<TextBox>().Single().Watermark == nameField,
+            "The plain group name was not editable.");
+        Click(dialog, "Cancel");
+
+        SelectItem("Rule · Synthetic Windows rule · ");
+        dialog = await OpenEdit();
+        var fields = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
+        Require(fields.Length == 2 && fields.All(field => field.Watermark != nameField),
+            "The attributed rule name was offered for editing or its group reference fields were missing.");
+        fields.Single(field => field.Watermark == refsField).Text = SecondWindowsId;
+        Click(dialog, "Apply");
+        await WaitFor(() => Status(window, "Policy item updated in the local project."));
+        var changedRule = XElement.Parse(window.Session.RequireProject().Policies.Single(policy => policy.Id == valid.Id).Secondary!)
+            .Element("PolicyRule")!;
+        Require((string?)changedRule.Element("Name")?.Attribute("source") == "preserve" &&
+            changedRule.Element("Name")!.Value == "Synthetic Windows rule" &&
+            changedRule.Element("IncludedIdList")?.Element("GroupId")?.Value == SecondWindowsId,
+            "Editing a rule reference did not preserve the attributed name or save the reference.");
+
+        SelectPolicy(invalid);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        var expected = OfflinePolicies.Read(invalid).Report.Diagnostics;
+        Require(expected.Count == 6 && expected.Select(issue => issue.Message).Distinct().Count() == 3 &&
+            expected.Select(issue => issue.Location).Distinct().Count() == 2,
+            "The diagnostics fixture did not produce repeated messages at different locations.");
+        var diagnosticPeer = ControlAutomationPeer.CreatePeerForElement(diagnostics);
+        Require(diagnostics.IsVisible && diagnostics.Focus() && diagnosticPeer is IValueProvider { IsReadOnly: true, Value: { } accessibleDiagnostics } &&
+            accessibleDiagnostics.Split(Environment.NewLine).SequenceEqual(expected.Select(issue => $"{issue.Location} · {issue.Message}")),
+            "Policy diagnostics were unavailable to keyboard or automation, reordered, truncated, or missing locations.");
+        SelectPolicy(valid);
+        Require(!diagnostics.IsVisible && string.IsNullOrEmpty(diagnostics.Text) && !reason.IsVisible,
+            "Changing policy did not clear previous diagnostics or the read-only reason.");
+        Click(window, "_Save");
+        await WaitFor(() => Status(window, $"Saved {Path.GetFileName(path)}"));
+        Console.WriteLine("UI_FIXTURE_OK PolicySelection");
+
+        void SelectPolicy(ProjectPolicy policy) =>
+            chooser.SelectedItem = chooser.Items.Cast<object>().Single(item => item.ToString() == policy.Name);
+
+        void SelectItem(string prefix) =>
+            items.SelectedItem = items.Items.Cast<object>().Single(item => item.ToString()!.StartsWith(prefix, StringComparison.Ordinal));
+
+        async Task<Window> OpenEdit()
+        {
+            Require(edit.IsEnabled && !reason.IsVisible && string.IsNullOrEmpty(AutomationProperties.GetHelpText(edit)),
+                "An editable selection retained the read-only state.");
+            Click(window, "Edit selected item");
+            Window? opened = null;
+            await WaitFor(() => (opened = desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Edit policy item")) is not null);
+            return opened!;
+        }
+    }
+
+    private static async Task ExerciseProjectOpen(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
+        ScriptedPicker pickers, string root)
+    {
+        var source = Path.Combine(root, "open-source.dcproject");
+        var target = Path.Combine(root, "open-target.dcproject");
+        new ProjectStore(source).Create(Project.Create("Open source"));
+        new ProjectStore(target).Create(Project.Create("Open target"));
+        pickers.OpenPath = source;
+        Click(window, "_Open project");
+        await WaitFor(() => window.Session.Path == source);
+
+        var pending = pickers.HoldNextOpen();
+        Click(window, "_Open project");
+        window.Session.AddGroup(Platform.Windows, "Edit during picker");
+        window.RefreshContext();
+        var edited = window.Session.RequireProject();
+        pending.SetResult(target);
+        await WaitFor(() => Confirmation() is not null || window.Session.Path == target);
+        Require(Confirmation() is not null, "Project open silently discarded an edit made during the picker.");
+        Click(Confirmation()!, "Cancel");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Require(ReferenceEquals(edited, window.Session.Current) && window.Session.IsDirty,
+            "Canceling discard did not retain the intervening edit.");
+
+        pending = await StartDirtyOpen();
+        pending.SetResult(null);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Require(Confirmation() is null && ReferenceEquals(edited, window.Session.Current) &&
+            window.Session.IsDirty, "Canceling the picker did not retain the existing edit.");
+
+        pending = await StartDirtyOpen();
+        window.Session.AddGroup(Platform.Windows, "Edit after discard approval");
+        window.RefreshContext();
+        pending.SetResult(target);
+        await WaitFor(() => Confirmation() is not null || window.Session.Path == target);
+        Require(Confirmation() is not null, "Discard approval carried over to a later edit.");
+        Click(Confirmation()!, "Cancel");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        pending = await StartDirtyOpen();
+        pending.SetResult(target);
+        await WaitFor(() => Confirmation() is not null || window.Session.Path == target);
+        Require(Confirmation() is null && window.Session.Path == target,
+            "Unchanged edits prompted for discard twice.");
+
+        pending = pickers.HoldNextOpen();
+        Click(window, "_Open project");
+        Click(window, "_Close project");
+        pickers.OpenPath = target;
+        Click(window, "_Open project");
+        await WaitFor(() => window.Session.Path == target);
+        var reopened = window.Session.Current;
+        pending.SetResult(source);
+        await WaitFor(() => Status(window, "Project changed. Start the open again.") || window.Session.Path == source);
+        Require(ReferenceEquals(reopened, window.Session.Current),
+            "A pending picker replaced a reopened project session.");
+        Console.WriteLine("UI_FIXTURE_OK ProjectOpenContext");
+
+        Window? Confirmation() => desktop.Windows.SingleOrDefault(dialog => dialog.Title == "Unsaved project");
+
+        async Task<TaskCompletionSource<string?>> StartDirtyOpen()
+        {
+            var selection = pickers.HoldNextOpen();
+            Click(window, "_Open project");
+            Click(Confirmation()!, "Discard changes");
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            return selection;
+        }
+    }
+
+    private static async Task ExerciseFirstRun(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
+        ScriptedPicker pickers, string root)
+    {
+        var path = Path.Combine(root, "first-run.dcproject");
+        var pickerRequests = 0;
+        pickers.NewProjectSelection = () =>
+        {
+            pickerRequests++;
+            return Task.FromResult<string?>(path);
+        };
+        Require(Status(window, "Select New project to start or Open project to continue.") &&
+            !Action("_Add group").IsEnabled && !Action("_Add device").IsEnabled, "The first screen does not guide project setup.");
+
+        Require(!Action("_Close project").IsEnabled, "Close project was enabled with no open project.");
+        Click(window, "_New project");
+        var dialog = Dialog("New local project");
+        var name = dialog.GetVisualDescendants().OfType<TextBox>().Single();
+        var saveLocation = dialog.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, "Choose save location"));
+        Require(name.IsFocused && AutomationProperties.GetName(name) == "Project name" && saveLocation.IsDefault,
+            "The project name field has no initial focus or the dialog has no default action.");
+        name.Text = "   ";
+        saveLocation.Focus();
+        Click(dialog, "Choose save location");
+        Require(dialog.IsVisible && pickerRequests == 0 && name.IsFocused &&
+            VisibleText(dialog, "Enter a project name.") &&
+            AutomationProperties.GetHelpText(name) == "Enter a project name.",
+            "A blank name closed the dialog, requested a picker, or failed to show inline recovery.");
+        name.Text = "First workspace";
+        await WaitFor(() => !VisibleText(dialog, "Enter a project name."));
+        Click(dialog, "Choose save location");
+        await WaitFor(() => window.Session.Path == path);
+        Require(pickerRequests == 1 && window.ActivePlatform is null && !Action("_Add group").IsEnabled &&
+            Action("_Add device").IsEnabled && Status(window, "Choose Windows or macOS in Active platform") &&
+            Status(window, "Created first-run.dcproject."), "Creating a project did not guide explicit platform selection.");
+
+        window.SelectPlatform(Platform.Windows);
+        Require(Status(window, "No groups for Windows yet.") && Status(window, "The shared inventory is empty.") &&
+            !Action("Import _CSV").IsEnabled, "Empty groups or inventory has no actionable guidance.");
+        var groupSearch = Search("Search groups");
+        groupSearch.Text = "some other group";
+        await Idle();
+        Require(Status(window, "No groups for Windows yet.") && !VisibleText(window, "No groups match your search."),
+            "A search in empty groups displayed a no-match state.");
+        Click(window, "_Add group");
+        dialog = Dialog("Add group");
+        dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "First group";
+        Click(dialog, "Add group");
+        await WaitFor(() => Status(window, "Added “First group”."));
+        var groups = List("Groups on the active platform");
+        Require(string.IsNullOrEmpty(groupSearch.Text) && groups.SelectedItem is PeripheralGroup { Name: "First group" } &&
+            Action("Import _CSV").IsEnabled && Action("_Save").IsEnabled &&
+            Status(window, "Select Add device or Import CSV."), "An active filter hid the new group or its next action.");
+
+        var deviceSearch = Search("Search name, VID:PID, or serial");
+        deviceSearch.Text = "nonexistent";
+        await Idle();
+        Require(Status(window, "The shared inventory is empty.") && !VisibleText(window, "No devices match your search."),
+            "A search in empty inventory displayed a no-match state.");
+        deviceSearch.Clear();
+        Click(window, "_Add device");
+        dialog = Dialog("Add inventory device");
+        var deviceFields = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
+        deviceFields[0].Text = "First device";
+        deviceFields[1].Text = "1234";
+        deviceFields[2].Text = "5678";
+        Click(dialog, "Apply");
+        await WaitFor(() => Action("Add to group").IsEnabled);
+
+        groupSearch.Text = "nonexistent";
+        deviceSearch.Text = "nonexistent";
+        await WaitFor(() => Status(window, "No groups match your search.") && Status(window, "No devices match your search."));
+        groupSearch.Clear();
+        deviceSearch.Clear();
+        await WaitFor(() => Status(window, "Select a group to manage its devices or import a CSV.") &&
+            Status(window, "Select a device to view its group memberships."));
+        Require(!Action("Add to group").IsEnabled && !Action("Import _CSV").IsEnabled,
+            "Group or membership actions were enabled without a selection.");
+        groups.SelectedIndex = 0;
+        Require(Status(window, "Select a device to add it to or remove it from the selected group."),
+            "The selected group did not guide device selection.");
+        List("Shared inventory").SelectedIndex = 0;
+        Click(window, "Add to group");
+        Require(Status(window, "Memberships · First group (Windows)"), "The selected device did not show its new membership.");
+
+        Click(window, "_Save");
+        await WaitFor(() => !window.Session.IsDirty && Status(window, "Saved first-run.dcproject"));
+        Require(new ProjectStore(path).Load().Project.Groups.Single().MemberIds.Length == 1,
+            "The group and its device membership were not saved.");
+        var status = window.GetVisualDescendants().OfType<SelectableTextBlock>().Single(block => block.Text == window.StatusText);
+        status.SelectAll();
+        Require(status.CanCopy && status.SelectedText == window.StatusText &&
+            AutomationProperties.GetLiveSetting(status) == AutomationLiveSetting.Polite,
+            "The project status is not available to copy or announce.");
+        Click(window, "_Close project");
+        Require(Status(window, "Select New project to start or Open project to continue."), "Closing lost the project guidance.");
+        window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Active platform").SelectedIndex = -1;
+        Console.WriteLine("UI_FIXTURE_OK FirstRunGroups");
+
+        Window Dialog(string title) => desktop.Windows.Single(dialog => dialog.Owner == window && dialog.Title == title);
+        Button Action(string label) => window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, label));
+        TextBox Search(string label) => window.GetVisualDescendants().OfType<TextBox>()
+            .Single(box => AutomationProperties.GetName(box) == label);
+        ListBox List(string label) => window.GetVisualDescendants().OfType<ListBox>()
+            .Single(list => AutomationProperties.GetName(list) == label);
+        static bool VisibleText(Window owner, string text) => owner.GetVisualDescendants().OfType<TextBlock>()
+            .Any(block => block.IsEffectivelyVisible && Equals(block.Text, text));
+    }
+
+    private static async Task ExerciseProjectCreate(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
+        ScriptedPicker pickers, string root)
+    {
+        var source = Path.Combine(root, "create-source.dcproject");
+        var target = Path.Combine(root, "create-target.dcproject");
+        new ProjectStore(source).Create(Project.Create("Create source"));
+        pickers.OpenPath = source;
+        Click(window, "_Open project");
+        await WaitFor(() => window.Session.Path == source);
+
+        var pending = await StartNew();
+        var edited = Edit("Edit while the save picker is pending");
+        pending.SetResult(target);
+        await ExpectFreshDiscard();
+        Click(Confirmation()!, "Cancel");
+        await Idle();
+        RequireRetained(edited, "Declining discard lost an intervening edit or created the file.");
+
+        pending = await StartNew(approveDiscard: true);
+        var laterEdit = Edit("Edit after initial discard approval");
+        pending.SetResult(target);
+        await ExpectFreshDiscard();
+        Click(Confirmation()!, "Cancel");
+        await Idle();
+        RequireRetained(laterEdit, "Declining fresh discard lost a later edit or created the file.");
+
+        pending = await StartNew(approveDiscard: true);
+        pending.SetResult(null);
+        await Idle();
+        RequireRetained(laterEdit, "Canceling the picker lost existing edits.");
+
+        pending = await StartNew(approveDiscard: true);
+        Click(window, "_Save");
+        await WaitFor(() => !window.Session.IsDirty && Status(window, "Saved create-source.dcproject"));
+        Require(new ProjectStore(source).Load().Project.Groups.Length == 2, "Save lost edits during New.");
+        var saved = window.Session.Current;
+        var savedBytes = File.ReadAllBytes(source);
+        pending.SetResult(source);
+        await WaitFor(() => window.StatusText?.StartsWith("Saved ", StringComparison.Ordinal) == false);
+        Require(ReferenceEquals(saved, window.Session.Current) && window.Session.Path == source &&
+            !window.Session.IsDirty && savedBytes.SequenceEqual(File.ReadAllBytes(source)) && !File.Exists(target),
+            "A failed create changed the saved session.");
+
+        pending = await StartNew();
+        Click(window, "_Close project");
+        Click(window, "_Open project");
+        await WaitFor(() => window.Session.Path == source);
+        var reopened = window.Session.Current;
+        pending.SetResult(target);
+        await WaitFor(() => Status(window, "Project changed. Start the new project again.") || File.Exists(target));
+        Require(ReferenceEquals(reopened, window.Session.Current) && NoDestination(),
+            "A stale picker created a file or replaced a reopened project session.");
+
+        pending = await StartNew();
+        Edit("Edit approved after the picker");
+        pending.SetResult(target);
+        await ExpectFreshDiscard();
+        Click(Confirmation()!, "Discard changes");
+        await WaitFor(() => Status(window, "Created create-target.dcproject"));
+        Require(window.Session.Path == target && !window.Session.IsDirty &&
+            new ProjectStore(target).Load().Project.Name == "New fixture project",
+            "Confirming fresh discard did not create the requested project.");
+
+        var original = Edit("Edit before New");
+        Click(window, "_New project");
+        Click(Confirmation()!, "Cancel");
+        await Idle();
+        Require(ReferenceEquals(original, window.Session.Current) && NameDialog() is null,
+            "Declining the initial discard opened the name dialog or replaced the project.");
+
+        Click(window, "_New project");
+        Click(Confirmation()!, "Discard changes");
+        await WaitFor(() => NameDialog() is not null);
+        Click(NameDialog()!, "Cancel");
+        await Idle();
+        Require(ReferenceEquals(original, window.Session.Current) && window.Session.IsDirty,
+            "Canceling the name dialog lost the approved edits.");
+
+        var ordinary = Path.Combine(root, "create-ordinary.dcproject");
+        pending = await StartNew(approveDiscard: true);
+        pending.SetResult(ordinary);
+        await WaitFor(() => Confirmation() is not null || Status(window, "Created create-ordinary.dcproject"));
+        Require(Confirmation() is null && window.Session.Path == ordinary && File.Exists(ordinary),
+            "Ordinary New failed or asked twice about unchanged edits.");
+        Console.WriteLine("UI_FIXTURE_OK ProjectCreateContext");
+
+        Window? Confirmation() => desktop.Windows.SingleOrDefault(dialog => dialog.Title == "Unsaved project");
+        Window? NameDialog() => desktop.Windows.SingleOrDefault(dialog => dialog.Title == "New local project");
+        bool NoDestination() => !File.Exists(target) && !File.Exists(target + ".lock");
+        static async Task Idle() => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        Project Edit(string name)
+        {
+            window.Session.AddGroup(Platform.Windows, name);
+            window.RefreshContext();
+            return window.Session.RequireProject();
+        }
+
+        async Task ExpectFreshDiscard()
+        {
+            await WaitFor(() => Confirmation() is not null || File.Exists(target));
+            Require(Confirmation() is not null && NoDestination(),
+                "New created the destination while a later edit still needed discard approval.");
+        }
+
+        void RequireRetained(Project expected, string message) =>
+            Require(Confirmation() is null && ReferenceEquals(expected, window.Session.Current) &&
+                window.Session.IsDirty && NoDestination(), message);
+
+        async Task<TaskCompletionSource<string?>> StartNew(bool approveDiscard = false)
+        {
+            var selection = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pickerRequested = false;
+            pickers.NewProjectSelection = () =>
+            {
+                pickerRequested = true;
+                return selection.Task;
+            };
+            Click(window, "_New project");
+            if (approveDiscard)
+                Click(Confirmation()!, "Discard changes");
+            await WaitFor(() => NameDialog() is not null);
+            var dialog = NameDialog()!;
+            dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "New fixture project";
+            Click(dialog, "Choose save location");
+            await WaitFor(() => pickerRequested);
+            return selection;
+        }
+    }
+
+    private static async Task ExerciseClose(IClassicDesktopStyleApplicationLifetime desktop, MainWindow fixtureWindow,
+        string root, bool closeWindow)
+    {
+        var window = closeWindow ? new MainWindow() : fixtureWindow;
+        if (closeWindow)
+            window.Show();
+        var path = Path.Combine(root, closeWindow ? "window-close.dcproject" : "project-close.dcproject");
+        window.Session.Create(path, "Close fixture");
+        Edit("Before confirmation");
+        RequestClose();
+        var first = Confirmation();
+        Edit("During confirmation");
+        var edited = window.Session.RequireProject();
+        Click(first, "Discard changes");
+        await Idle();
+        Require(window.IsVisible && ReferenceEquals(edited, window.Session.Current) && Prompts().Length == 1,
+            "The first discard approval discarded a pending edit without fresh consent.");
+        Click(Confirmation(), "Cancel");
+        await Idle();
+        Require(window.IsVisible && ReferenceEquals(edited, window.Session.Current) && window.Session.IsDirty,
+            "Declining fresh consent lost the project, edit, or window.");
+
+        RequestClose();
+        var pending = Confirmation();
+        window.Session.Open(path);
+        Edit("After reopening the same path");
+        var reopened = window.Session.RequireProject();
+        Click(pending, "Discard changes");
+        await Idle();
+        Require(window.IsVisible && ReferenceEquals(reopened, window.Session.Current) && Prompts().Length == 0,
+            "Discard approval from a previous open instance closed the replacement session.");
+
+        RequestClose();
+        if (closeWindow)
+        {
+            RequestClose();
+            Require(Prompts().Length == 1, "Repeated window close opened multiple discard prompts.");
+            window.Session.Save();
+            RequestClose();
+            Require(window.IsVisible && Prompts().Length == 1, "Repeated window close bypassed the pending prompt after Save.");
+            Click(Confirmation(), "Cancel");
+            await Idle();
+            Require(window.IsVisible && Prompts().Length == 0, "Cancel did not keep the window after Save.");
+            Edit("After saving");
+            RequestClose();
+        }
+        Edit("During the final confirmation");
+        Click(Confirmation(), "Discard changes");
+        await Idle();
+        Click(Confirmation(), "Discard changes");
+        await WaitFor(() => closeWindow ? !window.IsVisible : window.Session.Current is null);
+        Console.WriteLine($"UI_FIXTURE_OK {(closeWindow ? "WindowCloseContext" : "ProjectCloseContext")}");
+
+        Window[] Prompts() => desktop.Windows.Where(dialog => dialog.Owner == window && dialog.Title == "Unsaved project").ToArray();
+        Window Confirmation() => Prompts().Single();
+        void RequestClose()
+        {
+            if (closeWindow)
+                window.Close();
+            else
+                Click(window, "_Close project");
+        }
+
+        void Edit(string name)
+        {
+            window.Session.AddGroup(Platform.Windows, name);
+            window.RefreshContext();
+        }
+    }
+
+    private static async Task ExerciseGroupEditor(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
+        string root, bool group)
+    {
+        var path = Path.Combine(root, group ? "group-editor.dcproject" : "device-editor.dcproject");
+        window.Session.Create(path, "Editor fixture");
+        window.SelectView(0);
+        window.SelectPlatform(Platform.Windows);
+        window.RefreshContext();
+        var add = group ? "_Add group" : "_Add device";
+        var title = group ? "Add group" : "Add inventory device";
+
+        var stale = StartEditor(add, title);
+        window.Session.Open(path);
+        window.RefreshContext();
+        var reopened = window.Session.RequireProject();
+        await Apply(stale, "Stale");
+        Require(ReferenceEquals(reopened, window.Session.Current) && !window.Session.IsDirty,
+            $"{title} modified a replacement open instance.");
+
+        var platformChanged = StartEditor(add, title);
+        window.SelectPlatform(Platform.MacOS);
+        await Apply(platformChanged, "Platform changed");
+        if (group)
+            Require(ReferenceEquals(reopened, window.Session.Current) && !window.Session.IsDirty,
+                "Add group used a platform that was no longer active.");
+
+        await Apply(StartEditor(add, title), "Normal add");
+        await Apply(StartEditor(group ? "_Rename" : "_Edit device", group ? "Rename group" : "Edit inventory device"),
+            "Normal edit");
+        var project = window.Session.RequireProject();
+        Require(group
+                ? project.Groups.Single() is { Name: "Normal edit", Platform: Platform.MacOS }
+                : project.Inventory.Length == 2 && project.Inventory.Any(device => device.Name == "Normal edit"),
+            "A normal add/edit did not apply in the current context.");
+        Console.WriteLine($"UI_FIXTURE_OK {(group ? "GroupEditorContext" : "DeviceEditorContext")}");
+
+        Window StartEditor(string button, string dialogTitle)
+        {
+            Click(window, button);
+            return desktop.Windows.Single(dialog => dialog.Owner == window && dialog.Title == dialogTitle);
+        }
+
+        async Task Apply(Window dialog, string name)
+        {
+            var fields = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
+            fields[0].Text = name;
+            if (!group)
+            {
+                fields[1].Text = "1234";
+                fields[2].Text = "5678";
+                if (name != "Normal edit")
+                    fields[3].Text = name;
+            }
+            Click(dialog, group ? dialog.Title! : "Apply");
+            await Idle();
+        }
+    }
+
+    private static async Task Idle() => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
     private static async Task ExerciseGroupsCsvRoundTrip(IClassicDesktopStyleApplicationLifetime desktop,
         MainWindow window, ScriptedPicker pickers, string root)
     {
@@ -582,8 +1772,8 @@ internal sealed class FixtureApp : Application
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         SelectGroup("Windows", windowsGroup);
         var markedDialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid", markedPath);
-        Require(Status(markedDialog, "Hunting provenance detected") &&
-            Status(markedDialog, "The serial may be spreadsheet-escaped") &&
+        Require(Status(markedDialog, "Hunting marker detected") &&
+            Status(markedDialog, "The serial may have changed during spreadsheet export") &&
             Row(markedDialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsEnabled,
             "Marked Windows CSV did not preserve the valid row or reject the escaped serial.");
         Row(markedDialog, "Line 2 · Ready").IsChecked = true;
@@ -591,9 +1781,9 @@ internal sealed class FixtureApp : Application
         markedOrigin.SelectedItem = "Independent inventory";
         Require(!ApplyButton(markedDialog).IsEnabled, "Changing origin left a selection ready to apply.");
         Click(markedDialog, "Preview rows");
-        await WaitFor(() => Status(markedDialog, "The serial may be spreadsheet-escaped"));
+        await WaitFor(() => Status(markedDialog, "The serial may have changed during spreadsheet export"));
         Require(Status(markedDialog, "3 ready · 1 duplicate · 1 invalid") &&
-            Status(markedDialog, "The serial may be spreadsheet-escaped"),
+            Status(markedDialog, "The serial may have changed during spreadsheet export"),
             "The independent choice bypassed the marked Windows serial guard.");
         await Cancel(markedDialog);
 
@@ -651,6 +1841,7 @@ internal sealed class FixtureApp : Application
         Console.WriteLine("UI_FIXTURE_OK GroupsCsvHuntingProvenance");
 
         SelectGroup("Windows", windowsGroup);
+        await ExerciseBulkSelection();
         var copyPath = Path.Combine(root, "groups-csv-copy.dcproject");
         File.Copy(projectPath, copyPath);
         var pendingCsv = pickers.HoldNextOpen();
@@ -695,7 +1886,7 @@ internal sealed class FixtureApp : Application
         var renameDialog = desktop.Windows.Single(dialog => dialog.Title == "Rename group");
         const string editedUnrelatedName = "Edited unrelated group";
         renameDialog.GetVisualDescendants().OfType<TextBox>().Single().Text = editedUnrelatedName;
-        Click(renameDialog, "Apply");
+        Click(renameDialog, "Rename group");
         await WaitFor(() => Status(window, "Group updated."));
         Click(window, "_Save");
         await WaitFor(() => Status(window, "Saved groups-csv.dcproject"));
@@ -825,26 +2016,107 @@ internal sealed class FixtureApp : Application
             Require(Equals(Origin(preview).SelectedItem, "Unclassified"), "CSV origin did not default to Unclassified.");
             Click(preview, "Preview rows");
             Require(Status(preview, "Map the name, vendor ID and product ID"), "Preview did not require header mapping.");
-            Map("Name", "asset_label");
-            Map("Vendor ID", "vendor_code");
-            Map("Product ID", "product_code");
-            Map("Serial number", "asset_serial");
+            Map("Name (required)", "asset_label");
+            Map("Vendor ID (required)", "vendor_code");
+            Map("Product ID (required)", "product_code");
+            Map("Serial number (optional)", "asset_serial");
             return preview;
 
             void Map(string label, string header)
             {
-                var picker = preview.GetVisualDescendants().OfType<ComboBox>()
-                    .Single(box => box.Parent is StackPanel stack &&
-                        stack.Children.OfType<TextBlock>().Any(text => text.Text == label));
+                var picker = Picker(preview, label);
                 picker.SelectedItem = picker.Items.Cast<string>().Single(item => item == header);
             }
         }
 
+        async Task ExerciseBulkSelection()
+        {
+            const int rowCount = 1_200;
+            var bulkPath = Path.Combine(root, "groups-csv-bulk.csv");
+            File.WriteAllLines(bulkPath, new[] { "asset_serial,product_code,asset_label,vendor_code" }
+                .Concat(Enumerable.Range(2, rowCount).Select(line => line switch
+                {
+                    801 => "BULK-2,00a1,Duplicate reader,12ab",
+                    802 => "BULK-802,00a1,Invalid reader,invalid",
+                    _ => $"BULK-{line},00a1,Reader {line},12ab"
+                })));
+            pickers.OpenPath = bulkPath;
+            Click(window, "Import _CSV");
+            var bulk = await MapHeaders("Windows", windowsGroup);
+            var name = Picker(bulk, "Name (required)");
+            var vendor = Picker(bulk, "Vendor ID (required)");
+            await WaitFor(() => bulk.FocusManager?.GetFocusedElement() == name);
+            ((IInputRoot)bulk).KeyboardNavigationHandler?.Move(name, NavigationDirection.Next, KeyModifiers.None);
+            Require(bulk.FocusManager?.GetFocusedElement() == vendor, "Tab order did not move from name to vendor ID.");
+            Require(Status(bulk, "Serial number (optional)") && Status(bulk, "Leave Unclassified if the source is unknown."),
+                "The mapping labels or source guidance are missing.");
+
+            var projectBefore = window.Session.RequireProject();
+            Click(bulk, "Preview rows");
+            var list = bulk.GetVisualDescendants().OfType<ListBox>().Single();
+            var selectReady = bulk.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Select ready rows"));
+            var clear = bulk.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Clear selection"));
+            await WaitFor(() => list.ContainerFromIndex(0) is not null);
+            Require(AutomationProperties.GetName(list) == "CSV preview rows" && list.ItemCount == rowCount &&
+                bulk.GetVisualDescendants().OfType<CheckBox>().Count() < rowCount &&
+                Status(bulk, "1198 ready · 1 duplicate · 1 invalid") && Status(bulk, "0 rows selected") &&
+                Status(bulk, "Select ready rows adds to your selection") &&
+                selectReady.IsEnabled && !clear.IsEnabled && !ApplyButton(bulk).IsEnabled,
+                "Bulk preview did not start with virtualized rows and an empty selection.");
+
+            Click(bulk, "Select ready rows");
+            Require(Status(bulk, "1198 rows selected") && Row(bulk, "Line 2 · Ready").IsChecked == true &&
+                clear.IsEnabled && ApplyButton(bulk).IsEnabled, "Bulk selection did not include all ready rows.");
+            await ScrollTo(800);
+            var duplicate = Row(bulk, "Line 801 · Duplicate");
+            var invalid = Row(bulk, "Line 802 · Invalid");
+            Require(duplicate.IsChecked == false && duplicate.IsEffectivelyEnabled &&
+                invalid.IsChecked == false && !invalid.IsEffectivelyEnabled &&
+                AutomationProperties.GetName(duplicate)?.Contains("Reuses line 2", StringComparison.Ordinal) == true,
+                "Bulk selection included an invalid or duplicate row, or a duplicate lost its row description.");
+            var duplicateContainer = (ListBoxItem)list.ContainerFromIndex(799)!;
+            Require(duplicateContainer.Focus(NavigationMethod.Tab), "A duplicate row could not receive keyboard focus.");
+            duplicateContainer.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Space });
+            Require(duplicate.IsChecked == true && Status(bulk, "1199 rows selected"),
+                "Space did not select the focused duplicate row.");
+            Click(bulk, "Select ready rows");
+            Require(duplicate.IsChecked == true && Status(bulk, "1199 rows selected"),
+                "Bulk selection changed a manually selected duplicate.");
+
+            await ScrollTo(rowCount - 1);
+            Require(Row(bulk, "Line 1201 · Ready").IsChecked == true, "An offscreen ready row lost its selection.");
+            Require(clear.Focus(NavigationMethod.Tab), "Clear selection could not receive keyboard focus.");
+            Click(bulk, "Clear selection");
+            Require(Row(bulk, "Line 1201 · Ready").IsChecked == false && Status(bulk, "0 rows selected") &&
+                !clear.IsEnabled && !ApplyButton(bulk).IsEnabled && bulk.FocusManager?.GetFocusedElement() == selectReady,
+                "Clearing did not update visible rows, selection controls, and keyboard focus.");
+            await ScrollTo(799);
+            Require(Row(bulk, "Line 801 · Duplicate").IsChecked == false, "Clearing did not deselect the offscreen duplicate.");
+
+            Click(bulk, "Select ready rows");
+            Picker(bulk, "Serial number (optional)").SelectedIndex = 0;
+            Require(list.ItemCount == 0 && !selectReady.IsEnabled && !clear.IsEnabled && !ApplyButton(bulk).IsEnabled &&
+                Status(bulk, "Preview the rows again") && Status(bulk, "0 rows selected"),
+                "Changing the mapping did not reset the selection and preview.");
+            await Cancel(bulk);
+            Require(ReferenceEquals(projectBefore, window.Session.Current) && !window.Session.IsDirty,
+                "Previewing and selecting rows changed the project before Apply.");
+            Console.WriteLine("UI_FIXTURE_OK GroupsCsvBulkSelection");
+
+            async Task ScrollTo(int index)
+            {
+                list.ScrollIntoView(index);
+                await WaitFor(() => list.ContainerFromIndex(index) is not null);
+            }
+        }
+
+        static ComboBox Picker(CsvWindow dialog, string name) => dialog.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == name);
+
         static CheckBox Row(CsvWindow dialog, string text) => dialog.GetVisualDescendants().OfType<CheckBox>()
             .Single(box => box.Content is TextBlock label && label.Text?.StartsWith(text, StringComparison.Ordinal) == true);
 
-        static ComboBox Origin(CsvWindow dialog) => dialog.GetVisualDescendants().OfType<ComboBox>()
-            .Single(box => Avalonia.Automation.AutomationProperties.GetName(box) == "CSV origin");
+        static ComboBox Origin(CsvWindow dialog) => Picker(dialog, "CSV origin");
 
         static Button ApplyButton(CsvWindow dialog) => dialog.GetVisualDescendants().OfType<Button>()
             .Single(button => Equals(button.Content, "Apply selected"));
@@ -859,6 +2131,103 @@ internal sealed class FixtureApp : Application
         {
             Click(dialog, "Apply selected");
             await WaitFor(() => !dialog.IsVisible && Status(window, status));
+        }
+    }
+
+    private static async Task ExerciseKeyboardWorkflow(IClassicDesktopStyleApplicationLifetime desktop,
+        Window owner, string root)
+    {
+        var path = Path.Combine(root, "keyboard-workflow.dcproject");
+        var project = Project.Create("Keyboard test") with
+        {
+            Groups = [new(Guid.NewGuid(), "Keyboard destination", Platform.Windows, [])],
+            Policies = [new(Guid.NewGuid(), "Keyboard policy", Platform.Windows,
+                PolicyFileFormat.WindowsXmlPair.ToString(), WindowsGroups, WindowsRules)]
+        };
+        new ProjectStore(path).Create(project);
+        var window = new MainWindow(pickOpenPath: () => Task.FromResult<string?>(path));
+        window.Show(owner);
+        try
+        {
+            Click(window, "_Open project");
+            await WaitFor(() => Status(window, "Opened keyboard-workflow.dcproject"));
+            window.SelectPlatform(Platform.Windows);
+            await FocusSearch(0, "Search name, VID:PID, or serial");
+            await FocusSearch(1, "Search policy groups and rules");
+
+            window.SelectView(2);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var hunting = (HuntingEditor)window.ActiveView!;
+            var run = hunting.FindControl<Button>("RunButton")!;
+            run.Focus();
+            Require(!Find(run) && ReferenceEquals(window.FocusManager?.GetFocusedElement(), run),
+                "Find moved focus before Hunting had results.");
+            Click(window, "Policy impact preset");
+            Click(window, "Run query");
+            await WaitFor(() => run.IsEnabled && hunting.FindControl<Grid>("ResultPanel")!.IsVisible);
+            Require(Find(run) && ReferenceEquals(window.FocusManager?.GetFocusedElement(),
+                hunting.FindControl<TextBox>("FilterText")), "Find did not focus the Hunting results filter.");
+
+            hunting.FindControl<ListBox>("RowsBox")!.SelectedIndex = 0;
+            hunting.FindControl<ComboBox>("PlatformBox")!.SelectedItem = Platform.Windows;
+            Click(window, "Preview inventory candidate");
+            Window? dialog = null;
+            await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate =>
+                candidate.Owner == window && candidate.Title == "Review hunting inventory candidate"))?
+                .FocusManager?.GetFocusedElement() is ComboBox);
+            var candidateDialog = dialog ?? throw new InvalidOperationException("The candidate dialog did not open.");
+            var destination = candidateDialog.GetVisualDescendants().OfType<ComboBox>().Single();
+            var apply = candidateDialog.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(button.Content, "Apply candidate"));
+            Require(AutomationProperties.GetName(destination) == "Destination group" &&
+                ReferenceEquals(candidateDialog.FocusManager?.GetFocusedElement(), destination) &&
+                Status(candidateDialog, "Destination group") && !apply.IsEnabled,
+                "The candidate dialog did not name and focus the unselected destination.");
+            destination.SelectedIndex = 0;
+            Require(apply.IsEnabled, "Choosing a destination did not enable applying the candidate.");
+            Click(candidateDialog, "Cancel");
+            await WaitFor(() => !candidateDialog.IsVisible && run.IsEnabled);
+            Require(!window.Session.IsDirty && window.Session.RequireProject().Inventory.IsEmpty,
+                "Canceling the candidate dialog changed the project.");
+            var candidateStatus = hunting.FindControl<TextBlock>("CandidateStatus")!;
+            Require(candidateStatus.Text == "Candidate review canceled.",
+                "Canceling the candidate dialog still displayed a ready preview.");
+
+            Click(window, "Preview inventory candidate");
+            dialog = null;
+            await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate =>
+                candidate.Owner == window && candidate.Title == "Review hunting inventory candidate"))?.IsVisible == true);
+            var staleDialog = dialog ?? throw new InvalidOperationException("The second candidate dialog did not open.");
+            window.SelectPlatform(Platform.MacOS);
+            Click(staleDialog, "Cancel");
+            await WaitFor(() => !staleDialog.IsVisible && run.IsEnabled);
+            Require(string.IsNullOrEmpty(candidateStatus.Text) &&
+                hunting.FindControl<Grid>("ResultPanel")!.IsVisible &&
+                !window.Session.IsDirty && window.Session.RequireProject().Inventory.IsEmpty,
+                "A superseded candidate review affected the refreshed project context.");
+            Console.WriteLine("UI_FIXTURE_OK WorkspaceKeyboardFocus");
+        }
+        finally { window.Close(); }
+
+        async Task FocusSearch(int view, string label)
+        {
+            window.SelectView(view);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var search = window.ActiveView!.GetVisualDescendants().OfType<TextBox>()
+                .Single(control => AutomationProperties.GetName(control) == label);
+            var navigation = window.GetVisualDescendants().OfType<ListBox>()
+                .Single(control => AutomationProperties.GetName(control) == "Workspace navigation");
+            navigation.Focus();
+            Require(Find(navigation) && ReferenceEquals(window.FocusManager?.GetFocusedElement(), search),
+                $"Find did not focus {label}.");
+        }
+
+        static bool Find(InputElement source)
+        {
+            var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            var args = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F, KeyModifiers = command };
+            source.RaiseEvent(args);
+            return args.Handled;
         }
     }
 
@@ -896,10 +2265,234 @@ internal sealed class FixtureApp : Application
         Console.WriteLine("UI_FIXTURE_OK HuntingSource");
     }
 
+    private static async Task ExerciseHuntingCsvPublication()
+    {
+        const string exportText = "\"café 雪\"\r\n";
+        ExerciseExportMoveRaces("HuntingCsv", exportText, (path, publish, backup, restore) =>
+        {
+            using var destination = new HuntingCsvDestination(path);
+            return destination.Publish(writer => writer.Write(exportText), default,
+                displace: backup, publish: publish, restore: restore);
+        });
+        var root = CreateFixtureDirectory("hunting-csv-publication-");
+        try
+        {
+            var path = Path.Combine(root, "report.csv");
+            string? Publish(string target, Action<TextWriter> write,
+                Func<string, string, ExportFilePin>? displace = null, Action<FileStream>? flush = null)
+            {
+                using var destination = new HuntingCsvDestination(target);
+                return destination.Publish(write, default, flush, displace);
+            }
+
+            var prior = Encoding.UTF8.GetBytes("prior report\r\n");
+            var result = await HuntingQueries.Fixtures().RunAsync(HuntingPresets.PolicyImpact, CancellationToken.None);
+            void Serialize(TextWriter writer) => result.WriteCsv(writer, new ResultFilter("DeviceName", "formula"));
+            void FailWrite(TextWriter writer)
+            {
+                writer.Write("partial row");
+                throw new IOException("Synthetic serialization failure");
+            }
+            IOException ExpectFailure(Action action, string? message = null)
+            {
+                try { action(); }
+                catch (IOException error) when (message is null || error.Message.StartsWith(message, StringComparison.Ordinal))
+                { return error; }
+                throw new InvalidOperationException("Expected CSV publication to fail.");
+            }
+            void CheckPrior() => Require(prior.SequenceEqual(File.ReadAllBytes(path)), "Prior CSV bytes changed.");
+            void CheckArtifacts() => Require(!Directory.EnumerateFileSystemEntries(root, ".device-control-csv-*").Any(),
+                "Unexpected CSV staging or backup files were left behind.");
+            string StagingPath() => FindStage(root, ".device-control-csv-");
+            void CheckRetainedStage(IOException error, string? contents = null)
+            {
+                var staged = StagingPath();
+                Require(error.Message.Contains(staged, StringComparison.Ordinal), "Error omitted the staging path.");
+                if (contents is not null)
+                    Require(File.ReadAllText(staged) == contents, "Staged path contents changed during failure.");
+                File.Delete(staged);
+                if (!OperatingSystem.IsWindows())
+                    Directory.Delete(Path.GetDirectoryName(staged)!);
+            }
+
+            // Reproduce the previous picker stream workflow with the same deterministic write failure.
+            File.WriteAllBytes(path, prior);
+            ExpectFailure(() =>
+            {
+                using var stream = File.OpenWrite(path);
+                stream.SetLength(0);
+                using var writer = new StreamWriter(stream);
+                FailWrite(writer);
+            }, "Synthetic serialization failure");
+            Require(File.ReadAllText(path) == "partial row", "The legacy path did not reproduce report loss.");
+            Console.WriteLine("UI_FIXTURE_OK HuntingCsvLegacyTruncationReproduced");
+
+            File.WriteAllBytes(path, prior);
+            using var selected = new HuntingCsvDestination(path);
+            Require(selected.Exists, "Existing CSV was detected as vacant.");
+            CheckRetainedStage(ExpectFailure(() => selected.Publish(FailWrite, default), "Synthetic serialization failure"),
+                "partial row");
+            CheckPrior();
+            CheckArtifacts();
+            CheckRetainedStage(ExpectFailure(() => selected.Publish(Serialize, default, _ =>
+            {
+                CheckPrior();
+                throw new IOException("Synthetic flush failure");
+            }), "Synthetic flush failure"));
+            CheckPrior();
+            CheckArtifacts();
+
+            CheckRetainedStage(ExpectFailure(() => selected.Publish(writer =>
+            {
+                Serialize(writer);
+                File.Move(path, Path.Combine(root, "original.csv"));
+                File.WriteAllText(path, "new occupant");
+            }, default)));
+            Require(File.ReadAllText(path) == "new occupant", "A changed destination was overwritten.");
+            Require(File.ReadAllBytes(Path.Combine(root, "original.csv")).SequenceEqual(prior), "Displaced fixture bytes changed.");
+            CheckArtifacts();
+
+            File.Delete(path);
+            using var vacant = new HuntingCsvDestination(path);
+            Require(!vacant.Exists, "Vacant CSV was detected as existing.");
+            CheckRetainedStage(ExpectFailure(() => vacant.Publish(writer =>
+            {
+                Serialize(writer);
+                File.WriteAllText(path, "late arrival");
+            }, default)));
+            Require(File.ReadAllText(path) == "late arrival", "A late arrival was overwritten.");
+            CheckArtifacts();
+
+            using var expected = new StringWriter();
+            Serialize(expected);
+            var previousCopy = Publish(path, Serialize);
+            Require(previousCopy is not null && File.ReadAllText(previousCopy) == "late arrival",
+                "Successful replacement must report and preserve the previous CSV.");
+            File.Delete(previousCopy!);
+            var reopened = File.ReadAllText(path);
+            Require(reopened == expected.ToString() && reopened.Contains("\"DeviceControlHuntingSource\"") &&
+                reopened.Contains("\"Hunting\"") && reopened.Contains("\"'  =formula\"") &&
+                !reopened.Contains("example-host"), "Reopened CSV lost filtering, formula protection or provenance.");
+            File.Delete(path);
+            Require(Publish(path, Serialize) is null,
+                "Vacant publication reported a backup.");
+            Require(File.ReadAllText(path) == reopened, "Vacant path export differed from replacement.");
+            CheckArtifacts();
+
+            foreach (var blockRestore in new[] { false, true })
+            {
+                File.WriteAllBytes(path, prior);
+                var displacedOriginal = Path.Combine(root, "selected-original.csv");
+                var error = ExpectFailure(() => Publish(path, Serialize,
+                    displace: (source, backup) =>
+                    {
+                        File.Move(source, displacedOriginal);
+                        File.WriteAllText(source, "unconfirmed occupant");
+                        var moved = ExportFileMove.ToBackup(source, backup);
+                        if (blockRestore)
+                            File.WriteAllText(source, "restore blocker");
+                        return moved;
+                    }));
+                Require(File.ReadAllBytes(displacedOriginal).SequenceEqual(prior), "Selected original was lost.");
+                Require(File.ReadAllText(path) == (blockRestore ? "restore blocker" : "unconfirmed occupant"),
+                    "Recovery overwrote an occupied path or failed to restore to a vacant one.");
+                if (blockRestore)
+                {
+                    var backup = Directory.EnumerateFiles(root, ".device-control-csv-*.bak").Single();
+                    Require(File.ReadAllText(backup) == "unconfirmed occupant" &&
+                        error.Message.Contains(backup, StringComparison.Ordinal) &&
+                        error.InnerException?.InnerException is AggregateException recovery &&
+                        recovery.InnerExceptions[0].Message.Contains("destination changed", StringComparison.Ordinal),
+                        "Blocked recovery lost the displaced file, recovery path, or mismatch error.");
+                    File.Delete(backup);
+                }
+                else
+                {
+                    Require(error.Message.Contains("destination changed", StringComparison.Ordinal),
+                        "Vacant recovery hid the post-displacement mismatch.");
+                }
+                File.Delete(displacedOriginal);
+                CheckRetainedStage(error, reopened);
+                CheckArtifacts();
+            }
+
+            File.WriteAllBytes(path, prior);
+            var movedStage = Path.Combine(root, "moved-stage.csv");
+            var replacedStageError = ExpectFailure(() => Publish(path, Serialize,
+                displace: (source, backup) =>
+                {
+                    var moved = ExportFileMove.ToBackup(source, backup);
+                    var staged = StagingPath();
+                    File.Move(staged, movedStage);
+                    File.WriteAllText(staged, "replacement at staging path");
+                    return moved;
+                }), "The staged CSV changed");
+            CheckPrior();
+            Require(File.ReadAllText(movedStage) == reopened, "Original staged CSV was lost.");
+            CheckRetainedStage(replacedStageError, "replacement at staging path");
+            CheckArtifacts();
+            Console.WriteLine("UI_FIXTURE_OK HuntingCsvDisplacementAndArtifactRetention");
+
+            if (!OperatingSystem.IsWindows())
+            {
+                var writingCopy = Path.Combine(root, "writing-copy.csv");
+                var writingError = ExpectFailure(() => Publish(path, Serialize,
+                    flush: stream =>
+                    {
+                        var staged = StagingPath();
+                        File.Move(staged, writingCopy);
+                        File.WriteAllText(staged, "replacement while write handle is open");
+                        stream.Flush(flushToDisk: true);
+                    }), "The staged CSV changed");
+                CheckPrior();
+                Require(File.ReadAllText(writingCopy) == reopened, "The writing handle lost its staged bytes.");
+                CheckRetainedStage(writingError, "replacement while write handle is open");
+                CheckArtifacts();
+                Console.WriteLine("UI_FIXTURE_OK HuntingCsvWritingHandleIdentity");
+            }
+
+            var folder = Directory.CreateDirectory(Path.Combine(root, "folder")).FullName;
+            ExpectFailure(() => { using var invalid = new HuntingCsvDestination(folder); });
+            if (!OperatingSystem.IsWindows())
+            {
+                var symlink = Path.Combine(root, "symlink.csv");
+                File.CreateSymbolicLink(symlink, path);
+                ExpectFailure(() => { using var invalid = new HuntingCsvDestination(symlink); });
+                File.Delete(symlink);
+                File.CreateSymbolicLink(symlink, Path.Combine(root, "missing.csv"));
+                ExpectFailure(() => { using var invalid = new HuntingCsvDestination(symlink); });
+
+                var alias = Path.Combine(root, "folder-alias");
+                Directory.CreateSymbolicLink(alias, folder);
+                var throughAlias = Path.Combine(alias, "alias.csv");
+                Publish(throughAlias, Serialize);
+                Require(File.ReadAllText(throughAlias) == reopened, "A valid directory alias could not publish.");
+                using var selectedAlias = new HuntingCsvDestination(throughAlias);
+                var other = Directory.CreateDirectory(Path.Combine(root, "other")).FullName;
+                var aliasError = ExpectFailure(() => selectedAlias.Publish(writer =>
+                {
+                    Serialize(writer);
+                    Directory.Delete(alias);
+                    Directory.CreateSymbolicLink(alias, other);
+                }, default));
+                var retained = FindStage(folder, ".device-control-csv-");
+                Require(aliasError.Message.Contains(retained, StringComparison.Ordinal) &&
+                    File.ReadAllText(retained) == reopened, "Alias change lost the staged file or its resolved path.");
+                Require(File.ReadAllText(Path.Combine(folder, "alias.csv")) == reopened &&
+                    !Directory.EnumerateFileSystemEntries(other).Any(), "CSV publication followed a changed directory alias.");
+            }
+            Console.WriteLine("UI_FIXTURE_OK HuntingCsvPublication");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static async Task ExerciseHuntingQueryContext(Window owner)
     {
         var saves = 0;
-        var editor = new HuntingEditor(new()
+        var options = new HuntingEditorOptions
         {
             GetDraftTargets = () => [new("Fixture policy", new("project", "policy", DevicePlatform.Windows),
                 [new("rule", "Block media")])],
@@ -909,7 +2502,8 @@ internal sealed class FixtureApp : Application
                 return Task.CompletedTask;
             },
             PreviewCandidatesAsync = (_, _) => Task.FromResult(new CandidatePreviewResult(ImportStatus.Ready, []))
-        });
+        };
+        var editor = new HuntingEditor(options);
         var window = new Window { Content = editor, Width = 1040, Height = 800 };
         window.Show(owner);
         try
@@ -941,23 +2535,38 @@ internal sealed class FixtureApp : Application
             {
                 Click(window, preset);
                 Click(window, "Run query");
-                await WaitFor(() => results.IsVisible && run.IsEnabled);
+                await WaitFor(() => results.IsVisible && run.IsEnabled &&
+                    Find<ScrollViewer>("WorkspaceScroll").Offset.Y > 0);
 
                 filterColumn.SelectedItem = "DeviceName";
                 filter.Text = "formula";
                 await WaitFor(() => rows.ItemCount == 1);
+                var draftHint = Find<TextBlock>("DraftHint");
+                var draftReview = Find<TextBox>("DraftReview");
+                Require(draftHint.Text?.Contains("Select a denied result") == true && !draftReview.IsVisible &&
+                    !target.IsEnabled && !rule.IsEnabled,
+                    "Draft controls did not explain the first step.");
                 rows.SelectedIndex = 0;
+                Require(draftHint.Text?.Contains("Load project policies") == true,
+                    "Draft controls did not explain how to reach local targets.");
                 Require(csv.IsEnabled == window.StorageProvider.CanSave, "CSV availability did not match the native provider.");
                 Find<ComboBox>("PlatformBox").SelectedItem = Platform.Windows;
                 Click(window, "Preview inventory candidate");
                 Require(candidateStatus.Text?.Contains("Ready") == true, "The fixture candidate preview did not complete.");
-                Click(window, "Load local targets");
+                Click(window, "Load project policies");
+                Require(draftHint.Text?.Contains("Choose the policy") == true && target.IsEnabled && !rule.IsEnabled,
+                    "Draft controls did not explain policy selection.");
                 target.SelectedIndex = 0;
+                Require(draftHint.Text?.Contains("affected deny rule and operation") == true && rule.IsEnabled,
+                    "Draft controls did not explain rule and operation selection.");
                 rule.SelectedIndex = 0;
                 Find<ComboBox>("OperationBox").SelectedItem = DeniedOperation.Write;
                 Click(window, "Review draft");
-                Require(confirm.IsEnabled && !string.IsNullOrEmpty(Find<TextBox>("DraftReview").Text),
-                    "The embedded deny event did not produce a real draft preview.");
+                Require(confirm.IsEnabled && draftReview.IsVisible &&
+                    draftReview.Text?.Contains("Policy Fixture policy", StringComparison.Ordinal) == true &&
+                    draftReview.Text.Contains("Rule Block media", StringComparison.Ordinal) &&
+                    draftHint.Text?.Contains("then select Save local draft. The draft stays in this project.") == true,
+                    "Draft review lost the policy and rule names or the local-only scope.");
                 confirm.IsChecked = shouldConfirm;
                 Require(save.IsEnabled == shouldConfirm, "Draft confirmation did not control saving.");
 
@@ -979,48 +2588,73 @@ internal sealed class FixtureApp : Application
                     string.IsNullOrEmpty(Find<TextBox>("RowDetails").Text) && saves == 0,
                     $"{input} retained action status or row details, or saved a draft.");
             }
+        }
+        finally
+        {
+            window.Close();
+        }
 
-            var transport = new LateHuntingTransport();
-            // Replace the fixture client in this editor only so the normal Run query path uses the gated transport.
-            var fixtureClient = typeof(HuntingEditor).GetField("fixtures",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException("The Hunting editor's fixture client was not found.");
-            fixtureClient.SetValue(editor, new GraphHuntingClient(transport));
+        await ExerciseHuntingLateResponse(owner, options);
+        Require(saves == 0, "A superseded success saved a draft.");
+        Console.WriteLine("UI_FIXTURE_OK HuntingQueryContext");
+    }
 
+    private static async Task ExerciseHuntingLateResponse(Window owner, HuntingEditorOptions options)
+    {
+        var transport = new LateHuntingTransport();
+        var editor = new HuntingEditor(options, new GraphHuntingClient(transport));
+        var window = new Window { Content = editor, Width = 1040, Height = 800 };
+        window.Show(owner);
+        try
+        {
+            T Find<T>(string name) where T : Control => editor.FindControl<T>(name)!;
+            var query = Find<TextBox>("QueryBox");
+            var interval = Find<TextBox>("IntervalBox");
+            var run = Find<Button>("RunButton");
+            var results = Find<Grid>("ResultPanel");
+            var rows = Find<ListBox>("RowsBox");
+            var filter = Find<TextBox>("FilterText");
+            var filterColumn = Find<ComboBox>("FilterColumn");
+            var confirm = Find<CheckBox>("ConfirmBox");
+            var csv = Find<Button>("CsvButton");
+            var save = Find<Button>("SaveDraftButton");
+            var candidate = Find<Button>("CandidateButton");
+            var review = Find<Button>("DraftPreviewButton");
             var cancel = Find<Button>("CancelButton");
             var status = Find<TextBlock>("QueryStatus");
-            Require(!cancel.IsEnabled, "Cancellation was enabled before the query started.");
+            bool IsIdle() => query.IsEnabled && interval.IsEnabled && run.IsEnabled && !cancel.IsEnabled;
+
+            Require(IsIdle(), "The Hunting editor did not start idle.");
             Click(window, "Run query");
             var token = await transport.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            Require(cancel.IsEnabled && !query.IsEnabled && !interval.IsEnabled && !run.IsEnabled &&
-                !token.IsCancellationRequested, "The in-flight query did not expose the expected busy state.");
+            await WaitFor(() => cancel.IsEnabled && !query.IsEnabled && !interval.IsEnabled && !run.IsEnabled &&
+                status.Text == "Running fixture query…");
+            Require(!token.IsCancellationRequested, "The request was canceled before the query changed.");
 
             query.Text += "\n// changed while the transport was in flight";
             Require(token.IsCancellationRequested && !run.IsEnabled && string.IsNullOrEmpty(status.Text),
                 "Invalidating the query did not cancel the in-flight request and clear its status.");
             transport.ReleaseLateSuccess();
-            await WaitFor(() => run.IsEnabled);
+            await WaitFor(IsIdle);
 
-            Require(query.IsEnabled && interval.IsEnabled && !cancel.IsEnabled,
-                "Finishing a superseded query did not restore the idle controls.");
             Require(!results.IsVisible && rows.ItemCount == 0 && rows.SelectedItem is null &&
-                filterColumn.ItemCount == 0 && string.IsNullOrEmpty(Find<TextBox>("RowDetails").Text),
+                filterColumn.ItemCount == 0 && string.IsNullOrEmpty(filter.Text) &&
+                string.IsNullOrEmpty(Find<TextBox>("RowDetails").Text),
                 "A superseded success published rows or result metadata.");
             Require(!csv.IsEnabled && !candidate.IsEnabled && !review.IsEnabled && !confirm.IsEnabled &&
-                !save.IsEnabled && saves == 0, "A superseded success restored a result action.");
+                !save.IsEnabled, "A superseded success restored a result action.");
             Require(new[] { "QueryStatus", "CoverageText", "PageText", "ExportStatus", "CandidateStatus", "DraftStatus" }
                 .All(name => string.IsNullOrEmpty(Find<TextBlock>(name).Text)) &&
                 string.IsNullOrEmpty(Find<TextBox>("DraftReview").Text), "A superseded success published late status.");
 
             Click(window, "Discovery preset");
             Click(window, "Run query");
-            await WaitFor(() => run.IsEnabled && results.IsVisible);
+            await WaitFor(() => IsIdle() && results.IsVisible);
             Require(rows.ItemCount == 1 && status.Text?.Contains("Fresh fixture") == true,
                 "A fresh query did not publish its own result after the superseded request finished.");
             rows.SelectedIndex = 0;
             Require(Find<TextBox>("RowDetails").Text?.Contains("fresh-device") == true,
                 "A fresh query did not display its own row.");
-            Console.WriteLine("UI_FIXTURE_OK HuntingQueryContext");
         }
         finally
         {
@@ -1111,19 +2745,33 @@ internal sealed class FixtureApp : Application
         internal Task<string?> OpenPolicy(string title) =>
             (PolicySelection ?? throw new InvalidOperationException("No scripted policy selection."))(title);
         internal string? IntuneFixture { get; set; }
-        internal Task<Stream?> OpenIntune() => Task.FromResult<Stream?>(
-            IntuneFixture is { } json ? new MemoryStream(Encoding.UTF8.GetBytes(json)) : null);
+        internal Task IntunePickerGate { get; set; } = Task.CompletedTask;
+        internal async Task<Stream?> OpenIntune()
+        {
+            var json = IntuneFixture;
+            await IntunePickerGate;
+            return json is null ? null : new MemoryStream(Encoding.UTF8.GetBytes(json));
+        }
         internal string? OpenPath { get; set; }
         internal Queue<string?> Destinations { get; set; } = new();
+        internal List<string?> ExportPickerTitles { get; } = [];
+        internal Task<string?>? PendingSave { get; set; }
         internal string? FailName { get; set; }
         internal bool BlockRollback { get; set; }
         internal bool ReplaceFirstOutput { get; set; }
-        internal bool RemoveFirstOutput { get; set; }
+        internal string? FirstOutputMoveDestination { get; set; }
+        internal byte[]? DisplacedFirstOutputBytes { get; private set; }
         internal static readonly byte[] ThirdPartyBytes = [0x33, 0x00, 0x80, 0xFF];
         internal bool FirstPublicationObserved { get; private set; }
+        internal int PublicationAttempts { get; private set; }
+        internal Func<string, string, ExportFilePin>? BackupMove { get; set; }
+
+        internal ExportFilePin MoveBackup(string source, string destination) =>
+            (BackupMove ?? ExportFileMove.ToBackup)(source, destination);
 
         internal void Move(string source, string destination)
         {
+            PublicationAttempts++;
             if (Path.GetFileName(destination) != FailName)
             {
                 ExportFileMove.ToVacantPath(source, destination);
@@ -1136,12 +2784,20 @@ internal sealed class FixtureApp : Application
             FirstPublicationObserved = File.ReadAllText(firstOutput).Contains("<Groups>", StringComparison.Ordinal);
             if (ReplaceFirstOutput)
             {
-                var replacement = Path.Combine(directory, "third-party.xml");
-                File.WriteAllBytes(replacement, ThirdPartyBytes);
-                File.Move(replacement, firstOutput, overwrite: true);
+                var displacedOutput = Path.Combine(directory, $"PublishedGroups-{Guid.NewGuid():N}.xml");
+                // Move the pinned output off its name before creating a different occupant on Windows.
+                ExportFileMove.ToVacantPath(firstOutput, displacedOutput);
+                using var replacement = new FileStream(firstOutput, FileMode.CreateNew, FileAccess.Write);
+                replacement.Write(ThirdPartyBytes);
             }
-            if (RemoveFirstOutput)
-                File.Delete(firstOutput);
+            if (FirstOutputMoveDestination is { } displaced)
+            {
+                DisplacedFirstOutputBytes = File.ReadAllBytes(firstOutput);
+                // Rename while the stage pin is open so Windows releases the original name immediately.
+                ExportFileMove.ToVacantPath(firstOutput, displaced);
+                Require(ExportFileIdentity.Read(firstOutput) is null,
+                    "The first destination was still occupied before rollback.");
+            }
             if (BlockRollback)
                 Directory.CreateDirectory(destination);
             throw new IOException("Injected second publication failure.");
@@ -1157,6 +2813,18 @@ internal sealed class FixtureApp : Application
             return pending?.Task ?? Task.FromResult(OpenPath);
         }
 
-        internal Task<string?> Save(FilePickerSaveOptions options) => Task.FromResult(Destinations.Dequeue());
+        internal Func<Task<string?>>? NewProjectSelection { get; set; }
+        internal Task<string?> NewProjectPath() =>
+            (NewProjectSelection ?? throw new InvalidOperationException("No scripted New project selection."))();
+
+        internal Task<string?> Save(FilePickerSaveOptions options)
+        {
+            ExportPickerTitles.Add(options.Title);
+            if (Destinations.TryDequeue(out var path))
+                return Task.FromResult(path);
+            var pending = PendingSave ?? throw new InvalidOperationException("No scripted save selection.");
+            PendingSave = null;
+            return pending;
+        }
     }
 }

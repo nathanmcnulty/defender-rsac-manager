@@ -1,4 +1,4 @@
-name: Private desktop packages
+name: Desktop portable verification
 
 on:
   pull_request:
@@ -32,7 +32,6 @@ jobs:
   select:
     if: >-
       github.repository == 'nathanmcnulty/defender-rsac-manager' &&
-      github.event.repository.private == true &&
       (github.event_name != 'pull_request' ||
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -105,6 +104,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then command=(xvfb-run -a "${command[@]}"); fi
           "${command[@]}"
       - name: Upload private package and evidence
+        if: github.event.repository.private == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-${{ needs.select.outputs.kind }}-${{ matrix.rid }}-${{ env.SOURCE_SHA }}-attempt-${{ github.run_attempt }}

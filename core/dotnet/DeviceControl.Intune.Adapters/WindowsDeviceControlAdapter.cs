@@ -71,8 +71,7 @@ public static class WindowsDeviceControlAdapter
     {
         var group = await ReadGroupAsync(get, id, ct);
         var references = GraphRead.Unique(await GraphRead.AllAsync(get, References(id), ct));
-        if (!group.TryGetProperty("referencingConfigurationPolicyCount", out var count) ||
-            count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out var expected) || expected != references.Count)
+        if (!MatchesReferenceCount(group, references.Count))
             throw new InvalidDataException("Reusable setting reference count disagrees with the paged references.");
         var profiles = new List<WindowsProfile>();
         foreach (var reference in references)
@@ -117,6 +116,7 @@ public static class WindowsDeviceControlAdapter
 
     public static bool VerifyGroupRename(WindowsGroupImpact before, WindowsGroupImpact after, string name) =>
         HasSettingInstance(before.Group) && HasSettingInstance(after.Group) &&
+        CompleteConsumers(before) && CompleteConsumers(after) &&
         GraphRead.VerifyFields(GraphRead.Apply(before.Group, JsonSerializer.SerializeToElement(RenameBody(GroupType, "displayName", name))), after.Group,
             "@odata.type", "@odata.context", "@odata.etag", "lastModifiedDateTime", "version") &&
         before.ReferencingProfiles.Count == after.ReferencingProfiles.Count &&
@@ -124,6 +124,14 @@ public static class WindowsDeviceControlAdapter
             .Zip(after.ReferencingProfiles.OrderBy(x => GraphRead.String(x.Resource, "id"), StringComparer.Ordinal))
             .All(pair => GraphRead.Equal(pair.First.Resource, pair.Second.Resource) &&
                 SameProfileRows(pair.First, pair.Second));
+
+    private static bool MatchesReferenceCount(JsonElement group, int actual) =>
+        group.TryGetProperty("referencingConfigurationPolicyCount", out var count) &&
+        count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var expected) && expected == actual;
+
+    private static bool CompleteConsumers(WindowsGroupImpact impact) =>
+        MatchesReferenceCount(impact.Group, impact.ReferencingProfiles.Count) &&
+        GraphRead.ValidRows(impact.ReferencingProfiles.Select(profile => profile.Resource).ToArray(), _ => true);
 
     private static bool SameProfileRows(WindowsProfile before, WindowsProfile after) =>
         CompleteProfileRows(before) && CompleteProfileRows(after) &&
@@ -145,10 +153,10 @@ public static class WindowsDeviceControlAdapter
 
     private static bool ValidSettingInstance(JsonElement instance)
     {
-        if (instance.ValueKind != JsonValueKind.Object || !HasNonblankString(instance, "settingDefinitionId"))
+        if (instance.ValueKind != JsonValueKind.Object || !GraphRead.HasNonblankString(instance, "settingDefinitionId"))
             return false;
 
-        return ODataType(instance) switch
+        return GraphRead.ODataType(instance) switch
         {
             SettingType + "SimpleSettingInstance" =>
                 instance.TryGetProperty("simpleSettingValue", out var simple) && ValidSimpleValue(simple),
@@ -171,11 +179,11 @@ public static class WindowsDeviceControlAdapter
         if (setting.ValueKind != JsonValueKind.Object || !setting.TryGetProperty("value", out var value))
             return false;
 
-        return ODataType(setting) switch
+        return GraphRead.ODataType(setting) switch
         {
             SettingType + "StringSettingValue" => value.ValueKind == JsonValueKind.String,
             SettingType + "IntegerSettingValue" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
-            SettingType + "SecretSettingValue" => HasNonblankString(setting, "value") &&
+            SettingType + "SecretSettingValue" => GraphRead.HasNonblankString(setting, "value") &&
                 setting.TryGetProperty("valueState", out var state) && state.ValueKind == JsonValueKind.String &&
                 state.GetString() is "notEncrypted" or "encryptedValueToken",
             _ => false
@@ -183,45 +191,21 @@ public static class WindowsDeviceControlAdapter
     }
 
     private static bool ValidChoiceValue(JsonElement value) =>
-        HasValueShape(value, SettingType + "ChoiceSettingValue") && HasNonblankString(value, "value") &&
+        HasValueShape(value, SettingType + "ChoiceSettingValue") && GraphRead.HasNonblankString(value, "value") &&
         ValidArray(value, "children", ValidSettingInstance);
 
     private static bool ValidGroupValue(JsonElement value) =>
         HasValueShape(value, SettingType + "GroupSettingValue") && ValidArray(value, "children", ValidSettingInstance);
 
     private static bool HasValueShape(JsonElement value, string type) =>
-        value.ValueKind == JsonValueKind.Object && ODataType(value) == type;
+        value.ValueKind == JsonValueKind.Object && GraphRead.ODataType(value) == type;
 
     private static bool ValidArray(JsonElement item, string property, Func<JsonElement, bool> validElement) =>
         item.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array &&
         array.EnumerateArray().All(validElement);
 
-    private static bool HasNonblankString(JsonElement item, string property) =>
-        item.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String &&
-        !string.IsNullOrWhiteSpace(value.GetString());
-
-    private static string? ODataType(JsonElement item)
-    {
-        if (!item.TryGetProperty("@odata.type", out var type) || type.ValueKind != JsonValueKind.String)
-            return null;
-
-        var name = type.GetString()!;
-        return name.StartsWith('#') ? name[1..] : name;
-    }
-
-    private static bool HasAssignmentTarget(JsonElement assignment)
-    {
-        if (!assignment.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.Object)
-            return false;
-
-        return ODataType(target) switch
-        {
-            "microsoft.graph.groupAssignmentTarget" or "microsoft.graph.exclusionGroupAssignmentTarget" =>
-                HasNonblankString(target, "groupId"),
-            "microsoft.graph.allDevicesAssignmentTarget" or "microsoft.graph.allLicensedUsersAssignmentTarget" => true,
-            _ => false
-        };
-    }
+    private static bool HasAssignmentTarget(JsonElement assignment) =>
+        AssignmentTarget.ValidAssignmentTarget(assignment, allowUnknownType: false);
 
     private static WritePlan Rename(Uri endpoint, string type, string property, string name) =>
         new("PATCH", endpoint, RenameBody(type, property, name), endpoint);

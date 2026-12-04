@@ -105,6 +105,8 @@ function Get-GraphAccessToken($Credential, $Scope) {
 $maxPageBytes = 1MB
 $maxCollectionBytes = 4MB
 $maxOutputBytes = 8MB
+$maxRequests = 100
+$strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
 
 function Read-GraphBody($Content, $CancellationToken, $ByteLimit) {
     $stream = $Content.ReadAsStreamAsync().GetAwaiter().GetResult()
@@ -117,7 +119,7 @@ function Read-GraphBody($Content, $CancellationToken, $ByteLimit) {
             }
             $body.Write($buffer, 0, $count)
         }
-        $text = [Text.Encoding]::UTF8.GetString($body.GetBuffer(), 0, [int]$body.Length)
+        $text = $strictUtf8.GetString($body.GetBuffer(), 0, [int]$body.Length)
         return @{ TooLarge = $false; Text = $text.TrimStart([char]0xFEFF); Bytes = $body.Length }
     } finally {
         $body.Dispose()
@@ -156,9 +158,10 @@ function Invoke-GraphPlan($Client, $Plan, $Token, $Budget = $null) {
     $hasRows = $false
     $remainingCollectionBytes = $maxCollectionBytes
     do {
-        if ($visited.Count -ge 100 -or -not $visited.Add($uri.AbsoluteUri)) {
+        if ($visited.Contains($uri.AbsoluteUri)) {
             throw 'Invalid pagination sequence.'
         }
+        if ($visited.Count -ge $maxRequests) { return @{ code = 'ResponseTooLarge' } }
         $byteLimit = $maxPageBytes
         if ($Plan.Collection) { $byteLimit = [Math]::Min($byteLimit, $remainingCollectionBytes) }
         if ($null -ne $Budget) {
@@ -166,6 +169,7 @@ function Invoke-GraphPlan($Client, $Plan, $Token, $Budget = $null) {
             $Budget.Pages--
             $byteLimit = [Math]::Min($byteLimit, $Budget.Bytes)
         }
+        $null = $visited.Add($uri.AbsoluteUri)
         $page = Send-GraphPage $Client $Plan $uri $Token $byteLimit
         if ($page.Status -lt 200 -or $page.Status -ge 300) {
             return @{ code = 'GraphRejected'; status = $page.Status }
@@ -180,6 +184,10 @@ function Invoke-GraphPlan($Client, $Plan, $Token, $Budget = $null) {
             if ($document.RootElement.ValueKind -ne 'Object') { throw 'Expected a JSON object.' }
             if (-not $Plan.Collection) {
                 return @{ code = 'Ok'; body = $page.Body }
+            }
+            $fields = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($field in $document.RootElement.EnumerateObject()) {
+                if (-not $fields.Add($field.Name)) { throw 'Duplicate Graph collection field.' }
             }
             foreach ($row in $document.RootElement.GetProperty('value').EnumerateArray()) {
                 if ($hasRows) { $null = $collection.Append(',') }
@@ -208,7 +216,7 @@ function Invoke-GraphPlan($Client, $Plan, $Token, $Budget = $null) {
 }
 
 function Invoke-GraphProfileBundle($Client, $Plans, $Token) {
-    $budget = @{ Bytes = $maxCollectionBytes; Pages = 100 }
+    $budget = @{ Bytes = $maxCollectionBytes; Pages = $maxRequests }
     $parts = [System.Collections.Generic.List[string]]::new()
     foreach ($plan in $Plans) {
         $result = Invoke-GraphPlan $Client $plan $Token $budget

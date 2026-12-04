@@ -1,14 +1,14 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="DeviceControl.Desktop.Hunting.HuntingEditor">
-  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+  <ScrollViewer x:Name="WorkspaceScroll" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="20" Spacing="10">
       <TextBlock Text="Hunting" FontSize="24" FontWeight="SemiBold" />
       <ComboBox x:Name="SourceBox" AutomationProperties.Name="Hunting source">
         <ComboBoxItem Content="Embedded fixtures (offline)" />
         <ComboBoxItem Content="Live Microsoft Graph (read-only)" />
       </ComboBox>
-      <TextBlock x:Name="FixtureHelp" Text="Embedded fixtures support the unchanged Discovery and Policy impact presets."
+      <TextBlock x:Name="FixtureHelp" Text="Offline mode runs the Discovery and Policy impact presets as written, using sample data."
                  TextWrapping="Wrap" />
       <StackPanel x:Name="LiveInputs" IsVisible="False" Spacing="6">
         <TextBlock Text="Live queries use the shipped Invoke-DeviceControlGraph.ps1 helper. Enter the absolute path to a trusted PowerShell 7 (pwsh) executable. Microsoft.Graph.Authentication 2.37.0 or later must be available to that executable."
@@ -22,8 +22,10 @@
         <Button x:Name="DiscoveryButton" Content="Discovery preset" />
         <Button x:Name="ImpactButton" Content="Policy impact preset" />
       </WrapPanel>
+      <TextBlock Text="KQL query" FontWeight="SemiBold" />
       <TextBox x:Name="QueryBox" Watermark="KQL query" AutomationProperties.Name="KQL query"
                AcceptsReturn="True" Height="150" FontFamily="monospace" TextWrapping="Wrap" />
+      <TextBlock Text="Query interval (optional)" FontWeight="SemiBold" />
       <TextBox x:Name="IntervalBox" Watermark="P7D or 2026-01-01T00:00Z/2026-01-02T00:00Z"
                AutomationProperties.Name="Query interval" />
       <TextBlock Text="Enter an ISO 8601 duration or a start/end interval with UTC offsets. Clear the field to omit the interval."
@@ -32,9 +34,9 @@
         <Button x:Name="RunButton" Content="Run query" />
         <Button x:Name="CancelButton" Content="Cancel" />
       </WrapPanel>
-      <TextBlock x:Name="QueryStatus" TextWrapping="Wrap" />
+      <TextBlock x:Name="QueryStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
       <TextBlock x:Name="CoverageText" TextWrapping="Wrap" />
-      <Grid x:Name="ResultPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+      <Grid x:Name="ResultPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
             RowSpacing="8">
         <WrapPanel ItemSpacing="8" LineSpacing="8">
           <ComboBox x:Name="FilterColumn" PlaceholderText="Filter column" AutomationProperties.Name="Filter column" />
@@ -49,25 +51,26 @@
         <ListBox Grid.Row="2" x:Name="RowsBox" Height="180" AutomationProperties.Name="Result rows" />
         <TextBox Grid.Row="3" x:Name="RowDetails" Height="130" IsReadOnly="True" AcceptsReturn="True"
                  TextWrapping="Wrap" AutomationProperties.Name="Selected row fields" />
-        <TextBlock Grid.Row="4" x:Name="ExportStatus" TextWrapping="Wrap" />
+        <TextBlock Grid.Row="4" x:Name="ExportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
         <TextBlock Grid.Row="5" Text="Local deny draft" FontSize="18" FontWeight="SemiBold" />
-        <WrapPanel Grid.Row="6" ItemSpacing="8" LineSpacing="8">
-          <Button x:Name="TargetsButton" Content="Load local targets" />
+        <TextBlock Grid.Row="6" x:Name="DraftHint" TextWrapping="Wrap" />
+        <WrapPanel Grid.Row="7" ItemSpacing="8" LineSpacing="8">
+          <Button x:Name="TargetsButton" Content="Load project policies" />
           <ComboBox x:Name="TargetBox" PlaceholderText="Project / policy" AutomationProperties.Name="Project and policy" />
           <ComboBox x:Name="RuleBox" PlaceholderText="Affected deny rule" AutomationProperties.Name="Affected deny rule" />
           <ComboBox x:Name="OperationBox" PlaceholderText="Denied operation" AutomationProperties.Name="Denied operation" />
           <Button x:Name="DraftPreviewButton" Content="Review draft" />
         </WrapPanel>
-        <TextBox Grid.Row="7" x:Name="DraftReview" MinHeight="100" MaxHeight="200" IsReadOnly="True"
+        <TextBox Grid.Row="8" x:Name="DraftReview" IsVisible="False" MinHeight="100" MaxHeight="200" IsReadOnly="True"
                  AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="Draft review details" />
-        <CheckBox Grid.Row="8" x:Name="ConfirmBox" Content="I reviewed the target, rule, operation, and wider match scope." />
-        <Button Grid.Row="9" x:Name="SaveDraftButton" Content="Save local draft" />
-        <TextBlock Grid.Row="10" x:Name="DraftStatus" TextWrapping="Wrap" />
-        <WrapPanel Grid.Row="11" ItemSpacing="8" LineSpacing="8">
+        <CheckBox Grid.Row="9" x:Name="ConfirmBox" Content="I reviewed the target, rule, operation, and wider match scope." />
+        <Button Grid.Row="10" x:Name="SaveDraftButton" Content="Save local draft" />
+        <TextBlock Grid.Row="11" x:Name="DraftStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <WrapPanel Grid.Row="12" ItemSpacing="8" LineSpacing="8">
           <ComboBox x:Name="PlatformBox" PlaceholderText="Candidate platform" AutomationProperties.Name="Candidate platform" />
           <Button x:Name="CandidateButton" Content="Preview inventory candidate" />
         </WrapPanel>
-        <TextBlock Grid.Row="12" x:Name="CandidateStatus" TextWrapping="Wrap" />
+        <TextBlock Grid.Row="13" x:Name="CandidateStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
       </Grid>
     </StackPanel>
   </ScrollViewer>

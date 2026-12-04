@@ -85,6 +85,7 @@ def main():
                 receipt["lifecycle"] = verify_lifecycle(
                     earlier, digest, temp, args.rid, entry, True, payload,
                     replacement=(later, later_digest, later_payload),
+                    extraction_stdout=2,  # OS stderr, even if Python's stderr is redirected.
                 )
     print(json.dumps(receipt, indent=2))
 

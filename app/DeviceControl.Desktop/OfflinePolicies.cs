@@ -1,6 +1,7 @@
 using System.Xml.Linq;
 using DeviceControl.Desktop.Hunting;
 using DeviceControl.Desktop.Policies;
+using DeviceControl.Formats.Windows;
 using DeviceControl.Hunting;
 using DeviceControl.Projects;
 
@@ -44,15 +45,10 @@ internal sealed class OfflinePolicies(ProjectSession session)
 
         return project.Policies.Where(policy => policy.Platform == platform)
             .Select(policy => new DraftTarget(policy.Name,
-                new(project.Id.ToString(), policy.Id.ToString(), DevicePlatform.Windows), DenyRules(Read(policy))))
+                new(project.Id.ToString(), policy.Id.ToString(), DevicePlatform.Windows),
+                Read(policy).WindowsDenyRules.Select(item => new AffectedDenyRule(item.Id, item.Name)).ToArray()))
             .Where(target => target.Rules.Count > 0).ToArray();
     }
-
-    private static AffectedDenyRule[] DenyRules(PolicyEditorService editor) =>
-        !editor.Report.CanExport ? [] : editor.Search(null).Where(item => item.Kind == PolicyItemKind.Rule &&
-            !string.IsNullOrWhiteSpace(item.Name) && XElement.Parse(editor.Read(item).Payload).Elements("Entry")
-                .Any(entry => (string?)entry.Element("Type") == "Deny"))
-            .Select(item => new AffectedDenyRule(item.Id, item.Name)).ToArray();
 
     internal void SaveDraft(LocalDenyDraft draft, Platform? platform)
     {
@@ -64,10 +60,10 @@ internal sealed class OfflinePolicies(ProjectSession session)
         var policy = project.Policies.Single(item => item.Id == policyId);
         var editor = Read(policy);
         var rule = editor.Search(null).Single(item => item.Kind == PolicyItemKind.Rule && item.Id == review.Rule.Id);
-        var mask = review.Operation switch { DeniedOperation.Read => 9, DeniedOperation.Write => 18, DeniedOperation.Execute => 36, _ => 0 };
+        var mask = review.Operation switch { DeniedOperation.Read => 9u, DeniedOperation.Write => 18u, DeniedOperation.Execute => 36u, _ => 0u };
         if (!XElement.Parse(editor.Read(rule).Payload).Elements("Entry").Any(entry =>
-                (string?)entry.Element("Type") == "Deny" &&
-                int.TryParse((string?)entry.Element("AccessMask"), out var access) && (access & mask) != 0))
+                WindowsPolicy.ReadEntryType(entry) == "Deny" &&
+                WindowsPolicy.ReadAccessMask(entry) is { } access && (access & mask) != 0))
             throw new InvalidOperationException("The selected rule has no deny entry for the reviewed operation.");
 
         var stored = new ProjectDenyDraft(policyId, review.Rule.Id, review.Rule.ObservedPolicyName,

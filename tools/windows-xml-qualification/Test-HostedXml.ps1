@@ -4,6 +4,8 @@ if (!$IsWindows -or $env:HOSTED_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIO
     throw 'This qualification requires a GitHub-hosted Windows job.'
 }
 
+. (Join-Path $PSScriptRoot 'Get-HostedXmlResult.ps1')
+
 function Write-Evidence([string] $Line) {
     Write-Host $Line
     Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ('- ' + $Line)
@@ -56,7 +58,7 @@ dotnet run --project (Join-Path $PSScriptRoot 'ExportFixture.csproj') --configur
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture export failed.' }
 
 $allPassed = $true
-$unsupported = 0
+$cliRejectedCount = 0
 $fixtures = [ordered]@{ 'Groups.xml' = '-Groups'; 'PolicyRules.xml' = '-Rules' }
 foreach ($file in $fixtures.Keys) {
     $path = Join-Path $directory $file
@@ -72,34 +74,17 @@ foreach ($file in $fixtures.Keys) {
     }
 
     Write-Evidence "$file MpCmdRun exit status: $status"
-    $kind = $mode.TrimStart('-')
-    $markers = @(
-        "DC policy $kind parsing succeeded"
-        "$kind verified with success"
-    )
-    $lines = @($output | ForEach-Object { ([string]$_).Trim() })
-    # Retain known diagnostics and HRESULTs only. Native output can contain machine-local data.
-    $safe = @($lines | Where-Object {
-        $_ -in $markers -or $_ -match '^Has Group Dependency Loop: (yes|no)$' -or
-        $_ -match '^DC policy (groups|rules) parsing failed[.!]?$'
-    })
-    foreach ($code in [regex]::Matches(($lines -join "`n"), '(?i)\b0x[0-9a-f]{8}\b').Value | Select-Object -Unique) {
-        $safe += "Diagnostic code $code"
-    }
-    if (($lines -join "`n") -match 'invalid command line argument|unknown command|not supported|unsupported command') {
-        $safe += 'CLI reported an invalid or unsupported command.'
-        $unsupported++
-    }
-    if ($safe.Count -eq 0) { $safe = @('No recognized native diagnostic. Other output withheld.') }
-    foreach ($line in $safe) { Write-Evidence "$file diagnostic: $line" }
-    if ($status -ne 0 -or $markers[0] -notin $lines -or $markers[1] -notin $lines) {
+    $result = Get-HostedXmlResult -Status $status -Mode $mode -Output $output
+    foreach ($line in $result.Diagnostics) { Write-Evidence "$file diagnostic: $line" }
+    if ($result.Outcome -eq 'CliRejected') { $cliRejectedCount++ }
+    if ($result.Outcome -ne 'Passed') {
         $allPassed = $false
     }
 }
 
 if ($allPassed) {
     Write-Evidence 'PASSED: hosted native parser validated both synthetic exports. Endpoint enforcement and lab qualification remain open.'
-} elseif ($unsupported -eq $fixtures.Count) {
+} elseif ($cliRejectedCount -eq $fixtures.Count) {
     Write-Evidence 'SKIPPED: the hosted MpCmdRun rejected the parser command for both exports.'
 } else {
     Write-Evidence 'UNCONFIRMED: expected native validation evidence is missing for at least one export.'

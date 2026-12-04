@@ -1,6 +1,9 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using DeviceControl.Desktop.Policies;
@@ -10,15 +13,22 @@ namespace DeviceControl.Desktop;
 
 internal sealed class PoliciesView : UserControl
 {
+    private const string ReadOnlyReason = "Read-only. The selected item has no editable fields.";
+
     private readonly MainWindow owner;
     private readonly ProjectSession session;
     private readonly OfflinePolicies workflows;
     private readonly PolicyExport policyExport;
-    private readonly ComboBox policies = new();
-    private readonly ComboBox formats = new();
+    private readonly ComboBox policies = new() { PlaceholderText = "Select a policy", MinWidth = 160 };
+    private readonly ComboBox formats = new() { PlaceholderText = "Choose a format", MinWidth = 160 };
     private readonly TextBox search = Ui.Input("Search policy groups and rules");
     private readonly ListBox items = new();
-    private readonly TextBlock diagnostics = Ui.Text("");
+    private readonly TextBlock diagnosticStatus = Ui.Text("");
+    private readonly TextBox diagnostics = new()
+    {
+        IsReadOnly = true, IsVisible = false, AcceptsReturn = true, MaxHeight = 150, TextWrapping = TextWrapping.Wrap
+    };
+    private readonly TextBlock editReason = Ui.Text(ReadOnlyReason);
     private readonly TextBlock payload = Ui.Text("");
     private readonly Button import;
     private readonly Button edit;
@@ -29,6 +39,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Func<string, Task<string?>>? pickPolicyPath;
     private bool previewInProgress;
     private PolicyEditorService? editor;
+    private PolicyDetail? selectedDetail;
 
     private ProjectPolicy? Policy => (policies.SelectedItem as PolicyChoice)?.Policy;
     private PolicyItem? Item => (items.SelectedItem as ItemChoice)?.Item;
@@ -51,11 +62,25 @@ internal sealed class PoliciesView : UserControl
         layout.Place(Ui.Actions(Ui.Stack(Ui.Text("Project policy"), policies),
             Ui.Stack(Ui.Text("Import format"), formats)), 0);
         layout.Place(Ui.Actions(import, edit, export, drafts, intune), 1);
-        layout.Place(diagnostics, 2);
+        AutomationProperties.SetName(policies, "Project policy");
+        AutomationProperties.SetName(formats, "Policy import format");
+        formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
+        {
+            PolicyFileFormat.WindowsXmlPair => "Windows XML (Groups and PolicyRules)",
+            PolicyFileFormat.MacJson => "macOS JSON",
+            PolicyFileFormat.MacMobileConfig => "macOS configuration profile (.mobileconfig)",
+            _ => format.ToString()
+        }));
+        AutomationProperties.SetName(diagnostics, "Policy diagnostics");
+        ScrollViewer.SetVerticalScrollBarVisibility(diagnostics, ScrollBarVisibility.Auto);
+        layout.Place(Ui.Stack(diagnosticStatus, diagnostics), 2);
         layout.Place(search, 3);
         var details = new Grid { ColumnDefinitions = new("2*,3*"), ColumnSpacing = 12 };
         details.Place(items, 0);
-        details.Place(new ScrollViewer { Content = payload }, 0, 1);
+        var itemDetail = new Grid { RowDefinitions = new("Auto,*") };
+        itemDetail.Place(editReason, 0);
+        itemDetail.Place(new ScrollViewer { Content = payload }, 1);
+        details.Place(itemDetail, 0, 1);
         layout.Place(details, 4);
         Content = layout;
 
@@ -63,11 +88,17 @@ internal sealed class PoliciesView : UserControl
         formats.SelectionChanged += (_, _) => UpdateButtons();
         items.SelectionChanged += (_, _) =>
         {
-            payload.Text = Item is { } item ? editor?.Read(item).Payload ?? "" : "";
+            selectedDetail = Item is { } item ? editor?.Read(item) : null;
+            payload.Text = selectedDetail?.Payload ?? "";
+            editReason.IsVisible = selectedDetail is { CanEdit: false };
+            AutomationProperties.SetHelpText(edit, editReason.IsVisible ? ReadOnlyReason : null);
             UpdateButtons();
         };
         search.TextChanged += (_, _) => ShowItems();
+        editReason.IsVisible = false;
     }
+
+    internal bool FocusSearch() => search.Focus(NavigationMethod.Tab);
 
     internal void Refresh(Guid? selected = null)
     {
@@ -91,18 +122,27 @@ internal sealed class PoliciesView : UserControl
     {
         items.ItemsSource = null;
         editor = null;
+        diagnosticStatus.Text = Policy is null ? EmptyPolicyGuidance() : "";
         diagnostics.Text = "";
+        diagnostics.IsVisible = false;
         try
         {
             if (Policy is { } policy)
             {
                 editor = OfflinePolicies.Read(policy);
-                diagnostics.Text = editor.Report.Diagnostics.Count == 0
-                    ? $"{editor.Report.Groups} groups · {editor.Report.Rules} rules · Valid"
-                    : string.Join(Environment.NewLine, editor.Report.Diagnostics.Take(4).Select(issue => issue.Message));
+                var report = editor.Report;
+                if (report.Diagnostics.Count == 0)
+                    diagnosticStatus.Text = $"{report.Groups} groups · {report.Rules} rules · Valid";
+                else
+                {
+                    diagnosticStatus.Text = $"Policy diagnostics ({report.Diagnostics.Count})";
+                    diagnostics.Text = string.Join(Environment.NewLine,
+                        report.Diagnostics.Select(issue => $"{issue.Location} · {issue.Message}"));
+                    diagnostics.IsVisible = true;
+                }
             }
         }
-        catch (Exception error) { diagnostics.Text = Ui.Error(error); }
+        catch (Exception error) { diagnosticStatus.Text = Ui.Error(error); }
         ShowItems();
     }
 
@@ -114,18 +154,28 @@ internal sealed class PoliciesView : UserControl
 
     private void UpdateButtons()
     {
-        import.IsEnabled = session.Current is not null && formats.SelectedItem is PolicyFileFormat;
-        edit.IsEnabled = Item is not null;
+        formats.IsEnabled = session.Current is not null && owner.ActivePlatform is not null;
+        policies.IsEnabled = policies.ItemCount > 0;
+        search.IsEnabled = editor is not null;
+        import.IsEnabled = formats.IsEnabled && formats.SelectedItem is PolicyFileFormat;
+        edit.IsEnabled = selectedDetail?.CanEdit == true;
         export.IsEnabled = editor?.Report.CanExport == true;
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
         intune.IsEnabled = !previewInProgress && owner.ActivePlatform is not null;
     }
 
+    private string EmptyPolicyGuidance() =>
+        session.Current is null ? "Open or create a project to import a policy." :
+        owner.ActivePlatform is null ? "Choose the policy’s platform to see its import formats." :
+        policies.ItemCount == 0 ? "Choose an import format, then select Import policy." :
+        "Select a project policy to view its groups and rules.";
+
     private async Task PreviewIntune()
     {
         if (previewInProgress || owner.ActivePlatform is not { } platform)
             return;
-        var project = session.Current;
+        var openInstance = session.OpenInstance;
+        var hasProject = session.Current is not null;
         previewInProgress = true;
         UpdateButtons();
         try
@@ -134,7 +184,7 @@ internal sealed class PoliciesView : UserControl
             if (stream is null)
                 return;
             var preview = await IntuneImportPreview.ReadFixtureAsync(stream, platform);
-            bool SameContext() => ReferenceEquals(project, session.Current) && owner.ActivePlatform == platform;
+            bool SameContext() => session.OpenInstance == openInstance && owner.ActivePlatform == platform;
             if (!SameContext())
             {
                 owner.Report("Project or platform changed. Open the Intune preview again.");
@@ -148,7 +198,7 @@ internal sealed class PoliciesView : UserControl
             };
             AutomationProperties.SetName(summary, "Intune target preview");
             var layout = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new Thickness(20), RowSpacing = 10 };
-            layout.Place(Ui.Text(preview.CanImport && project is null
+            layout.Place(Ui.Text(preview.CanImport && !hasProject
                 ? "Offline preview. Open a local project to enable macOS import."
                 : "Offline preview from a local fixture."), 0);
             layout.Place(summary, 1);
@@ -160,7 +210,7 @@ internal sealed class PoliciesView : UserControl
             var close = Ui.Button("Close preview", () => dialog.Close(false));
             close.IsCancel = true;
             var actions = Ui.Actions(close);
-            if (preview.CanImport && project is not null)
+            if (preview.CanImport && hasProject)
                 actions.Children.Add(Ui.Button("Confirm local macOS import", () => dialog.Close(true)));
             layout.Place(actions, 2);
             dialog.Opened += (_, _) => close.Focus();
@@ -252,9 +302,9 @@ internal sealed class PoliciesView : UserControl
 
     private async Task Edit()
     {
-        if (Policy is not { } policy || Item is not { } item || editor is null)
+        if (Policy is not { } policy || selectedDetail is not { CanEdit: true } detail)
             return;
-        var detail = editor.Read(item);
+        var item = detail.Item;
         var fields = new List<Ui.EditField>();
         if (detail.CanRename)
             fields.Add(new("Name", item.Name));
@@ -262,8 +312,6 @@ internal sealed class PoliciesView : UserControl
             fields.Add(new("Included group IDs (comma or newline separated)", detail.Include, Multiline: true));
         if (detail.Exclude is not null)
             fields.Add(new("Excluded group IDs (comma or newline separated)", detail.Exclude, Multiline: true));
-        if (fields.Count == 0)
-            return;
         var values = await Ui.EditFields(owner, "Edit policy item", fields);
         if (values is null)
             return;
@@ -280,22 +328,53 @@ internal sealed class PoliciesView : UserControl
             return;
         var files = editor.Export(format);
         var destinations = new List<PolicyExport.Destination>();
-        foreach (var file in files)
+        try
         {
-            var path = await owner.PickExportPath(new()
+            for (var index = 0; index < files.Count; index++)
             {
-                Title = $"Export {file.Name}",
-                SuggestedFileName = file.Name
-            });
-            if (path is null)
-            {
-                owner.Report("Policy export canceled.");
-                return;
+                var file = files[index];
+                var step = files.Count > 1 ? $" ({index + 1} of {files.Count})" : "";
+                var guidance = files.Count > 1 ? " Both locations are required before writing the files." : "";
+                owner.Report($"Choose where to save {file.Name}{step}.{guidance}");
+                var path = await owner.PickExportPath(new()
+                {
+                    Title = $"Export {file.Name}{step}",
+                    SuggestedFileName = file.Name,
+                    ShowOverwritePrompt = false
+                });
+                if (path is null)
+                {
+                    owner.Report("Policy export canceled. No files were written.");
+                    return;
+                }
+                destinations.Add(PolicyExport.Destination.Capture(path, file.Text));
             }
-            destinations.Add(new(path, file.Text));
+            var existing = destinations.Where(destination => destination.File is not null)
+                .Select(destination => destination.SelectedPath).ToArray();
+            if (existing.Length > 0)
+            {
+                PolicyExport.ValidateDestinations(destinations);
+                var action = existing.Length == 1 ? "Replace file" : "Replace files";
+                var message = string.Join(Environment.NewLine, new[]
+                {
+                    "Existing files will be moved to backup paths. The app reports those paths after export.",
+                    ""
+                }.Concat(existing));
+                if (!await Ui.Confirm(owner, "Replace existing policy files?", message, action))
+                {
+                    owner.Report("Policy export canceled. No files were written.");
+                    return;
+                }
+            }
+            var backups = policyExport.Publish(destinations);
+            owner.Report(string.Join(Environment.NewLine, new[] { "Local policy files exported." }
+                .Concat(backups.Select(path => $"Previous file moved to backup path '{path}'."))));
         }
-        policyExport.Publish(destinations);
-        owner.Report("Local policy files exported.");
+        finally
+        {
+            foreach (var destination in destinations)
+                destination.Dispose();
+        }
     }
 
     private async Task ViewDrafts()
@@ -308,9 +387,24 @@ internal sealed class PoliciesView : UserControl
                 .Select(draft => $"{draft.ObservedPolicyName} · {draft.RuleId} · {draft.Operation} · " +
                     $"{draft.IdentifierKind}: {draft.Identifier} {draft.Product} · " +
                     $"{draft.Source}, row {draft.RowNumber} · {draft.OtherMatches} other matches, " +
-                    $"{draft.MissingIdentifiers} rows without comparable identifiers").ToArray()
+                    $"{draft.MissingIdentifiers} rows without comparable identifiers").ToArray(),
+            ItemTemplate = new FuncDataTemplate<string>((draft, _) => Ui.Text(draft ?? ""))
         };
-        var dialog = new Window { Title = "Local reviewed drafts", Width = 840, Height = 420, Content = list };
+        AutomationProperties.SetName(list, "Reviewed local drafts");
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        var layout = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new Thickness(20), RowSpacing = 12 };
+        var dialog = new Window
+        {
+            Title = "Local reviewed drafts", Width = 760, Height = 360,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = layout
+        };
+        layout.Place(Ui.Text(policy.Name, 18, true), 0);
+        layout.Place(list, 1);
+        var close = Ui.Button("Close", () => dialog.Close());
+        close.IsCancel = true;
+        layout.Place(close, 2);
+        dialog.Opened += (_, _) => close.Focus();
         await dialog.ShowDialog(owner);
     }
 

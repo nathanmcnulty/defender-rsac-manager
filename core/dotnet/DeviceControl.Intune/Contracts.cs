@@ -45,6 +45,8 @@ public sealed record ChangeRequest(
 public interface IWindowsIntuneAdapter
 {
     Task<ResourceState> ReadProfileAsync(TenantScope tenant, string id, CancellationToken ct);
+
+    /// <summary>Include the service-declared referencingConfigurationPolicyCount as an invariant integer in Metadata.</summary>
     Task<ResourceState> ReadReusableGroupAsync(TenantScope tenant, string id, CancellationToken ct);
 
     /// <summary>Return every referencing profile, with complete assignment state.</summary>
@@ -59,7 +61,7 @@ public interface IWindowsIntuneAdapter
     /// </summary>
     Task<string> CreateReusableGroupAsync(TenantScope tenant, Guid operationId, CloneSpec clone, CancellationToken ct);
 
-    /// <summary>Return only groups authoritatively correlated to this create operation.</summary>
+    /// <summary>Return only complete group states authoritatively correlated to this create operation.</summary>
     Task<IReadOnlyList<ResourceState>> FindCreatedGroupsAsync(TenantScope tenant, Guid operationId, CancellationToken ct);
 
     Task ReplaceReusableReferenceAsync(TenantScope tenant, string profileId, string slot,
@@ -93,6 +95,26 @@ public sealed record OperationSnapshot(
     CloneSpec? PlannedClone);
 
 public enum ApplyStatus { Verified, NoChanges, Drift, AlreadyRecorded, Stopped }
-public sealed record ApplyResult(ApplyStatus Status, string Detail, string? CreatedGroupId = null);
+public enum ApplyStopStage
+{
+    SettingsUpdate,
+    SettingsReadBack,
+    CloneCreation,
+    CloneReadBack,
+    PreBindingDriftCheck,
+    ProfileReferenceUpdate,
+    ProfileReadBack,
+    BoundCloneReadBack,
+    SourceGroupReadBack
+}
+
+public enum ApplyStopReason { CallerCancellation, AdapterFailure, ReadBackMismatch, DriftDetected }
+
+public sealed record ApplyResult(ApplyStatus Status, string Detail, string? CreatedGroupId = null)
+{
+    public ApplyStopStage? StopStage { get; init; }
+    public ApplyStopReason? StopReason { get; init; }
+}
+
 public enum ReconciliationStatus { UnknownOperation, Unresolved, VerifiedClone }
 public sealed record ReconciliationResult(ReconciliationStatus Status, string? GroupId = null);

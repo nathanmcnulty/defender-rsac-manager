@@ -8,6 +8,11 @@ Build or run `DeviceControl.Desktop.csproj` with .NET 8. Create or open a local 
 
 To opt in, select **Live Microsoft Graph (read-only)** and enter the intended tenant's non-empty, hyphenated GUID and the absolute path to a trusted PowerShell 7 or later (`pwsh`) executable with `Microsoft.Graph.Authentication` 2.37.0 or later available. Review the KQL and interval, then select **Run live query**. The shipped helper can open a browser for delegated sign-in. See the [administrator guide](../../docs/admin-guide.md#opt-in-to-live-hunting) for access and cancellation details and the [release gates](../../docs/release-gates.md) for open validation requirements.
 
+Use **Ctrl+F** to focus the shared inventory search in Groups, the policy item
+search in Policies, or the results filter after running a Hunting query.
+Use **Ctrl+1** for Groups, **Ctrl+2** for Policies, and **Ctrl+3** for Hunting.
+On macOS, use Command in place of Ctrl for these shortcuts.
+
 ## Packaged smoke
 
 Run the installed `DeviceControl.Desktop` executable with only `--smoke` in a graphical session. On Linux, an Xvfb session can supply the display. On macOS, invoke the executable inside `.app/Contents/MacOS`. Wait for the process and capture stdout, stderr and exit code.
@@ -34,4 +39,6 @@ Run `dotnet run --project tests/DeviceControl.Desktop.UiFixtures -c Release` fro
 
 Windows XML export collects both local file paths before staging the files. It compares existing file identities and parent directory identities, including hard links and local Windows drive aliases. It rejects final-component symlinks and case-equivalent destinations. After a publication failure, rollback restores original files to empty destinations with an atomic no-overwrite move. Filesystems without that operation cannot publish the files. If a destination remains occupied, rollback leaves that file in place and reports the retained original backup path. Inspect the current files and the reported backups before retrying the export.
 
-A partial export can therefore leave one newly published file alongside one restored original, even when no other process modified either file. File identity is diagnostic after publication. A matching identity cannot protect a later path-based deletion from a concurrent replacement, so rollback never deletes a destination to make room for its backup. This recovery does not cover process or machine crashes.
+A partial export can therefore leave one newly published file alongside one restored original, even when no other process modified either file. Rollback leaves published destinations in place and restores only to a vacant path. This recovery does not cover process or machine crashes.
+
+Use trusted destination directories for policy and Hunting CSV exports. Open handles keep staged, selected, and displaced file identities from being recycled while publication or recovery checks are in progress. Native moves reject an occupied target atomically. Source identity checks are separate observations from the move. Directory paths, file names, and file contents can change between observations or after the final check. Treat recovery paths in status messages as observations and inspect them before using them.

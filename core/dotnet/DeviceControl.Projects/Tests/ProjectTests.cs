@@ -185,6 +185,29 @@ public sealed class ProjectTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
     }
 
+    [Theory]
+    [InlineData("policies", "[]")]
+    [InlineData("policies", "null")]
+    [InlineData("denyDrafts", "[]")]
+    [InlineData("denyDrafts", "null")]
+    public void RejectsVersionOneWithVersionTwoFields(string field, string value)
+    {
+        var store = MakeStore();
+        var snapshot = store.Create(MakeProject());
+        var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(store.Path))!;
+        document["version"] = 1;
+        var project = document["project"]!.AsObject();
+        project.Remove("policies");
+        project.Remove("denyDrafts");
+        project[field] = System.Text.Json.Nodes.JsonNode.Parse(value);
+        var edited = document.ToJsonString();
+        File.WriteAllText(store.Path, edited);
+
+        Assert.Throws<JsonException>(() => store.Load());
+        Assert.Throws<ProjectConflictException>(() => store.Save(snapshot, snapshot.Project));
+        Assert.Equal(edited, File.ReadAllText(store.Path));
+    }
+
     [Fact]
     public void UpgradesVersionOneWithoutLosingInventoryOrMembership()
     {
@@ -227,6 +250,76 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public void UnixProjectSessionRejectsLeafSymlinks()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var store = MakeStore();
+        store.Create(MakeProject());
+        var alias = new ProjectStore(Path.Combine(directory, "alias.project.json"));
+        File.CreateSymbolicLink(alias.Path, store.Path);
+
+        Assert.ThrowsAny<IOException>(() => alias.Load());
+        Assert.Equal(store.Path, new FileInfo(alias.Path).LinkTarget);
+        Assert.False(File.Exists(alias.Path + ".lock"));
+    }
+
+    [Fact]
+    public void UnixSaveRejectsLeafSwappedForSymlinkWithIdenticalBytes()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var store = MakeStore();
+        var snapshot = store.Create(MakeProject());
+        var originalBytes = File.ReadAllBytes(store.Path);
+        var originalMode = File.GetUnixFileMode(store.Path);
+        var target = Path.Combine(directory, "original.project.json");
+        File.Move(store.Path, target);
+        File.CreateSymbolicLink(store.Path, target);
+
+        Assert.ThrowsAny<IOException>(() => store.Save(snapshot, snapshot.Project with { Name = "Changed" }));
+        Assert.Equal(target, new FileInfo(store.Path).LinkTarget);
+        Assert.Equal(originalBytes, File.ReadAllBytes(target));
+        Assert.Equal(originalMode, File.GetUnixFileMode(target));
+        Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
+    }
+
+    [Fact]
+    public void UnixSaveRejectsDifferentInodeWithIdenticalBytes()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var store = MakeStore();
+        var snapshot = store.Create(MakeProject());
+        var original = Path.Combine(directory, "original.project.json");
+        File.Move(store.Path, original);
+        File.Copy(original, store.Path);
+
+        Assert.Throws<ProjectConflictException>(() => store.Save(snapshot, snapshot.Project with { Name = "Changed" }));
+        Assert.Equal(File.ReadAllBytes(original), File.ReadAllBytes(store.Path));
+        Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
+    }
+
+    [Fact]
+    public void UnixStagingRejectsOwnershipTransfer()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var store = MakeStore();
+        store.Create(MakeProject());
+        using var staging = UnixProjectFile.Open(store.Path);
+        var before = UnixProjectFile.Stat(staging.SafeFileHandle);
+        var differentOwner = before.Owner with { User = before.Owner.User ^ 1u };
+
+        Assert.Throws<IOException>(() => UnixProjectFile.PreserveOwnership(staging.SafeFileHandle, differentOwner));
+        Assert.Equal(before, UnixProjectFile.Stat(staging.SafeFileHandle));
+    }
+
+    [Fact]
     public void UnixProjectIsCreatedPrivateAndSavePreservesOwnerOnlyMode()
     {
         if (OperatingSystem.IsWindows())
@@ -238,8 +331,12 @@ public sealed class ProjectTests : IDisposable
         Assert.Equal((UnixFileMode)0, File.GetUnixFileMode(store.Path) & ~privateMode);
 
         File.SetUnixFileMode(store.Path, privateMode);
+        var before = UnixProjectFile.StatLeaf(store.Path);
         var saved = store.Save(initial, initial.Project with { Name = "Private edit" });
+        var after = UnixProjectFile.StatLeaf(store.Path);
         Assert.Equal(privateMode, File.GetUnixFileMode(store.Path));
+        Assert.Equal(before.Owner, after.Owner);
+        Assert.NotEqual(before.FileIdentity, after.FileIdentity);
         Assert.Equal(saved.Revision, store.Load().Revision);
     }
 

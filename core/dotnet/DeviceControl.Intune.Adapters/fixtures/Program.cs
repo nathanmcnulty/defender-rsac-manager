@@ -74,6 +74,14 @@ var groupRename = Windows.RenameGroup(group, "fixture-group-definition", "Rename
 Require(groupRename.Body!.Value.EnumerateObject().Count() == 2 &&
     Windows.VerifyGroupRename(impact, impact with { Group = Change(group, "displayName", "Renamed") }, "Renamed"),
     "Windows reusable rename preserves the instance and consumer state");
+var truncatedImpact = impact with { ReferencingProfiles = [before] };
+Require(!Windows.VerifyGroupRename(truncatedImpact,
+    truncatedImpact with { Group = Change(group, "displayName", "Renamed") }, "Renamed"),
+    "Windows reusable rename rejects matching truncated consumer snapshots");
+var duplicatedImpact = impact with { ReferencingProfiles = [before, before] };
+Require(!Windows.VerifyGroupRename(duplicatedImpact,
+    duplicatedImpact with { Group = Change(group, "displayName", "Renamed") }, "Renamed"),
+    "Windows reusable rename rejects matching duplicate consumers even when counts agree");
 Require(new[] { Windows.CreateProfile(), Windows.CreateGroup(), Windows.UpdateProfileSettings(), Windows.UpdateGroupSettings() }
     .All(plan => plan.Status == ContractStatus.Unsupported && plan.Body is null && plan.Endpoint is null),
     "Unconfirmed Windows settings and create operations fail closed");
@@ -83,6 +91,21 @@ await Reject(() => GraphRead.AllAsync((_, _) => Task.FromResult(Parse(
 await Reject(() => GraphRead.AllAsync((_, _) => Task.FromResult(Parse(
     """{"value":[],"@odata.nextLink":"https://graph.microsoft.com/beta/deviceManagement/configurationPolicies"}""")),
     Windows.Profiles), "Reject repeated continuation");
+foreach (var page in new[]
+{
+    """{"value":[{"id":"fixture"}],"value":[]}""",
+    """{"value":[],"value":[{"id":"fixture"}]}""",
+    $$"""{"value":[],"@odata.nextLink":"{{Windows.Profiles.Endpoint}}?$skip=2","@odata.nextLink":null}""",
+    $$"""{"value":[],"@odata.nextLink":null,"@odata.nextLink":"{{Windows.Profiles.Endpoint}}?$skip=2"}""",
+    """{"value":[],"@odata.context":"first","@odata.context":"second"}"""
+})
+{
+    var pageReads = 0;
+    await Reject(() => GraphRead.AllAsync((_, _) => Task.FromResult(++pageReads == 1
+        ? Parse(page) : Parse("""{"value":[]}""")), Windows.Profiles),
+        "Reject duplicate top-level collection fields");
+    Require(pageReads == 1, "Duplicate fields never trigger a continuation");
+}
 responses[Windows.Group("fixture-group").AbsoluteUri] = Change(group, "referencingConfigurationPolicyCount", 3);
 await Reject(() => Windows.ReadImpactAsync(Get, "fixture-group"), "Reject incomplete reference walk");
 responses[Windows.Group("fixture-group").AbsoluteUri] = group;
@@ -256,11 +279,84 @@ Require(update.Method == "PATCH" && update.Body!.Value.EnumerateObject().Count()
     !Mac.VerifyUpdate(update, mac, updated with { Assignments = before.Assignments }),
     "macOS policy-only edit preserves unrelated plist settings, scope tags and assignments");
 
+var originalProjection = Mac.ProjectPolicy(mac.Payload);
+var updatedProjection = Mac.ProjectPolicy(updated.Payload);
+Require(originalProjection.PolicyJson == mac.DeviceControlPolicy && updatedProjection.PolicyJson == policy &&
+    originalProjection.PreservedPayload == updatedProjection.PreservedPayload &&
+    originalProjection.PreservedPayload == Mac.UpdatePolicy(mac, "{}").Body!.Value.GetProperty("payload").GetString(),
+    "macOS projection keeps the same placeholder across policy edits and matches the plist encoding");
+
+var macAssignmentsPath = Mac.Assignments("fixture-mac").Endpoint.AbsoluteUri;
+var originalWindowsAssignments = responses[assignmentsPath];
+static JsonElement Assignment(string targetFields) => Parse(
+    "{\"id\":\"fixture-assignment\",\"target\":{" + targetFields + "}}");
+static JsonElement Envelope(JsonElement row) => JsonSerializer.SerializeToElement(new { value = new[] { row } });
+
+foreach (var malformed in new[]
+{
+    Parse("""{"id":"fixture-assignment"}"""),
+    Assignment("\"id\":\"target-only\""),
+    Assignment("\"@odata.type\":\"#microsoft.graph.groupAssignmentTarget\""),
+    Assignment("\"@odata.type\":\"microsoft.graph.exclusionGroupAssignmentTarget\"")
+})
+{
+    responses[macAssignmentsPath] = Envelope(malformed);
+    await Reject(() => Mac.ReadAsync(Get, "fixture-mac"), "macOS raw read rejects incomplete assignment targets");
+    Require(!Mac.VerifyUpdate(update, mac with { Assignments = [malformed] }, updated with { Assignments = [malformed] }),
+        "macOS public update verifier rejects identical incomplete assignment targets");
+}
+
+const string devicesTarget = "\"@odata.type\":\"#microsoft.graph.allDevicesAssignmentTarget\"";
+const string filterTypeField = "deviceAndAppManagementAssignmentFilterType";
+const string filterIdField = "deviceAndAppManagementAssignmentFilterId";
+foreach (var filterType in new[] { "include", "exclude" })
+{
+    var target = devicesTarget + $",\"{filterTypeField}\":\"{filterType}\"";
+    foreach (var filterId in new[] { "", $",\"{filterIdField}\":null", $",\"{filterIdField}\":42",
+        $",\"{filterIdField}\":\"\"", $",\"{filterIdField}\":\" \"" })
+    {
+        var malformed = Assignment(target + filterId);
+        responses[macAssignmentsPath] = responses[assignmentsPath] = Envelope(malformed);
+        await Reject(() => Mac.ReadAsync(Get, "fixture-mac"), $"macOS rejects {filterType} without a nonblank filter ID");
+        await Reject(() => Windows.ReadProfileAsync(Get, "fixture-policy"), $"Windows rejects {filterType} without a nonblank filter ID");
+        Require(!Mac.VerifyUpdate(update, mac with { Assignments = [malformed] }, updated with { Assignments = [malformed] }) &&
+            !Windows.VerifyProfileRename(before with { Assignments = [malformed] }, renamed with { Assignments = [malformed] }, "Renamed"),
+            $"Both verifiers reject matching {filterType} assignments without a nonblank filter ID");
+    }
+}
+
+foreach (var filterFields in new[] { "", $",\"{filterTypeField}\":\"none\",\"{filterIdField}\":null",
+    $",\"{filterTypeField}\":\"unknownFutureValue\"",
+    $",\"{filterTypeField}\":\"include\",\"{filterIdField}\":\"fixture-filter\"",
+    $",\"{filterTypeField}\":\"exclude\",\"{filterIdField}\":\"fixture-filter\"" })
+{
+    var row = Assignment(devicesTarget + filterFields);
+    responses[macAssignmentsPath] = responses[assignmentsPath] = Envelope(row);
+    var macRead = await Mac.ReadAsync(Get, "fixture-mac");
+    var windowsRead = await Windows.ReadProfileAsync(Get, "fixture-policy");
+    Require(macRead.Assignments.Single().GetRawText() == row.GetRawText() &&
+        windowsRead.Assignments.Single().GetRawText() == row.GetRawText() &&
+        Mac.VerifyUpdate(update, mac with { Assignments = [row] }, updated with { Assignments = [row] }) &&
+        Windows.VerifyProfileRename(windowsRead, renamed with { Assignments = [row] }, "Renamed"),
+        "Both readers and verifiers preserve complete, unfiltered, and unknown filter rows");
+}
+var futureTarget = Assignment("\"@odata.type\":\"#microsoft.graph.futureAssignmentTarget\"");
+responses[macAssignmentsPath] = Envelope(futureTarget);
+Require((await Mac.ReadAsync(Get, "fixture-mac")).Assignments.Single().GetRawText() == futureTarget.GetRawText() &&
+    Mac.VerifyUpdate(update, mac with { Assignments = [futureTarget] }, updated with { Assignments = [futureTarget] }),
+    "macOS preserves a typed unknown target");
+responses[macAssignmentsPath] = Parse("""{"value":[]}""");
+responses[assignmentsPath] = originalWindowsAssignments;
+
 var concurrentXml = Encoding.UTF8.GetString(mac.Payload)
     .Replace("<string>enabled</string>", "<string>disabled</string>", StringComparison.Ordinal);
 responses[Mac.Profile("fixture-mac").AbsoluteUri] =
     Change(mac.Resource, "payload", Convert.ToBase64String(Encoding.UTF8.GetBytes(concurrentXml)));
 var concurrent = await Mac.ReadAsync(Get, "fixture-mac");
+var concurrentProjection = Mac.ProjectPolicy(concurrent.Payload);
+Require(concurrentProjection.PolicyJson == originalProjection.PolicyJson &&
+    concurrentProjection.PreservedPayload != originalProjection.PreservedPayload,
+    "macOS projection detects a DLP-only change outside the policy");
 Require(!concurrent.Payload.SequenceEqual(mac.Payload) && concurrent.DeviceControlPolicy == mac.DeviceControlPolicy &&
     !Mac.VerifyUpdate(update, concurrent, updated),
     "macOS verification rejects a stale plan after a DLP-only baseline change");

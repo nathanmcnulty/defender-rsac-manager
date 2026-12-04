@@ -2,25 +2,24 @@
 import argparse
 import plistlib
 import shutil
+import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from fixture import write_fixture
+from report import CLIENTS, SYSTEMS, executable_member
 
 
 def package(client, system, source, output):
-    filename = {"avalonia": "DesktopBenchmark", "tauri": "tauri-desktop-benchmark"}[client]
-    if system == "windows":
-        filename += ".exe"
+    member = PurePosixPath(executable_member(system, client))
+    filename = member.name
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        payload = root
+        payload = root / member.parent
         if system == "macos":
-            contents = root / "Device Benchmark.app" / "Contents"
-            payload = contents / "MacOS"
             payload.mkdir(parents=True)
-            with (contents / "Info.plist").open("wb") as plist:
+            with (payload.parent / "Info.plist").open("wb") as plist:
                 plistlib.dump({
                     "CFBundleExecutable": filename,
                     "CFBundleIdentifier": f"com.rsac.benchmark.{client}",
@@ -42,14 +41,16 @@ def package(client, system, source, output):
             for path in sorted(root.rglob("*")):
                 if path.is_file():
                     archive.write(path, path.relative_to(root))
-    return executable.relative_to(root).as_posix()
+    return member.as_posix()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("client", choices=("avalonia", "tauri"))
-    parser.add_argument("system", choices=("linux", "windows", "macos"))
+    parser.add_argument("client", choices=CLIENTS)
+    parser.add_argument("system", choices=SYSTEMS)
     parser.add_argument("source", type=Path, help="Avalonia publish directory or Tauri release executable")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    print(package(args.client, args.system, args.source, args.output))
+    entry = package(args.client, args.system, args.source, args.output)
+    # Bash command substitution removes LF but retains CR from Windows text output.
+    sys.stdout.buffer.write(entry.encode("utf-8") + b"\n")

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Input;
 using DeviceControl.Projects;
 
 namespace DeviceControl.Desktop;
@@ -15,12 +16,13 @@ internal sealed class GroupsView : UserControl
     private readonly ListBox groupList = new();
     private readonly ListBox deviceList = new();
     private readonly TextBlock groupInfo = Ui.Text("");
+    private readonly TextBlock inventoryInfo = Ui.Text("");
     private readonly TextBlock detail = Ui.Text("");
-    private readonly List<Button> actions = [];
     private readonly Button membership;
     private readonly Button create;
     private readonly Button rename;
     private readonly Button deleteGroup;
+    private readonly Button addDevice;
     private readonly Button editDevice;
     private readonly Button deleteDevice;
     private readonly Button import;
@@ -42,20 +44,22 @@ internal sealed class GroupsView : UserControl
                 Ui.Text(Group?.MemberIds.Contains(device.Id) == true ? "In selected group" : "", 12)));
         AutomationProperties.SetName(groupList, "Groups on the active platform");
         AutomationProperties.SetName(deviceList, "Shared inventory");
+        AutomationProperties.SetLiveSetting(groupInfo, AutomationLiveSetting.Polite);
+        AutomationProperties.SetLiveSetting(inventoryInfo, AutomationLiveSetting.Polite);
 
         create = ActionButton("_Add group", () => EditGroup(null));
         rename = ActionButton("_Rename", () => EditGroup(Group));
         deleteGroup = ActionButton("Delete group", DeleteGroup);
-        var addDevice = ActionButton("_Add device", () => EditDevice(null));
+        addDevice = ActionButton("_Add device", () => EditDevice(null));
         editDevice = ActionButton("_Edit device", () => EditDevice(Device));
         deleteDevice = ActionButton("Delete device", DeleteDevice);
         membership = ActionButton("Add to group", ToggleMembership);
         import = ActionButton("Import _CSV", ImportCsv);
 
         var groups = Column(Ui.Text("Groups", 20, true), groupSearch,
-            Ui.Actions(create, rename, deleteGroup), groupList, groupInfo);
+            Ui.Actions(create, rename, deleteGroup), groupInfo, groupList);
         var inventory = Column(Ui.Text("Shared inventory", 20, true), deviceSearch,
-            Ui.Actions(addDevice, editDevice, deleteDevice, import), deviceList, Ui.Stack(detail, membership));
+            Ui.Actions(addDevice, editDevice, deleteDevice, import), inventoryInfo, deviceList, Ui.Stack(detail, membership));
         var layout = new Grid { ColumnDefinitions = new("2*,3*"), ColumnSpacing = 22 };
         layout.Place(groups, 0);
         layout.Place(inventory, 0, 1);
@@ -68,28 +72,29 @@ internal sealed class GroupsView : UserControl
             if (!refreshing)
                 Refresh();
         };
-        deviceList.SelectionChanged += (_, _) => UpdateActions();
+        deviceList.SelectionChanged += (_, _) =>
+        {
+            if (!refreshing)
+                UpdateActions();
+        };
     }
 
-    private static Grid Column(Control heading, Control search, Control actions, Control list, Control footer)
+    private static Grid Column(Control heading, Control search, Control actions, Control guidance, Control list, Control? footer = null)
     {
-        var panel = new Grid { RowDefinitions = new("Auto,Auto,Auto,*,Auto"), RowSpacing = 8 };
+        var panel = new Grid { RowDefinitions = new("Auto,Auto,Auto,Auto,*,Auto"), RowSpacing = 8 };
         panel.Place(heading, 0);
         panel.Place(search, 1);
         panel.Place(actions, 2);
-        panel.Place(list, 3);
-        panel.Place(footer, 4);
+        panel.Place(guidance, 3);
+        panel.Place(list, 4);
+        if (footer is not null)
+            panel.Place(footer, 5);
         return panel;
     }
 
-    private Button ActionButton(string label, Func<Task> operation)
-    {
-        var button = Ui.Button(label, () => owner.Run(operation));
-        actions.Add(button);
-        return button;
-    }
+    private Button ActionButton(string label, Func<Task> operation) => Ui.Button(label, () => owner.Run(operation));
 
-    internal void FocusSearch() => deviceSearch.Focus();
+    internal bool FocusSearch() => deviceSearch.Focus(NavigationMethod.Tab);
 
     internal void Refresh(Guid? groupId = null, Guid? deviceId = null)
     {
@@ -102,16 +107,26 @@ internal sealed class GroupsView : UserControl
             deviceId ??= Device?.Id;
             var project = session.Current;
             var query = groupSearch.Text?.Trim() ?? "";
-            var groups = project?.Groups.Where(group => group.Platform == owner.ActivePlatform &&
-                group.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray() ?? [];
+            var platform = owner.ActivePlatform;
+            var platformGroups = project?.Groups.Where(group => group.Platform == platform).ToArray() ?? [];
+            var groups = query.Length == 0 ? platformGroups
+                : platformGroups.Where(group => group.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
             groupList.ItemsSource = groups;
             groupList.SelectedItem = groups.FirstOrDefault(group => group.Id == groupId);
             var devices = project is null ? [] : Inventory.Search(project, deviceSearch.Text).ToArray();
             deviceList.ItemsSource = devices;
             deviceList.SelectedItem = devices.FirstOrDefault(device => device.Id == deviceId);
-            groupInfo.Text = project is null ? "Open or create a project to manage groups."
-                : groups.Length == 0 ? "No matching groups on the active platform."
-                : $"{groups.Length} matching {(groups.Length == 1 ? "group" : "groups")}";
+            groupInfo.Text = platform switch
+            {
+                null => "",
+                _ when project is null => "",
+                _ when platformGroups.Length == 0 =>
+                    $"No groups for {MainWindow.PlatformLabel(platform.Value)} yet. Select Add group to create one.",
+                _ when groups.Length == 0 => "No groups match your search. Clear or change the search.",
+                _ when Group is null => "Select a group to manage its devices or import a CSV.",
+                _ => ""
+            };
+            groupInfo.IsVisible = groupInfo.Text.Length > 0;
             UpdateActions();
         }
         finally { refreshing = false; }
@@ -119,19 +134,30 @@ internal sealed class GroupsView : UserControl
 
     private void UpdateActions()
     {
-        foreach (var button in actions)
-            button.IsEnabled = session.Current is not null;
-        groupSearch.IsEnabled = deviceSearch.IsEnabled = session.Current is not null;
-        create.IsEnabled = session.Current is not null && owner.ActivePlatform is not null;
+        var project = session.Current;
+        deviceSearch.IsEnabled = addDevice.IsEnabled = project is not null;
+        groupSearch.IsEnabled = create.IsEnabled = project is not null && owner.ActivePlatform is not null;
         rename.IsEnabled = deleteGroup.IsEnabled = import.IsEnabled = Group is not null;
         editDevice.IsEnabled = deleteDevice.IsEnabled = Device is not null;
         membership.IsEnabled = Group is not null && Device is not null;
         membership.Content = Group?.MemberIds.Contains(Device?.Id ?? Guid.Empty) == true
             ? "Remove from group" : "Add to group";
-        detail.Text = Device is { } device && session.Current is { } project
-            ? MembershipDescription(Inventory.GetDetail(project, device.Id)!)
-            : session.Current is null ? "Inventory is shared across Windows and macOS."
-            : "Select a device to see its memberships.";
+        inventoryInfo.Text = project switch
+        {
+            null => "",
+            _ when project.Inventory.IsEmpty => Group is null
+                ? "The shared inventory is empty. Select Add device to enter a device."
+                : "The shared inventory is empty. Select Add device or Import CSV.",
+            _ when deviceList.ItemCount == 0 => "No devices match your search. Clear or change the search.",
+            _ when Device is null => Group is null
+                ? "Select a device to view its group memberships."
+                : "Select a device to add it to or remove it from the selected group.",
+            _ => ""
+        };
+        inventoryInfo.IsVisible = inventoryInfo.Text.Length > 0;
+        detail.Text = Device is { } device && project is not null
+            ? MembershipDescription(Inventory.GetDetail(project, device.Id)!) : "";
+        detail.IsVisible = detail.Text.Length > 0;
     }
 
     private static string MembershipDescription(PeripheralDetail device)
@@ -143,18 +169,28 @@ internal sealed class GroupsView : UserControl
 
     private async Task EditGroup(PeripheralGroup? group)
     {
-        if (owner.ActivePlatform is not { } platform)
+        if (session.Current is null || owner.ActivePlatform is not { } platform)
             return;
-        var values = await Ui.Edit(owner, group is null ? "Add group" : "Rename group", ("Group name", group?.Name));
+        var openInstance = session.OpenInstance;
+        var action = group is null ? "Add group" : "Rename group";
+        var values = await Ui.EditFields(owner, action,
+            [new("Group name", group?.Name, RequiredMessage: "Enter a group name.")], action);
         if (values is null)
             return;
-        var project = session.RequireProject();
+        if (session.OpenInstance != openInstance || owner.ActivePlatform != platform || session.Current is not { } project)
+        {
+            owner.Report("Project or platform changed. Open the group editor again.");
+            return;
+        }
         if (group is null)
         {
             var created = session.AddGroup(platform, values[0]);
+            if (!created.Name.Contains(groupSearch.Text?.Trim() ?? "", StringComparison.OrdinalIgnoreCase))
+                groupSearch.Clear();
             owner.RefreshContext();
             Refresh(created.Id);
-            owner.Report("Group added.");
+            groupList.ScrollIntoView(created);
+            owner.Report($"Added “{created.Name}”. Select Save to keep your changes.");
         }
         else
             Commit(project with { Groups = project.Groups.Replace(group, group with { Name = values[0] }) },
@@ -171,12 +207,19 @@ internal sealed class GroupsView : UserControl
 
     private async Task EditDevice(Peripheral? device)
     {
+        if (session.Current is null)
+            return;
+        var openInstance = session.OpenInstance;
         var values = await Ui.Edit(owner, device is null ? "Add inventory device" : "Edit inventory device",
             ("Device name", device?.Name), ("Vendor ID (four hex digits)", device?.VendorId),
             ("Product ID (four hex digits)", device?.ProductId), ("Serial number (optional)", device?.SerialNumber));
         if (values is null)
             return;
-        var project = session.RequireProject();
+        if (session.OpenInstance != openInstance || session.Current is not { } project)
+        {
+            owner.Report("Project changed. Open the device editor again.");
+            return;
+        }
         var updated = new Peripheral(device?.Id ?? Guid.NewGuid(), values[0], values[1].ToUpperInvariant(),
             values[2].ToUpperInvariant(), values[3].Length == 0 ? null : values[3]);
         Commit(project with { Inventory = device is null ? project.Inventory.Add(updated) : project.Inventory.Replace(device, updated) },

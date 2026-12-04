@@ -24,8 +24,8 @@ PRODUCT_CHECKS = ("Groups", "Policies", "Hunting", "CSV", "ProjectReopen")
 PROJECT_DIR_ENV = "DEVICECONTROL_SMOKE_PROJECT_DIR"
 
 
-def run(*args, cwd=ROOT):
-    return subprocess.run(args, cwd=cwd, check=True)
+def run(*args, cwd=ROOT, stdout=None):
+    return subprocess.run(args, cwd=cwd, check=True, stdout=stdout)
 
 
 def archive_payload(publish, temp, output, app, rid):
@@ -50,14 +50,17 @@ def archive_payload(publish, temp, output, app, rid):
                 "NSHighResolutionCapable": True,
             }, stream)
         archive = output / f"{app}-{rid}.zip"
+        installed_files = tree_fingerprint(temp)
         run("ditto", "-c", "-k", "--keepParent", bundle, archive)
-        return archive, Path(bundle.name) / "Contents" / "MacOS" / executable
+        entry = Path(bundle.name) / "Contents" / "MacOS" / executable
+        return archive, entry, installed_files
 
     archive_type = "zip" if rid == "win-x64" else "gztar"
+    installed_files = tree_fingerprint(temp)
     archive = shutil.make_archive(
         str(output / f"{app}-{rid}"), archive_type, root_dir=temp, base_dir=publish.name
     )
-    return Path(archive), Path(publish.name) / executable
+    return Path(archive), Path(publish.name) / executable, installed_files
 
 
 def check_smoke(executable, directory, project_dir, product):
@@ -91,13 +94,14 @@ def check_smoke(executable, directory, project_dir, product):
     return ["FixtureWindow"]
 
 
-def extract(archive, digest, destination, rid, entry):
+def extract(archive, digest, destination, rid, entry, *, stdout=None):
     if sha256(archive) != digest:
         raise RuntimeError("Archive SHA256 mismatch")
     destination.mkdir()
     if rid == "osx-arm64":
-        run("ditto", "-x", "-k", archive, destination)
-        run("plutil", "-lint", destination / entry.parents[1] / "Info.plist")
+        run("ditto", "-x", "-k", archive, destination, stdout=stdout)
+        run("plutil", "-lint", destination / entry.parents[1] / "Info.plist",
+            stdout=stdout)
     else:
         options = {"filter": "data"} if rid == "linux-x64" else {}
         shutil.unpack_archive(archive, destination, **options)
@@ -124,28 +128,30 @@ def publish_payload(project, workspace, rid):
 
 
 def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files, *,
-                     replacement=None):
+                     replacement=None, full_payload=False, extraction_stdout=None):
     installed = temp / "installed"
     staged = temp / "staged"
     previous = temp / "previous"
     projects = temp / "user-projects"
     projects.mkdir()
 
-    extract(archive, digest, installed, rid, entry)
-    if tree_fingerprint((installed / entry).parent) != payload_files:
-        raise RuntimeError("Extracted files differ from the published payload")
+    # Pinned legacy manifests list files relative to the executable directory.
+    payload_root = Path(".") if full_payload else entry.parent
+    extract(archive, digest, installed, rid, entry, stdout=extraction_stdout)
+    if tree_fingerprint(installed / payload_root) != payload_files:
+        raise RuntimeError("Extracted files differ from the recorded payload")
     fresh_checks = check_smoke(installed / entry, temp / "profile-fresh", projects, product)
     project_name = "offline-smoke.dcproject" if product else "fixture-project.txt"
     project_files = tree_fingerprint(projects)
     if project_name not in project_files or (projects / project_name).stat().st_size == 0:
         raise RuntimeError("Fresh smoke did not create the expected external project")
-    if replacement is not None and f"{project_name}.lock" not in project_files:
+    if product and f"{project_name}.lock" not in project_files:
         raise RuntimeError("Fresh smoke did not create the external project lock")
 
     # Stage a verified replacement before touching the active app directory.
     update_archive, update_digest, update_payload = replacement or (archive, digest, payload_files)
-    extract(update_archive, update_digest, staged, rid, entry)
-    if replacement is not None and tree_fingerprint((staged / entry).parent) != update_payload:
+    extract(update_archive, update_digest, staged, rid, entry, stdout=extraction_stdout)
+    if tree_fingerprint(staged / payload_root) != update_payload:
         raise RuntimeError("Replacement files differ from the recorded payload")
     installed.rename(previous)
     try:
@@ -226,9 +232,14 @@ def main():
                        if payload_files.get(name) != repeated_files.get(name)]
         if differences:
             raise RuntimeError(f"Independent publishes differ: {', '.join(differences)}")
-        archive, entry = archive_payload(publish, publish.parent, output, project.stem, args.rid)
+        archive, entry, installed_files = archive_payload(
+            publish, publish.parent, output, project.stem, args.rid
+        )
         digest = sha256(archive)
-        lifecycle = verify_lifecycle(archive, digest, temp, args.rid, entry, product, payload_files)
+        lifecycle = verify_lifecycle(
+            archive, digest, temp, args.rid, entry, product, installed_files,
+            full_payload=True,
+        )
 
     manifest = {
         "source_sha": revision,
@@ -248,6 +259,7 @@ def main():
         "archive_size_bytes": archive.stat().st_size,
         "sha256": digest,
         "entrypoint": entry.as_posix(),
+        "installed_payload_file_sha256": installed_files,
         "reproducibility": {
             "independent_same_sha_publishes_match_file_contents": True,
             "archive_byte_reproducibility": "not-tested",

@@ -95,6 +95,9 @@ var clonePreview = await mapped.PreviewAsync(cloneRequest, journal);
 Check(clonePreview.SafetyPreview.Clone is not null && clonePreview.SafetyPreview.ImpactedResources.Length == 1 &&
     clonePreview.WriteUnavailableReason.Contains("correlation", StringComparison.Ordinal),
     "clone preview exposes its missing create correlation");
+Check(clonePreview.SafetyPreview.Before.Metadata["referencingConfigurationPolicyCount"] == "2" &&
+    !clonePreview.SafetyPreview.Clone!.Metadata.ContainsKey("referencingConfigurationPolicyCount"),
+    "clone preview keeps the declared count on the source snapshot only");
 var cloneIntent = Guid.NewGuid();
 var cloneOrchestrator = new IntuneWriteOrchestrator(mapped, macWriter, journal);
 Check((await cloneOrchestrator.ApplyAsync(clonePreview.SafetyPreview, cloneIntent)).Status == ApplyStatus.Stopped,
@@ -347,6 +350,55 @@ await Reject<InvalidDataException>(() => delegatedBridge.ImportImpactAsync(scope
 typed[GraphOperation.ReadMacCustomConfigurationAssignments, macId] = FixtureGraph.Json("""{"value":null}""");
 await Reject<InvalidDataException>(() => delegatedBridge.ImportMacAsync(scope, macId),
     "delegated reader requires a collection envelope with rows");
+
+foreach (var section in new[] { "profile", "settings", "assignments" })
+{
+    var alternative = FixtureGraph.Change(completeBundle.GetProperty(section), "fixtureMetadata", "duplicate");
+    var duplicate = JsonSerializer.Serialize(section) + ":" + alternative.GetRawText();
+    foreach (var bundle in new[]
+    {
+        "{" + duplicate + "," + completeBundle.GetRawText()[1..],
+        completeBundle.GetRawText()[..^1] + "," + duplicate + "}"
+    })
+    {
+        typed[GraphOperation.ReadWindowsProfileBundle, "p1"] = FixtureGraph.Json(bundle);
+        var reads = typed.Reads;
+        await Reject<InvalidDataException>(() => reader.ReadWindowsProfileAsync(scope, "p1", ct),
+            $"Delegated bundle rejects duplicate {section} before adapter replay");
+        Check(typed.Reads == reads + 1, "Duplicate bundle sections issue no fallback reads");
+    }
+}
+
+foreach (var collection in new[]
+{
+    """{"value":[{"id":"fixture"}],"value":[]}""",
+    """{"value":[],"value":[{"id":"fixture"}]}"""
+})
+{
+    typed[GraphOperation.ReadMacCustomConfigurationAssignments, macId] = FixtureGraph.Json(collection);
+    await Reject<InvalidDataException>(() => reader.GetAsync(scope, macAssignments, ct),
+        "Delegated reader rejects duplicate collection fields before returning the envelope");
+}
+
+foreach (var assignment in new[]
+{
+    """{"id":"id-only","target":{"id":"target-only"}}""",
+    """{"id":"no-group","target":{"@odata.type":"#microsoft.graph.groupAssignmentTarget"}}""",
+    """{"id":"no-filter","target":{"@odata.type":"#microsoft.graph.allDevicesAssignmentTarget","deviceAndAppManagementAssignmentFilterType":"exclude"}}"""
+})
+{
+    var envelope = FixtureGraph.Json("{\"value\":[" + assignment + "]}");
+    typed[GraphOperation.ReadMacCustomConfigurationAssignments, macId] = envelope;
+    await Reject<InvalidDataException>(() => delegatedBridge.ImportMacAsync(scope, macId),
+        "Delegated macOS raw import rejects incomplete assignment rows");
+}
+var incompleteFilter = JsonNode.Parse("""
+    {"value":[{"id":"no-filter","target":{"@odata.type":"#microsoft.graph.allDevicesAssignmentTarget",
+    "deviceAndAppManagementAssignmentFilterType":"include","deviceAndAppManagementAssignmentFilterId":" "}}]}
+    """);
+typed[GraphOperation.ReadWindowsProfileBundle, "p1"] = FixtureGraph.Change(completeBundle, "assignments", incompleteFilter);
+await Reject<InvalidDataException>(() => bundledBridge.ImportWindowsProfileAsync(scope, "p1", "fixture-template", ct),
+    "Delegated Windows import rejects an include filter with a blank ID");
 
 static ImmutableSortedDictionary<string, string>? FixtureSlots(WindowsProfile profile)
 {

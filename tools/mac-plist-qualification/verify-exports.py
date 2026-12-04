@@ -4,6 +4,16 @@ import plistlib
 import sys
 
 
+def json_equal(left, right):
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(json_equal(left[key], right[key]) for key in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(json_equal(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def defender_payload(profile):
     if profile["PayloadType"] != "Configuration":
         raise ValueError("Expected a Configuration profile")
@@ -30,14 +40,14 @@ def verify_pair(directory, name):
 def main():
     fixtures, output = map(Path, sys.argv[1:])
     _, created = verify_pair(output, "created")
-    if created != json.loads((fixtures / "deny_removable_media_except_kingston.json").read_bytes()):
+    if not json_equal(created, json.loads((fixtures / "deny_removable_media_except_kingston.json").read_bytes())):
         raise ValueError("Created policy differs from the fixture")
 
     edited_profile, edited_policy = verify_pair(output, "edited")
     original = plistlib.loads((fixtures / "demo.mobileconfig").read_bytes(), fmt=plistlib.FMT_XML)
     original_policy = json.loads(defender_payload(original)["deviceControl"].pop("policy"))
     original_policy["rules"][0]["name"] = "Synthetic edit <&>"
-    if edited_policy != original_policy:
+    if not json_equal(edited_policy, original_policy):
         raise ValueError("Edited policy differs from the intended fixture edit")
 
     # Canonical binary encoding compares all remaining plist values, including their types.

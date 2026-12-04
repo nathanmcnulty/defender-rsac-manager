@@ -75,7 +75,19 @@ function Send-GraphPage($Client, $Plan, $Uri, $Token, $ByteLimit) {
     if ($request['operation'] -ceq 'ReadWindowsProfileBundle') {
         return Send-FixtureBundlePage $Plan $Uri $Token $ByteLimit
     }
-    if ($script:pageCount -gt 5 -or $Token -cne 'fixture bearer sentinel') { throw 'Unexpected request.' }
+    if ($Token -cne 'fixture bearer sentinel') { throw 'Unexpected token.' }
+    $id = $request['resourceId']
+    if ($id -cin @('pages-terminal', 'pages-fresh', 'pages-cycle')) {
+        $expected = if ($pageCount -eq 1) { '' } else { '?$skip=' + $pageCount }
+        if ($pageCount -gt 100 -or $Uri.Query -cne $expected) { throw 'Unexpected page request.' }
+        $body = '{"value":[{"id":' + $pageCount + '}]}'
+        if ($pageCount -lt 100 -or $id -cne 'pages-terminal') {
+            $next = if ($pageCount -eq 100 -and $id -ceq 'pages-cycle') { 2 } else { $pageCount + 1 }
+            $body = $body.TrimEnd('}') + ',"@odata.nextLink":"https://graph.microsoft.com' + $Plan.Path + '?$skip=' + $next + '"}'
+        }
+        return New-FixturePage $body
+    }
+    if ($script:pageCount -gt 5) { throw 'Unexpected request.' }
 
     if ($Uri.AbsolutePath -ceq '/v1.0/security/runHuntingQuery') {
         if ($script:pageCount -ne 1 -or $Plan.Method.Method -cne 'POST' -or $Plan.Scope -cne $fixture.scopes[0]) {
@@ -88,6 +100,26 @@ function Send-GraphPage($Client, $Plan, $Uri, $Token, $ByteLimit) {
 
     if ($Plan.Method.Method -cne 'GET' -or $Plan.Scope -cne $fixture.scopes[1] -or $null -ne $Plan.Body) {
         throw 'Unexpected Intune plan.'
+    }
+    if ($request['resourceId'] -clike 'duplicate-page-*') {
+        if ($pageCount -gt 1) { return New-FixturePage $fixture.second }
+        $firstLink = 'https://graph.microsoft.com' + $Plan.Path + '?$skip=first'
+        $secondLink = 'https://graph.microsoft.com' + $Plan.Path + '?$skip=second'
+        $body = switch -CaseSensitive ($request['resourceId']) {
+            'duplicate-page-value-first' { '{"value":[{"id":"sentinel-first"}],"value":[{"id":"sentinel-second"}]}' }
+            'duplicate-page-value-second' { '{"value":[{"id":"sentinel-second"}],"value":[{"id":"sentinel-first"}]}' }
+            'duplicate-page-link-first' { '{"value":[],"@odata.nextLink":"' + $firstLink + '","@odata.nextLink":"' + $secondLink + '"}' }
+            'duplicate-page-link-second' { '{"value":[],"@odata.nextLink":"' + $secondLink + '","@odata.nextLink":"' + $firstLink + '"}' }
+            'duplicate-page-metadata' { '{"value":[],"metadata":1,"m\u0065tadata":2}' }
+            default { throw 'Unexpected duplicate fixture.' }
+        }
+        return New-FixturePage $body
+    }
+    if ($id -cin @('http-invalid-utf8', 'http-valid-utf8')) {
+        $body = '{"value":[{"id":"sentinel-é"}]}'
+        $bytes = [Text.Encoding]::UTF8.GetBytes($body)
+        if ($id -ceq 'http-invalid-utf8') { $bytes[[Array]::IndexOf($bytes, [byte]0xC3)] = 0xFF }
+        return Send-FixtureStream ([IO.MemoryStream]::new($bytes)) $Plan $Uri $Token $ByteLimit
     }
     if ($Uri.AbsolutePath -ceq '/beta/deviceManagement/configurationPolicies') {
         if ($Uri.Query -ceq '') { return New-FixturePage $fixture.first }
@@ -139,7 +171,8 @@ function Send-FixtureBundlePage($Plan, $Uri, $Token, $ByteLimit) {
             return New-FixtureProfilePage $id
         }
         $body = '{"id":"sentinel-profile"}'
-    } elseif ($pageCount -eq 4 -and $id -cnotin @('bundle-pages', 'bundle-bytes') -and $Uri.PathAndQuery -ceq "$path/assignments") {
+    } elseif ($pageCount -eq $(if ($id -ceq 'bundle-terminal') { 100 } else { 4 }) -and
+        $id -cnotin @('bundle-pages', 'bundle-bytes', 'bundle-cycle') -and $Uri.PathAndQuery -ceq "$path/assignments") {
         if ($id -ceq 'bundle-denied') { return New-FixturePage $Token 403 }
         if ($id -cmatch '^bundle-cancel-[a-f0-9]{32}$') {
             Wait-FixtureCancellation (Join-Path ([IO.Path]::GetTempPath()) ($id + '.signal'))
@@ -153,8 +186,10 @@ function Send-FixtureBundlePage($Plan, $Uri, $Token, $ByteLimit) {
         $next = "$path/settings"
         if ($id -ceq 'bundle-alias') { $next = "$path/./settings" }
         $body = '{"value":[{"id":"setting-' + $skip + '"}]}'
-        if ($skip -eq 0 -or $id -ceq 'bundle-pages' -or ($id -ceq 'bundle-bytes' -and $skip -eq 1)) {
-            $body = $body.TrimEnd('}') + ',"@odata.nextLink":"https://graph.microsoft.com' + $next + '?$skip=' + ($skip + 1) + '"}'
+        if ($skip -eq 0 -or $id -cin @('bundle-pages', 'bundle-cycle') -or
+            ($id -ceq 'bundle-terminal' -and $pageCount -lt 99) -or ($id -ceq 'bundle-bytes' -and $skip -eq 1)) {
+            $nextSkip = if ($id -ceq 'bundle-cycle' -and $pageCount -eq 100) { 1 } else { $skip + 1 }
+            $body = $body.TrimEnd('}') + ',"@odata.nextLink":"https://graph.microsoft.com' + $next + '?$skip=' + $nextSkip + '"}'
         }
         if ($pageCount -gt 100) { throw 'Exceeded bundle request budget.' }
     } else {
@@ -185,6 +220,22 @@ function Wait-FixtureCancellation($Signal) {
 # Use a single stdin read so the same fixture exercises the actual stdio writer.
 $inputJson = [Console]::In.ReadToEnd()
 $request = ConvertFrom-Json $inputJson -AsHashtable
+$output = switch -CaseSensitive ($request['resourceId']) {
+    'stdout-duplicate-version' { '{"version":2,"version":1,"code":"Ok","body":"{}"}' }
+    'stdout-duplicate-code' { '{"version":1,"code":"RequestFailed","code":"Ok","body":"{}"}' }
+    'stdout-duplicate-code-reversed' { '{"version":1,"code":"Ok","code":"RequestFailed","body":"{}"}' }
+    'stdout-duplicate-body' { '{"version":1,"code":"Ok","body":"{\"id\":\"sentinel\"}","b\u006fdy":"{}"}' }
+    'stdout-duplicate-status' { '{"version":1,"code":"GraphRejected","status":404,"status":403}' }
+    'stdout-duplicate-extra' { '{"version":1,"code":"Ok","body":"{}","extra":1,"extra":2}' }
+    'stdout-invalid-utf8' { '{"version":1,"code":"Ok","body":"{\"id\":\"sentinel-é\"}"}' }
+    'stdout-valid-utf8' { '{"version":1,"code":"Ok","body":"{\"id\":\"sentinel-é\"}"}' }
+}
+if ($null -ne $output) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($output)
+    if ($request['resourceId'] -ceq 'stdout-invalid-utf8') { $bytes[[Array]::IndexOf($bytes, [byte]0xC3)] = 0xFF }
+    [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
+    exit
+}
 if ($request['resourceId'] -ceq 'stdout-malformed') {
     [Console]::Out.WriteLine('{"version":1,"code":"Ok","body":"{\"nested\":"}')
     exit
@@ -209,3 +260,10 @@ if ($request['resourceId'] -ceq 'cancel-after-start') {
 
 [Console]::Error.WriteLine('fixture stderr sentinel')
 Invoke-GraphStdio $inputJson
+if ($request['resourceId'] -clike 'duplicate-page-*' -and $pageCount -ne 1) {
+    throw 'Expected exactly one request for an ambiguous collection page.'
+}
+if (($request['resourceId'] -clike 'pages-*' -or $request['resourceId'] -cin @('bundle-pages', 'bundle-cycle', 'bundle-terminal')) -and
+    $pageCount -ne 100) {
+    throw 'Expected exactly 100 requests at the pagination boundary.'
+}

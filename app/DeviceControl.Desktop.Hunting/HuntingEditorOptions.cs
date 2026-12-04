@@ -11,10 +11,14 @@ public sealed record DraftTarget(string Label, LocalPolicyTarget Target, IReadOn
 // Import preview can be shared with CSV or other callers. The reference is for display and traceability.
 public sealed record CandidateEvidence(string Source, long RecordNumber);
 public sealed record CandidatePreviewRequest(Platform Platform, PeripheralCandidate Candidate, CandidateEvidence Evidence);
-public sealed record CandidatePreviewResult(ImportStatus Status, IReadOnlyList<ValidationIssue> Issues);
+public sealed record CandidatePreviewResult(ImportStatus Status, IReadOnlyList<ValidationIssue> Issues)
+{
+    public bool WasCanceled { get; init; }
+}
 
 public sealed class HuntingEditorOptions
 {
+    public Func<string, Task<bool>>? ConfirmCsvOverwriteAsync { get; init; }
     public Func<IReadOnlyList<DraftTarget>>? GetDraftTargets { get; init; }
     public Func<LocalDenyDraft, CancellationToken, Task>? SaveDraftAsync { get; init; }
     public Func<CandidatePreviewRequest, CancellationToken, Task<CandidatePreviewResult>>? PreviewCandidatesAsync { get; init; }

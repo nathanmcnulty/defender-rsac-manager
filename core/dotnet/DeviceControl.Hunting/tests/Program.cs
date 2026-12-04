@@ -62,6 +62,32 @@ Expect<InvalidOperationException>(() => DenyDraftPreview.Create(result, 1, windo
 Expect<InvalidOperationException>(() => DenyDraftPreview.Create(result, 1, windows,
     rule with { ObservedPolicyName = "Different policy" }, DeniedOperation.Write));
 
+var selected = result.Rows[0];
+foreach (var verdicts in new[]
+{
+    """ "RemovableStoragePolicyVerdict": "Allow", "RemovableStoragePolicyVerdict": "Deny" """,
+    """ "RemovableStoragePolicyVerdict": "Deny", "RemovableStoragePolicyVerdict": "Allow" """,
+    """ "RemovableStoragePolicyVerdict": "Deny", "RemovableStoragePolicyVerdict": "Deny" """,
+    """ "REMOVABLESTORAGEPOLICYVERDICT": "Deny" """,
+    """ "RemovableStoragePolicyVerdict": 1 """
+})
+    CheckRejectedGuard("RemovableStoragePolicyVerdict", verdicts);
+
+CheckRejectedGuard("ActionType", """ "ActionType": true """);
+CheckRejectedGuard("RemovableStoragePolicy", """ "RemovableStoragePolicy": ["Block media"] """);
+CheckRejectedGuard("RemovableStorageAccess", """ "RemovableStorageAccess": null """);
+
+void CheckRejectedGuard(string field, string members)
+{
+    // The original row includes a differently cased verdict with a valid deny value.
+    using var document = JsonDocument.Parse(selected.Raw.GetRawText()[..^1] + "," + members + "}");
+    var guarded = result with { Rows = Array.AsReadOnly(new[] { selected with { Raw = document.RootElement } }) };
+    var failure = Expect<InvalidOperationException>(() =>
+        DenyDraftPreview.Create(guarded, selected.RowNumber, windows, rule, DeniedOperation.Write));
+    Check(failure.Message.Contains(field) && failure.Message.Contains(selected.Source.Name) &&
+        failure.Message.Contains($"row {selected.RowNumber}"), $"source-aware guard failure for {members}");
+}
+
 var fallback = DenyDraftPreview.Create(await client.RunAsync(fallbackQuery), 1, windows, rule, DeniedOperation.Write);
 Check(fallback.Identifier is { Kind: IdentifierKind.VendorProduct, Value: "1234", Product: "ABCD" } &&
     fallback.OtherObservedMatches.Single().RowNumber == 2 && fallback.RowsMissingComparableIdentifier == 1,
@@ -131,6 +157,44 @@ var legacyExport = new CsvEvidence("legacy-mount.csv", 2, exportedFields);
 Check(MappingInput.FromCsv(DevicePlatform.MacOS, legacyExport, field => field).ToPeripheralCandidate() is null,
     "unclassified CSV without provenance fails closed");
 
+foreach (var (field, token) in new[]
+{
+    ("MediaVendorId", "1234"), ("MediaProductId", "5678"), ("MediaSerialNumber", "9876"),
+    ("MediaInstanceId", "true"), ("MediaName", """{"label":"USB"}"""), ("MediaSerialNumber", "null"),
+    ("MediaSerialNumber", """["USB"]""")
+})
+{
+    using var value = JsonDocument.Parse(token);
+    var raw = mount.Raw.EnumerateObject().ToDictionary(property => property.Name, property => property.Value);
+    raw[raw.Keys.Single(key => key.Equals(field, StringComparison.OrdinalIgnoreCase))] = value.RootElement;
+    var row = mount with { Raw = JsonSerializer.SerializeToElement(raw) };
+    var direct = MappingInput.FromHunting(DevicePlatform.Windows, row);
+    var mediaHeader = field == "MediaProductId" ? $" {field} " : field.ToLowerInvariant();
+    var schema = discovery.Schema.Select(column => column.Name == field
+        ? column with { Name = mediaHeader }
+        : column).ToArray();
+
+    using var output = new StringWriter();
+    (discovery with { Schema = Array.AsReadOnly(schema), Rows = Array.AsReadOnly(new[] { row }) }).WriteCsv(output);
+    using var reader = new TextFieldParser(new StringReader(output.ToString())) { TrimWhiteSpace = false };
+    reader.SetDelimiters(",");
+    var headers = reader.ReadFields()!;
+    var fields = headers.Zip(reader.ReadFields()!).ToDictionary(pair => pair.First, pair => (string?)pair.Second);
+    Check(fields[mediaHeader] == "" &&
+        fields[HuntingResults.CsvSourceHeader] == "Hunting" &&
+        fields["ReportId"] == "42" && fields["AdditionalFields"] == mount.Value("AdditionalFields"),
+        $"CSV blanks non-text {field} ({token}) and preserves unrelated display");
+
+    var decoded = new CsvEvidence("typed-media.csv", 2, fields);
+    var roundTrip = MappingInput.FromCsv(DevicePlatform.Windows, decoded,
+        canonical => headers.SingleOrDefault(header => header.Trim().Equals(canonical, StringComparison.OrdinalIgnoreCase)));
+    Check(direct.ToPeripheralCandidate() == roundTrip.ToPeripheralCandidate() &&
+        direct.Name == NullIfEmpty(roundTrip.Name) &&
+        direct.Media == new MediaFields(NullIfEmpty(roundTrip.Media.InstancePath),
+            NullIfEmpty(roundTrip.Media.SerialNumber), NullIfEmpty(roundTrip.Media.VendorId),
+            NullIfEmpty(roundTrip.Media.ProductId)), $"direct and decoded evidence agree for {field} ({token})");
+}
+
 foreach (var serial in new[] { "-ABC", "'-ABC", "'ABC" })
 {
     var raw = mount.Raw.EnumerateObject().ToDictionary(field => field.Name, field => field.Value);
@@ -181,6 +245,35 @@ using var defaultBody = JsonDocument.Parse(captured.Request!.Body);
 Check(!defaultBody.RootElement.TryGetProperty("Timespan", out _), "optional timespan omitted");
 await ExpectAsync<InvalidOperationException>(() => client.RunAsync(edited with { Timespan = "PT5H" }));
 await ExpectAsync<OperationCanceledException>(() => client.RunAsync(edited, new CancellationToken(true)));
+using (var cancellation = new CancellationTokenSource())
+{
+    var lateResponse = new CallbackTransport(token =>
+    {
+        Check(token == cancellation.Token, "hunting transport receives caller token");
+        cancellation.Cancel();
+        return new(HttpStatusCode.OK, "{", "late");
+    });
+    var canceled = await ExpectAsync<OperationCanceledException>(() =>
+        new GraphHuntingClient(lateResponse).RunAsync(edited, cancellation.Token));
+    Check(canceled.CancellationToken == cancellation.Token, "cancellation wins before parsing a late response");
+}
+
+const int rowCount = 2_049;
+var rowBody = JsonSerializer.Serialize(new
+{
+    schema = new[] { new { name = "Ordinal", type = "Long" } },
+    results = Enumerable.Range(1, rowCount).Select(ordinal => new { Ordinal = ordinal })
+});
+var rowResponse = new CallbackTransport(_ => new(HttpStatusCode.OK, rowBody, "ordered", "fixture-request"));
+var ordered = await new GraphHuntingClient(rowResponse).RunAsync(edited);
+Check(ordered.Coverage.ReturnedRows == rowCount && !ordered.Coverage.ReachedRowLimit,
+    "multirow result preserves coverage");
+Check(ordered.Rows.Select(row => row.RowNumber).SequenceEqual(Enumerable.Range(1, rowCount)) &&
+    ordered.Rows.Select(row => row.Raw.GetProperty("Ordinal").GetInt32()).SequenceEqual(Enumerable.Range(1, rowCount)),
+    "multirow result preserves order, numbering, and raw payload after parsing");
+Check(ordered.Source == new HuntingSource("ordered", "fixture-request", edited) &&
+    ordered.Rows.All(row => ReferenceEquals(row.Source, ordered.Source)), "rows share result provenance");
+
 Console.WriteLine("All hunting fixture checks passed.");
 
 static string? ManualHeader(string field) => field switch
@@ -198,10 +291,12 @@ static void Check(bool condition, string name)
         throw new Exception($"Check failed: {name}");
 }
 
-static void Expect<T>(Action action) where T : Exception
+static string? NullIfEmpty(string? value) => value == "" ? null : value;
+
+static T Expect<T>(Action action) where T : Exception
 {
     try { action(); }
-    catch (T) { return; }
+    catch (T exception) { return exception; }
     throw new Exception($"Expected {typeof(T).Name}");
 }
 
@@ -221,4 +316,10 @@ sealed class CapturingTransport(IHuntingTransport inner) : IHuntingTransport
         Request = request;
         return inner.SendAsync(request, cancellationToken);
     }
+}
+
+sealed class CallbackTransport(Func<CancellationToken, HuntingResponse> send) : IHuntingTransport
+{
+    public Task<HuntingResponse> SendAsync(HuntingRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult(send(cancellationToken));
 }

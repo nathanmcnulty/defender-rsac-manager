@@ -47,11 +47,10 @@ public sealed class DenyDraftPreview
 
         var selected = result.Rows.SingleOrDefault(row => row.RowNumber == selectedRowNumber)
             ?? throw new ArgumentOutOfRangeException(nameof(selectedRowNumber));
-        if (!Same(selected.TextEvidence("ActionType"), "RemovableStoragePolicyTriggered") ||
-            !Same(selected.TextEvidence("RemovableStoragePolicyVerdict"), "Deny") ||
-            !Same(selected.TextEvidence("RemovableStoragePolicy"), rule.ObservedPolicyName) ||
-            !Same(selected.TextEvidence("RemovableStorageAccess"), operation.ToString()))
-            throw new InvalidOperationException("Select a policy-triggered deny event with the reviewed policy name and operation.");
+        RequireEvidence("ActionType", "RemovableStoragePolicyTriggered");
+        RequireEvidence("RemovableStoragePolicyVerdict", "Deny");
+        RequireEvidence("RemovableStoragePolicy", rule.ObservedPolicyName);
+        RequireEvidence("RemovableStorageAccess", operation.ToString());
 
         var mapping = MappingInput.FromHunting(target.Platform, selected);
         if (mapping.RequiresPlatformValidation)
@@ -73,6 +72,13 @@ public sealed class DenyDraftPreview
         }
 
         return new(target, rule, operation, identifier, selected, result.Coverage, otherMatches, unknownMatches);
+
+        void RequireEvidence(string field, string expected)
+        {
+            if (!Same(selected.TextEvidence(field), expected))
+                throw new InvalidOperationException(
+                    $"Hunting source '{selected.Source.Name}' row {selected.RowNumber} requires unambiguous text evidence for '{field}' matching '{expected}'.");
+        }
     }
 
     public LocalDenyDraft Confirm(bool confirmed) => confirmed

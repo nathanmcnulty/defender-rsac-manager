@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DeviceControl.Desktop" />
+    <InternalsVisibleTo Include="DeviceControl.Desktop.Hunting" />
+    <InternalsVisibleTo Include="DeviceControl.Desktop.UiFixtures" />
+  </ItemGroup>
+</Project>

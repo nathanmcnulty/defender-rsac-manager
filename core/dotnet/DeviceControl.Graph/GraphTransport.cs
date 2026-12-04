@@ -45,7 +45,7 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     // The bundle adds one object around the depth-64 Graph responses.
     private static readonly JsonDocumentOptions BundleBodyOptions = new() { MaxDepth = 65 };
-    private static readonly UTF8Encoding Utf8 = new(false);
+    private static readonly UTF8Encoding Utf8 = new(false, throwOnInvalidBytes: true);
 
     public async Task<JsonElement> SendAsync(GraphRequest request, CancellationToken cancellationToken = default)
     {
@@ -145,7 +145,7 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
         {
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or DecoderFallbackException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             throw new GraphTransportException(GraphFailure.ProtocolError);
@@ -208,6 +208,12 @@ public sealed class PowerShellGraphTransport(string powerShellPath, string helpe
         {
             using var document = JsonDocument.Parse(output);
             var root = document.RootElement;
+            var fields = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var field in root.EnumerateObject())
+            {
+                if (!fields.Add(field.Name))
+                    throw new GraphTransportException(GraphFailure.ProtocolError);
+            }
             if (root.GetProperty("version").GetInt32() != 1)
                 throw new GraphTransportException(GraphFailure.ProtocolError);
 

@@ -24,15 +24,73 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
         throw new IOException($"Filesystem identity is unsupported for '{path}'.");
     }
 
+    private static SafeFileHandle OpenWindows(string path)
+    {
+        const uint readAttributes = 0x80, shareReadWriteDelete = 7, openExisting = 3;
+        const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
+        return CreateFile(path, readAttributes, shareReadWriteDelete, IntPtr.Zero, openExisting,
+            backupSemantics | openReparsePoint, IntPtr.Zero);
+    }
+
+    internal static ExportFilePin? Pin(string path)
+    {
+        SafeFileHandle? handle = null;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                handle = OpenWindows(path);
+                if (handle.IsInvalid)
+                {
+                    var error = Marshal.GetLastPInvokeError();
+                    if (error == 2)
+                        return null;
+                    throw NativeError(path, error);
+                }
+            }
+            else
+            {
+                // Linux O_PATH and Darwin O_EVTONLY avoid opening for data I/O.
+                // Neither follows the final symlink. Read(handle, ...) checks the file type.
+                var descriptor = OperatingSystem.IsLinux()
+                    ? OpenLinux(path, 0x200000 | 0x20000 | 0x80000) // O_PATH | O_NOFOLLOW | O_CLOEXEC
+                    : OperatingSystem.IsMacOS()
+                        ? OpenMacOS(path, 0x8000 | 0x100 | 0x1000000) // O_EVTONLY | O_NOFOLLOW | O_CLOEXEC
+                        : throw new IOException($"Filesystem identity is unsupported for '{path}'.");
+                if (descriptor < 0)
+                {
+                    var error = Marshal.GetLastPInvokeError();
+                    if (error == 2)
+                        return null;
+                    // Darwin reports ELOOP for a leaf symlink opened with O_NOFOLLOW.
+                    if (OperatingSystem.IsMacOS() && error == 62)
+                        throw WrongType(path, directory: false);
+                    throw NativeError(path, error);
+                }
+                handle = new SafeFileHandle((IntPtr)descriptor, ownsHandle: true);
+            }
+
+            var pin = new ExportFilePin(handle, Read(handle, path));
+            handle = null; // Transfer ownership of the validated handle.
+            return pin;
+        }
+        finally
+        {
+            handle?.Dispose();
+        }
+    }
+
     private static ExportFileIdentity? ReadWindows(string path, bool directory)
     {
-        const uint readAttributes = 0x80, shareAll = 7, openExisting = 3;
-        const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
-        using var handle = CreateFile(path, readAttributes, shareAll, IntPtr.Zero, openExisting,
-            backupSemantics | openReparsePoint, IntPtr.Zero);
+        using var handle = OpenWindows(path);
         if (handle.IsInvalid)
             return MissingOrThrow(path, directory, Marshal.GetLastPInvokeError());
 
+        return ReadWindows(handle, path, directory);
+    }
+
+    private static ExportFileIdentity ReadWindows(SafeFileHandle handle, string path, bool directory)
+    {
         if (!GetAttributes(handle, 9, out var attributes, 8))
             throw NativeError(path, Marshal.GetLastPInvokeError());
         if ((attributes.Flags & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0 ||
@@ -43,13 +101,49 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
         return Verified(path, identity.Volume, identity.FileLow, identity.FileHigh);
     }
 
+    internal static ExportFileIdentity Read(SafeFileHandle handle, string path)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+                return ReadWindows(handle, path, directory: false);
+            if (OperatingSystem.IsLinux())
+            {
+                const int atEmptyPath = 0x1000;
+                if (StatxHandle(handle, "", atEmptyPath, TypeAndInode, out var info) != 0)
+                    throw NativeError(path, Marshal.GetLastPInvokeError());
+                return FromLinux(info, path, directory: false);
+            }
+            if (OperatingSystem.IsMacOS())
+            {
+                var result = RuntimeInformation.ProcessArchitecture == Architecture.X64
+                    ? FStatInode64(handle, out var info)
+                    : FStat(handle, out info);
+                if (result != 0)
+                    throw NativeError(path, Marshal.GetLastPInvokeError());
+                return FromMacOS(info, path, directory: false);
+            }
+        }
+        catch (EntryPointNotFoundException error)
+        {
+            throw new IOException($"Cannot verify filesystem identity for '{path}'.", error);
+        }
+        throw new IOException($"Filesystem identity is unsupported for '{path}'.");
+    }
+
+    private const uint TypeAndInode = 0x101;
+
     private static ExportFileIdentity? ReadLinux(string path, bool directory)
     {
         const int currentDirectory = -100, noFollow = 0x100;
-        const uint typeAndInode = 0x101;
-        if (Statx(currentDirectory, path, noFollow, typeAndInode, out var info) != 0)
+        if (Statx(currentDirectory, path, noFollow, TypeAndInode, out var info) != 0)
             return MissingOrThrow(path, directory, Marshal.GetLastPInvokeError());
-        if ((info.Mask & typeAndInode) != typeAndInode)
+        return FromLinux(info, path, directory);
+    }
+
+    private static ExportFileIdentity FromLinux(LinuxStat info, string path, bool directory)
+    {
+        if ((info.Mask & TypeAndInode) != TypeAndInode)
             throw new IOException($"The filesystem did not report an identity for '{path}'.");
         CheckUnixType(path, directory, info.Mode);
         return Verified(path, ((ulong)info.DeviceMajor << 32) | info.DeviceMinor, info.Inode);
@@ -62,6 +156,11 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
             : LStat(path, out info);
         if (result != 0)
             return MissingOrThrow(path, directory, Marshal.GetLastPInvokeError());
+        return FromMacOS(info, path, directory);
+    }
+
+    private static ExportFileIdentity FromMacOS(DarwinStat info, string path, bool directory)
+    {
         CheckUnixType(path, directory, info.Mode);
         return Verified(path, info.Device, info.Inode);
     }
@@ -139,6 +238,12 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetId(SafeFileHandle handle, int informationClass, out WindowsId info, uint size);
 
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int OpenLinux([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "open", SetLastError = true)]
+    private static extern int OpenMacOS([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
     [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
     private static extern int Statx(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mask, out LinuxStat info);
 
@@ -147,4 +252,22 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
 
     [DllImport("libSystem.B.dylib", EntryPoint = "lstat$INODE64", SetLastError = true)]
     private static extern int LStatInode64([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out DarwinStat info);
+
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int StatxHandle(SafeFileHandle descriptor, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags, uint mask, out LinuxStat info);
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "fstat", SetLastError = true)]
+    private static extern int FStat(SafeFileHandle descriptor, out DarwinStat info);
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "fstat$INODE64", SetLastError = true)]
+    private static extern int FStatInode64(SafeFileHandle descriptor, out DarwinStat info);
+}
+
+
+internal sealed class ExportFilePin(SafeFileHandle handle, ExportFileIdentity identity) : IDisposable
+{
+    internal ExportFileIdentity Identity { get; } = identity;
+
+    public void Dispose() => handle.Dispose();
 }

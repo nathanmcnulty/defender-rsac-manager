@@ -1,5 +1,6 @@
 """Launch a packaged client repeatedly and verify its version 1 JSONL events."""
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -15,6 +16,8 @@ from zipfile import ZipFile
 import psutil
 
 from fixture import PAGE_SIZE, expectations
+from report import (CLIENTS, ISOLATED_DBUS, MEASUREMENT_MODES, PLATFORM_SYSTEMS,
+                    SCHEMA_VERSION, SOURCE_SHA, executable_member)
 
 
 def memory(root, seen, names):
@@ -179,24 +182,55 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("executable", help="Relative path printed by package.py")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--client", required=True, choices=CLIENTS)
+    parser.add_argument("--measurement-mode", required=True, choices=MEASUREMENT_MODES)
+    parser.add_argument("--source-sha", required=True, help="Full Git commit SHA of the packaged source")
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args()
-    if args.runs < 1 or args.timeout <= 0:
-        parser.error("runs and timeout must be positive")
-    result = {"schema_version": 1, "packaged_bytes": args.package.stat().st_size,
-              "environment": {"system": platform.system(), "release": platform.release(),
+    if args.runs < 1 or not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("runs must be positive and timeout must be finite and positive")
+    if not SOURCE_SHA.fullmatch(args.source_sha):
+        parser.error("source SHA must be a full lowercase Git commit SHA")
+    system = platform.system()
+    if system not in PLATFORM_SYSTEMS:
+        parser.error(f"unsupported operating system: {system}")
+    os_name = PLATFORM_SYSTEMS[system]
+    if args.measurement_mode == ISOLATED_DBUS and os_name != "linux":
+        parser.error("isolated D-Bus measurement mode requires Linux")
+    member = executable_member(os_name, args.client)
+    if args.executable != member:
+        parser.error(f"expected executable archive member: {member}")
+    result = {"schema_version": SCHEMA_VERSION, "client": args.client,
+              "os": os_name, "source_sha": args.source_sha,
+              "measurement_mode": args.measurement_mode,
+              "environment": {"system": system, "release": platform.release(),
                               "machine": platform.machine(),
                               "session_dbus": bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))},
               "requested_runs": args.runs, "runs": [], "errors": []}
-    args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         extracted = root / "package"
-        with ZipFile(args.package) as archive:
-            archive.extractall(extracted)
+        with args.package.open("rb") as package, tempfile.TemporaryFile() as snapshot:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: package.read(1024 * 1024), b""):
+                digest.update(chunk)
+                snapshot.write(chunk)
+            result["packaged_bytes"] = snapshot.tell()
+            result["package_sha256"] = digest.hexdigest()
+            with ZipFile(snapshot) as archive:
+                entries = archive.infolist()
+                matches = [entry for entry in entries if entry.orig_filename == member]
+                if (len(matches) != 1
+                        or stat.S_IFMT(matches[0].external_attr >> 16) not in (0, stat.S_IFREG)):
+                    parser.error(f"expected one regular executable archive member: {member}")
+                executable_entry = matches[0]
+                # Extract the exact entry last so ZIP path normalization cannot overwrite it.
+                archive.extractall(extracted, [entry for entry in entries if entry is not executable_entry])
+                archive.extract(executable_entry, extracted)
         result["payload_bytes"] = sum(path.stat().st_size for path in extracted.rglob("*") if path.is_file())
-        executable = extracted / args.executable
+        executable = extracted / member
+        args.output.parent.mkdir(parents=True, exist_ok=True)
         executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
         for index in range(args.runs):
             scratch = root / f"run-{index}"
@@ -207,7 +241,9 @@ def main():
                 result["errors"].append({"run": index + 1, "error": str(error)})
                 print(f"Run {index + 1}: {error}", flush=True)
             finally:
-                args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+                pending = args.output.with_suffix(args.output.suffix + ".tmp")
+                pending.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+                pending.replace(args.output)
     return int(bool(result["errors"]))
 
 

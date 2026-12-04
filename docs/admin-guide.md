@@ -4,6 +4,10 @@ The private v1 candidate is the Avalonia portable desktop application. The
 [release gates](release-gates.md) define the evidence required before publication.
 The [candidate validation run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778)
 built commit `224e33873d778e04578096cb3fa6e1a98db04522`.
+The installation and smoke instructions below apply to that historical package.
+The project workflows apply to the candidate unless marked as current source.
+Current-source instructions describe the desktop at `d5189ca`. Final release
+commit and artifact selection remain open.
 
 ## Verify and install a portable package
 
@@ -28,9 +32,15 @@ Create or open a `.dcproject` file. Pick Windows or macOS explicitly in each
 workflow. Version 1 projects open in place and upgrade to version 2 when saved.
 Keep a backup before upgrading.
 
-1. In **Groups**, choose a platform group and import CSV. Leave **CSV origin**
-   set to **Unclassified** unless you know the file came from independent
-   inventory. Hunting exports with the reserved provenance header retain
+1. In **Groups**, choose a platform group and import CSV. Map Name, Vendor and
+   Product, plus Serial when available. Review invalid and duplicate rows.
+   Select the rows to apply. A selected duplicate reuses the inventory identity
+   and adds group membership once.
+
+   **Current source only.** Commit `34ffd9c` added the **CSV origin** selector
+   and provenance checks after the candidate build. Leave it set to
+   **Unclassified** unless you know the file came from **Independent inventory**.
+   Hunting exports with the reserved provenance header retain
    their Hunting restrictions under either choice. Hunting and unclassified
    rows require macOS field validation before import. If a serial may have
    been spreadsheet-escaped, use the original source value.
@@ -38,9 +48,6 @@ Keep a backup before upgrading.
    column names, including unmapped columns. Header comparison trims surrounding
    whitespace and uses ordinal case-insensitive matching. Unmarked independent
    inventory requires uniqueness only for the columns you map.
-   Map Name, Vendor and Product, plus Serial when available. Review invalid and duplicate rows.
-   Select the rows to apply. A selected duplicate reuses the inventory identity
-   and adds group membership once.
 2. In **Policies**, import a Windows Groups and PolicyRules XML pair, macOS
    JSON, or a macOS mobileconfig for the selected platform. Review references
    and validation before export. Rule reference fields accept commas or
@@ -62,6 +69,9 @@ for how the app handles occupied destinations.
 
 ## Preview an Intune fixture offline
 
+**Current source only.** Commit `22f2785` added the desktop offline preview
+and local macOS import controls after the candidate build.
+
 1. In **Policies**, select the active platform to match the fixture, then choose
    **Preview Intune fixture (offline)** and open a local JSON file that follows
    the [Intune fixture format](../app/DeviceControl.Desktop/IntuneFixture.md).
@@ -78,8 +88,11 @@ for how the app handles occupied destinations.
 
 ## Opt in to live Hunting
 
-Hunting opens with **Embedded fixtures (offline)** selected. Use the unchanged
-Discovery or Policy impact preset to work with synthetic data.
+**Current source only.** Commit `7fe294c` added the Hunting source selector
+and live query controls after the candidate build. The candidate runs the
+bundled synthetic presets directly. In current source, Hunting opens with
+**Embedded fixtures (offline)** selected. Use **Discovery preset** or
+**Policy impact preset** to work with synthetic data.
 
 1. In **Hunting**, select **Live Microsoft Graph (read-only)**.
 2. Enter the intended tenant's non-empty, hyphenated GUID. Enter the absolute
@@ -100,7 +113,8 @@ enforcement, and Intune apply gates remain open. See the
 
 ## Verify an installed copy
 
-Run the [documented packaged smoke](../app/DeviceControl.Desktop/README.md#packaged-smoke)
+Run the installed executable with
+[`--smoke`](../app/DeviceControl.Desktop/README.md#packaged-smoke)
 in a graphical session, with `DEVICECONTROL_SMOKE_PROJECT_DIR` set to an
 absolute, dedicated external directory. Require these complete stdout lines in
 order, including the final standalone marker, and require exit code 0.
