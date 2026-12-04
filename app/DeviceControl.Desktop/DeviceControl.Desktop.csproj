@@ -10,6 +10,8 @@
     <ProjectReference Include="../DeviceControl.Desktop.FilePublication/DeviceControl.Desktop.FilePublication.csproj" />
     <InternalsVisibleTo Include="DeviceControl.Desktop.UiFixtures" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.9" />
+    <!-- Use the patched 0.21 release compatible with Avalonia's D-Bus integration. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.9" />
     <ProjectReference Include="../../core/dotnet/DeviceControl.Intune.Bridge/DeviceControl.Intune.Bridge.csproj" />
     <ProjectReference Include="../../core/dotnet/DeviceControl.Projects/DeviceControl.Projects.csproj" />
