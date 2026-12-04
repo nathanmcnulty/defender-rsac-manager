@@ -80,7 +80,7 @@ internal sealed class FixtureApp : Application
         desktop.MainWindow = window;
         window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
         {
-            var root = Directory.CreateTempSubdirectory("device-control-ui-fixtures-").FullName;
+            var root = CreateFixtureDirectory("device-control-ui-fixtures-");
             var exitCode = 0;
             try
             {
@@ -241,6 +241,13 @@ internal sealed class FixtureApp : Application
                 new XElement("Type", type), new XElement("Options", 0), new XElement("AccessMask", 18))));
     }
 
+    private static string CreateFixtureDirectory(string prefix)
+    {
+        var directory = Directory.CreateTempSubdirectory(prefix).FullName;
+        // The publisher reports resolved paths. The system temp directory may be an alias on macOS.
+        return Path.GetDirectoryName(ExportDestinationPath.Resolve(Path.Combine(directory, "fixture")))!;
+    }
+
     private static string FindStage(string root, string prefix) =>
         OperatingSystem.IsWindows()
             ? Directory.EnumerateFiles(root, prefix + "*.tmp").Single()
@@ -257,7 +264,7 @@ internal sealed class FixtureApp : Application
         Func<string, Action<string, string>?, Func<string, string, ExportFilePin>?,
             Action<string, string>?, string?> export)
     {
-        var root = Directory.CreateTempSubdirectory("device-control-export-races-").FullName;
+        var root = CreateFixtureDirectory("device-control-export-races-");
         byte[] unexpected = [0xFF, 0x00, 0x49];
         byte[] original = [0x01, 0xFE, 0x02];
         var expected = new UTF8Encoding(false).GetBytes(exportText);
@@ -458,7 +465,7 @@ internal sealed class FixtureApp : Application
             using var destination = PolicyExport.Destination.Capture(path, exportText);
             return new PolicyExport(publish, backup, restore).Publish([destination]).SingleOrDefault();
         });
-        var root = Directory.CreateTempSubdirectory("device-control-policy-export-").FullName;
+        var root = CreateFixtureDirectory("device-control-policy-export-");
         try
         {
             var destination = Path.Combine(root, "Policy.xml");
@@ -2259,7 +2266,7 @@ internal sealed class FixtureApp : Application
             return destination.Publish(writer => writer.Write(exportText), default,
                 displace: backup, publish: publish, restore: restore);
         });
-        var root = Directory.CreateTempSubdirectory("hunting-csv-publication-").FullName;
+        var root = CreateFixtureDirectory("hunting-csv-publication-");
         try
         {
             var path = Path.Combine(root, "report.csv");
@@ -2769,9 +2776,11 @@ internal sealed class FixtureApp : Application
             FirstPublicationObserved = File.ReadAllText(firstOutput).Contains("<Groups>", StringComparison.Ordinal);
             if (ReplaceFirstOutput)
             {
-                var replacement = Path.Combine(directory, "third-party.xml");
-                File.WriteAllBytes(replacement, ThirdPartyBytes);
-                File.Move(replacement, firstOutput, overwrite: true);
+                var displacedOutput = Path.Combine(directory, $"PublishedGroups-{Guid.NewGuid():N}.xml");
+                // Move the pinned output off its name before creating a different occupant on Windows.
+                ExportFileMove.ToVacantPath(firstOutput, displacedOutput);
+                using var replacement = new FileStream(firstOutput, FileMode.CreateNew, FileAccess.Write);
+                replacement.Write(ThirdPartyBytes);
             }
             if (FirstOutputMoveDestination is { } displaced)
             {
