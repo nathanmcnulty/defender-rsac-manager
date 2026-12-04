@@ -65,7 +65,12 @@ internal static class Ui
 
     internal static Task<bool> Confirm(Window owner, string title, string message, string action)
     {
-        var panel = Stack(Text(message));
+        var panel = Stack(new ScrollViewer
+        {
+            Content = Text(message),
+            MaxHeight = 250,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        });
         panel.Margin = new Thickness(24);
         var dialog = Dialog(title, panel);
         var cancel = Button("Cancel", () => dialog.Close(false));
@@ -75,28 +80,61 @@ internal static class Ui
         return dialog.ShowDialog<bool>(owner);
     }
 
-    internal sealed record EditField(string Label, string? Value, bool Multiline = false);
+    internal sealed record EditField(string Label, string? Value, bool Multiline = false, string? RequiredMessage = null);
 
     internal static Task<string[]?> Edit(Window owner, string title, params (string Label, string? Value)[] fields) =>
         EditFields(owner, title, fields.Select(field => new EditField(field.Label, field.Value)).ToArray());
 
-    internal static Task<string[]?> EditFields(Window owner, string title, IReadOnlyList<EditField> fields)
+    internal static Task<string[]?> EditFields(Window owner, string title, IReadOnlyList<EditField> fields,
+        string action = "Apply")
     {
         var panel = Stack();
         panel.Margin = new Thickness(24);
         var dialog = Dialog(title, panel);
         var inputs = fields.Select(field => Input(field.Label, field.Value)).ToArray();
+        var errors = new TextBlock?[fields.Count];
         for (var index = 0; index < fields.Count; index++)
         {
-            inputs[index].AcceptsReturn = fields[index].Multiline;
-            if (fields[index].Multiline)
-                inputs[index].MinHeight = 64;
-            panel.Children.Add(Text(fields[index].Label));
-            panel.Children.Add(inputs[index]);
+            var field = fields[index];
+            var input = inputs[index];
+            input.AcceptsReturn = field.Multiline;
+            if (field.Multiline)
+                input.MinHeight = 64;
+            panel.Children.Add(Text(field.RequiredMessage is null ? field.Label : $"{field.Label} (required)"));
+            panel.Children.Add(input);
+            if (field.RequiredMessage is not { } requiredMessage)
+                continue;
+            var error = Text(requiredMessage);
+            error.IsVisible = false;
+            AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Assertive);
+            errors[index] = error;
+            panel.Children.Add(error);
+            input.TextChanged += (_, _) =>
+            {
+                if (error.IsVisible && !string.IsNullOrWhiteSpace(input.Text))
+                {
+                    error.IsVisible = false;
+                    AutomationProperties.SetHelpText(input, "");
+                }
+            };
         }
         var cancel = Button("Cancel", () => dialog.Close());
         cancel.IsCancel = true;
-        var apply = Button("Apply", () => dialog.Close(inputs.Select(input => input.Text?.Trim() ?? "").ToArray()));
+        var apply = Button(action, () =>
+        {
+            var values = inputs.Select(input => input.Text?.Trim() ?? "").ToArray();
+            for (var index = 0; index < values.Length; index++)
+            {
+                if (values[index].Length > 0 || errors[index] is not { } error)
+                    continue;
+                var input = inputs[index];
+                AutomationProperties.SetHelpText(input, error.Text);
+                error.IsVisible = true;
+                input.Focus(NavigationMethod.Tab);
+                return;
+            }
+            dialog.Close(values);
+        });
         apply.IsDefault = true;
         panel.Children.Add(Actions(apply, cancel));
         dialog.Opened += (_, _) => inputs[0].Focus(NavigationMethod.Tab);

@@ -99,22 +99,27 @@ public sealed class WindowsPolicy
                     condition.Name == "File" || condition.Name == "PrintJob");
                 ValidateTargets(ReadReferences(conditions.Elements("GroupId"), entryPath, diagnostics),
                     groupIds, entryPath, diagnostics);
-                if (ReadScalar(entry, "Type") is not ("Allow" or "Deny" or "AuditAllowed" or "AuditDenied"))
+                if (ReadEntryType(entry) is not ("Allow" or "Deny" or "AuditAllowed" or "AuditDenied"))
                     diagnostics.Add(new(entryPath, "Expected a supported entry Type."));
 
-                foreach (var field in new[] { "AccessMask", "Options" })
-                {
-                    if (!uint.TryParse(ReadScalar(entry, field), NumberStyles.None, CultureInfo.InvariantCulture,
-                            out var number) || (field == "AccessMask" && number == 0))
-                    {
-                        diagnostics.Add(new(entryPath, $"Invalid or missing {field}."));
-                    }
-                }
+                if (ReadAccessMask(entry) is null or 0)
+                    diagnostics.Add(new(entryPath, "Invalid or missing AccessMask."));
+                if (ReadUnsignedScalar(entry, "Options") is null)
+                    diagnostics.Add(new(entryPath, "Invalid or missing Options."));
             }
         }
 
         return diagnostics;
     }
+
+    public static string? ReadEntryType(XElement entry) => ReadScalar(entry, "Type");
+
+    public static uint? ReadAccessMask(XElement entry) => ReadUnsignedScalar(entry, "AccessMask");
+
+    private static uint? ReadUnsignedScalar(XElement parent, XName name) =>
+        uint.TryParse(ReadScalar(parent, name), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? number
+            : null;
 
     private static XDocument CheckRoot(XDocument document, params string[] names)
     {

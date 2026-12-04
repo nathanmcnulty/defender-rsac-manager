@@ -36,7 +36,7 @@ public static class InventoryImport
             StringComparer.OrdinalIgnoreCase);
         foreach (var (line, candidate, error) in records)
         {
-            if (candidate is null)
+            if (error is not null || candidate is null)
             {
                 rows.Add(new(line, ImportStatus.Invalid, null, [error ?? new("peripheral", "A peripheral is required.")]));
                 continue;
@@ -97,6 +97,9 @@ public static class InventoryImport
 
         if (selected.Count != 0)
             throw new ArgumentException("One or more selected rows are absent from the preview.", nameof(selectedLines));
+
+        if (devices.Count == project.Inventory.Length && members.Count == project.Groups[index].MemberIds.Length)
+            return project;
 
         var group = project.Groups[index] with { MemberIds = members.ToImmutable() };
         return project with { Inventory = devices.ToImmutable(), Groups = project.Groups.SetItem(index, group) };

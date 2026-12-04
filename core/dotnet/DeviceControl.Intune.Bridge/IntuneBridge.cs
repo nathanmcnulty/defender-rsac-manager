@@ -92,7 +92,7 @@ public sealed class IntuneBridge : IWindowsIntuneAdapter, IMacIntuneAdapter
     }
 
     public async Task<ResourceState> ReadCustomConfigAsync(TenantScope scope, string id, CancellationToken ct) =>
-        StateProjection.Mac(tenant, (await ImportMacAsync(scope, id, ct)).Data);
+        StateProjection.Mac(tenant, await Mac.ReadAsync(Bind(scope), id, ct));
 
     public async Task<BridgePreview> PreviewAsync(ChangeRequest request, IOperationJournal journal,
         CancellationToken ct = default)

@@ -70,7 +70,19 @@ public sealed class MacMobileConfig
     public string Export()
     {
         PolicyValidationException.ThrowIfInvalid(Validate());
-        return source ?? PolicyXml.Write(profile);
+        if (source is null)
+            return PolicyXml.Write(profile);
+
+        var encoding = profile.Declaration?.Encoding;
+        if (string.IsNullOrEmpty(encoding) || encoding.Equals("utf-8", StringComparison.OrdinalIgnoreCase))
+            return source;
+
+        // The parsed declaration guarantees the attribute is present at the start of the source.
+        // Keep the original text, including any BOM, and change only the encoding value for UTF-8 output.
+        const string attribute = "encoding";
+        var attributeStart = source.IndexOf(attribute, StringComparison.Ordinal);
+        var valueStart = source.IndexOf(encoding, attributeStart + attribute.Length, StringComparison.Ordinal);
+        return string.Concat(source.AsSpan(0, valueStart), "utf-8", source.AsSpan(valueStart + encoding.Length));
     }
 
     private static XElement FindPolicy(XDocument document)

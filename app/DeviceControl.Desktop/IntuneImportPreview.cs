@@ -46,6 +46,13 @@ internal sealed class IntuneImportPreview
         bytes.Position = 0;
         using var document = await JsonDocument.ParseAsync(bytes);
         var root = document.RootElement;
+        var propertyNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in root.EnumerateObject())
+        {
+            if (!propertyNames.Add(property.Name))
+                throw new InvalidDataException("Intune fixture has duplicate top-level properties.");
+        }
+
         if (root.GetProperty("version").GetInt32() != 1 ||
             !Guid.TryParseExact(Required(root, "tenantId"), "D", out var tenantId) || tenantId == Guid.Empty)
             throw new InvalidDataException("Expected a version 1 fixture with a tenant GUID.");

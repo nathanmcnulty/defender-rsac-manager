@@ -2,147 +2,164 @@ using System.Text;
 
 namespace DeviceControl.Desktop;
 
-internal sealed class PolicyExport(Action<string, string>? publish = null)
+internal sealed class PolicyExport(Action<string, string>? publish = null, Func<string, string, ExportFilePin>? backupMove = null,
+    Action<string, string>? restoreMove = null)
 {
-    internal sealed record Destination(string Path, string Text);
+    internal sealed record Destination(string SelectedPath, string Path, string Text,
+        ExportFileIdentity Directory, ExportFilePin? Original) : IDisposable
+    {
+        internal ExportFileIdentity? File => Original?.Identity;
 
-    internal void Publish(IReadOnlyList<Destination> destinations)
+        public void Dispose() => Original?.Dispose();
+
+        internal static Destination Capture(string selectedPath, string text)
+        {
+            selectedPath = System.IO.Path.GetFullPath(selectedPath);
+            var path = ExportDestinationPath.Resolve(selectedPath);
+            var directory = ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(path)!, directory: true)!.Value;
+            return new(selectedPath, path, text, directory, ExportFileIdentity.Pin(path));
+        }
+
+        internal void Revalidate() => Revalidate(File);
+
+        internal void Revalidate(ExportFileIdentity? expectedFile)
+        {
+            if (ExportDestinationPath.Resolve(SelectedPath) != Path ||
+                ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(Path)!, directory: true) != Directory ||
+                ExportFileIdentity.Read(Path) != expectedFile)
+                throw new IOException($"Export destination changed after selection: '{SelectedPath}'.");
+        }
+    }
+
+    internal static void ValidateDestinations(IReadOnlyList<Destination> destinations)
     {
         var files = new HashSet<ExportFileIdentity>();
         var names = new HashSet<(ExportFileIdentity, string)>();
-        var entries = new List<ExportEntry>();
         foreach (var destination in destinations)
         {
-            var path = ResolveDestination(destination.Path);
-            var directory = ExportFileIdentity.Read(Path.GetDirectoryName(path)!, directory: true)!.Value;
-            var file = ExportFileIdentity.Read(path);
             // Use conservative name equality and no-overwrite publication for new paths.
-            var name = Path.GetFileName(path).Normalize().ToUpperInvariant();
-            if (!names.Add((directory, name)) || file is { } existing && !files.Add(existing))
+            var name = Path.GetFileName(destination.Path).Normalize().ToUpperInvariant();
+            if (!names.Add((destination.Directory, name)) ||
+                destination.File is { } existing && !files.Add(existing))
                 throw new IOException("Choose distinct destinations for the policy files.");
-            entries.Add(new(path, destination.Text, directory, file));
+            destination.Revalidate();
         }
+    }
 
-        var cleanupFailures = new List<string>();
-        Exception? failure = null;
+    internal IReadOnlyList<string> Publish(IReadOnlyList<Destination> destinations)
+    {
+        ValidateDestinations(destinations);
+        var entries = destinations.Select(destination => new ExportEntry(destination)).ToArray();
         try
         {
             foreach (var entry in entries)
                 entry.Stage();
+            foreach (var destination in destinations)
+                destination.Revalidate();
+            // Verify every moved original before publishing any part of the export.
+            foreach (var entry in entries)
+                entry.BackUpOriginal(backupMove ?? ExportFileMove.ToBackup);
             foreach (var entry in entries)
                 entry.Publish(publish ?? ExportFileMove.ToVacantPath);
+            foreach (var entry in entries)
+                entry.VerifyPublication();
         }
         catch (Exception error)
         {
-            failure = error;
+            var recovery = new List<string> { $"Policy export failed. {error.Message}" };
             foreach (var entry in Enumerable.Reverse(entries))
-                entry.Rollback(cleanupFailures);
+                entry.Rollback(recovery, restoreMove ?? ExportFileMove.ToVacantPath);
+            foreach (var entry in entries)
+                if (entry.RetainedStage is { } stage)
+                    recovery.Add($"Staging path left untouched: '{stage}'.");
+            throw new IOException(string.Join(Environment.NewLine, recovery), error);
         }
         finally
         {
             foreach (var entry in entries)
-                entry.CleanUp(failure is null, cleanupFailures);
+                entry.Dispose();
         }
 
-        if (failure is not null || cleanupFailures.Count > 0)
-        {
-            var summary = failure is null ? "Policy files were exported with cleanup errors." :
-                $"Policy export failed. {failure.Message}";
-            throw new IOException(string.Join(Environment.NewLine, new[] { summary }.Concat(cleanupFailures)), failure);
-        }
+        return entries.Select(entry => entry.RetainedBackup).OfType<string>().ToArray();
     }
 
-    private static string ResolveDestination(string path)
+    private sealed class ExportEntry(Destination destination) : IDisposable
     {
-        path = Path.GetFullPath(path);
-        var name = Path.GetFileName(path);
-        if (name.Length == 0 || (OperatingSystem.IsWindows() &&
-            (name.EndsWith('.') || name.EndsWith(' ') || name.Contains(':'))))
-            throw new IOException($"Choose a regular file destination for '{path}'.");
-        var directory = Path.GetDirectoryName(path) ?? throw new IOException($"Choose a file destination for '{path}'.");
-        return Path.Combine(ResolveDirectory(new(directory)), name);
-    }
-
-    private static string ResolveDirectory(DirectoryInfo directory, int links = 0)
-    {
-        if (links >= 40)
-            throw new IOException("Too many directory aliases in the export path.");
-        if (directory.Parent is not { } parent)
-            return directory.FullName;
-        var candidate = new DirectoryInfo(Path.Combine(ResolveDirectory(parent, links), directory.Name));
-        if (candidate.ResolveLinkTarget(returnFinalTarget: false) is DirectoryInfo target)
-            return ResolveDirectory(target, links + 1);
-        if (!candidate.Exists)
-            throw new DirectoryNotFoundException($"The export directory '{candidate.FullName}' does not exist.");
-        if ((candidate.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new IOException($"Unsupported directory alias '{candidate.FullName}'.");
-        return candidate.FullName;
-    }
-
-    private sealed class ExportEntry(string path, string text, ExportFileIdentity directory, ExportFileIdentity? original)
-    {
-        internal string Path { get; } = path;
-        private readonly string temporary = Sibling(path, "tmp");
-        private readonly string backup = Sibling(path, "bak");
-        private bool staged;
+        private string Path => destination.Path;
+        private readonly ExportStage stage = new(System.IO.Path.GetDirectoryName(destination.Path)!, ".device-control-export-");
+        private readonly string backup = Sibling(destination.Path, "bak");
         private bool backedUp;
+        private ExportFilePin? displaced;
+        private ExportFileIdentity? DisplacedIdentity => displaced?.Identity;
         private bool published;
-        private ExportFileIdentity? stagedIdentity;
+        private ExportFileIdentity StagedIdentity => stage.Identity;
+
+        internal string? RetainedStage => published ? null : stage.Path;
+        internal string? RetainedBackup => backedUp ? backup : null;
 
         internal void Stage()
         {
-            var options = new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.Write,
-                Share = FileShare.None
-            };
-            if (!OperatingSystem.IsWindows())
-                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            using (var stream = new FileStream(temporary, options))
-            {
-                staged = true;
-                stream.Write(Encoding.UTF8.GetBytes(text));
-                stream.Flush(flushToDisk: true);
-            }
-            stagedIdentity = ExportFileIdentity.Read(temporary)
-                ?? throw new IOException($"Cannot verify staged export file '{temporary}'.");
+            using var stream = stage.Open();
+            stream.Write(Encoding.UTF8.GetBytes(destination.Text));
+            stream.Flush(flushToDisk: true);
+        }
+
+        internal void BackUpOriginal(Func<string, string, ExportFilePin> move)
+        {
+            if (destination.File is not { } original)
+                return;
+            destination.Revalidate();
+            displaced = move(Path, backup);
+            backedUp = true;
+            ExportFileMove.VerifyArrival(Path, backup, displaced.Identity);
+            if (displaced.Identity != original)
+                throw new IOException($"Export destination changed during backup: '{Path}'.");
         }
 
         internal void Publish(Action<string, string> move)
         {
-            if (ExportFileIdentity.Read(temporary) != stagedIdentity)
+            var temporary = stage.Path!;
+            if (ExportFileIdentity.Read(temporary) != StagedIdentity)
                 throw new IOException($"Staged export file changed before publication: '{temporary}'.");
-            if (ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(Path)!, directory: true) != directory ||
-                ExportFileIdentity.Read(Path) != original)
-                throw new IOException($"Export destination changed after selection: '{Path}'.");
-            if (original is not null)
-            {
-                ExportFileMove.ToVacantPath(Path, backup);
-                backedUp = true;
-            }
+            destination.Revalidate(expectedFile: null);
             move(temporary, Path);
-            staged = false;
             published = true;
+            ExportFileMove.VerifyArrival(temporary, Path, StagedIdentity);
         }
 
-        internal void Rollback(List<string> errors)
+        public void Dispose()
+        {
+            displaced?.Dispose();
+            stage.Dispose();
+        }
+
+        internal void VerifyPublication()
+        {
+            destination.Revalidate(StagedIdentity);
+            if (destination.File is { } original)
+                ExportFileMove.VerifyArrival(Path, backup, original);
+        }
+
+        internal void Rollback(List<string> errors, Action<string, string> restore)
         {
             if (backedUp)
             {
                 try
                 {
-                    if (ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(Path)!, directory: true) != directory)
+                    if (ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(Path)!, directory: true) != destination.Directory)
                         throw new IOException("The destination directory changed.");
-                    // A no-overwrite move can restore an empty destination. Never delete an occupant:
-                    // even a matching identity would not make a subsequent path-based delete conditional.
-                    ExportFileMove.ToVacantPath(backup, Path);
+                    ExportFileMove.Restore(backup, Path, DisplacedIdentity, restore);
+                    if (ExportFileIdentity.Read(System.IO.Path.GetDirectoryName(Path)!, directory: true) != destination.Directory)
+                        throw new IOException($"The destination directory for '{Path}' changed during restoration.");
                     backedUp = false;
+                    if (DisplacedIdentity != destination.File)
+                        errors.Add($"The file moved during backup was restored to '{Path}'.");
                     return;
                 }
                 catch (Exception error)
                 {
-                    errors.Add($"Rollback failed for '{Path}'. {error.Message} Original retained at '{backup}'.");
+                    var recovery = ExportFileMove.DescribeBackup(backup, DisplacedIdentity, DisplacedIdentity == destination.File);
+                    errors.Add($"Rollback failed for '{Path}'. {error.Message} {recovery}");
                 }
             }
 
@@ -157,7 +174,7 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
             {
                 var current = ExportFileIdentity.Read(Path);
                 observation = current is null ? "The destination was empty when inspected."
-                    : current == stagedIdentity ? "The destination matched the staged file when inspected."
+                    : current == StagedIdentity ? "The destination matched the staged file when inspected."
                     : "The destination had a different file identity when inspected.";
             }
             catch (Exception error)
@@ -165,20 +182,6 @@ internal sealed class PolicyExport(Action<string, string>? publish = null)
                 observation = $"The destination identity could not be inspected. {error.Message}";
             }
             return $"Published destination '{Path}' was left untouched by rollback. {observation}";
-        }
-
-        internal void CleanUp(bool exportSucceeded, List<string> errors)
-        {
-            if (staged)
-                Delete(temporary);
-            if (backedUp && exportSucceeded)
-                Delete(backup);
-
-            void Delete(string artifact)
-            {
-                try { File.Delete(artifact); }
-                catch (Exception error) { errors.Add($"Could not remove '{artifact}'. {error.Message}"); }
-            }
         }
 
         private static string Sibling(string path, string extension) =>

@@ -66,7 +66,10 @@ public static class GraphRead
             if (!visited.Add(current.AbsoluteUri))
                 throw new InvalidDataException("Graph returned a repeated continuation.");
             var page = await get(current, ct);
-            if (!page.TryGetProperty("value", out var values) || values.ValueKind != JsonValueKind.Array)
+            var fields = new HashSet<string>(StringComparer.Ordinal);
+            if (page.ValueKind != JsonValueKind.Object ||
+                !page.EnumerateObject().All(field => fields.Add(field.Name)) ||
+                !page.TryGetProperty("value", out var values) || values.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("Expected a Graph collection envelope.");
             foreach (var item in values.EnumerateArray())
                 items.Add(item.Clone());
@@ -87,6 +90,19 @@ public static class GraphRead
         !string.IsNullOrWhiteSpace(value.GetString())
             ? value.GetString()!
             : throw new InvalidDataException($"Missing or invalid Graph field '{key}'.");
+
+    internal static bool HasNonblankString(JsonElement item, string property) =>
+        item.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(value.GetString());
+
+    internal static string? ODataType(JsonElement item)
+    {
+        if (!item.TryGetProperty("@odata.type", out var type) || type.ValueKind != JsonValueKind.String)
+            return null;
+
+        var name = type.GetString()!;
+        return name.StartsWith('#') ? name[1..] : name;
+    }
 
     internal static void RequireId(JsonElement item, string expectedId)
     {

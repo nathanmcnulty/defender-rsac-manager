@@ -1,0 +1,45 @@
+{
+  "OperationId": "9485c8c7-95ba-4172-a440-a5b87e869701",
+  "Request": {
+    "Tenant": { "TenantId": "fixture-tenant" },
+    "Target": { "Kind": 1, "Id": "source-group" },
+    "Mode": 1,
+    "Edits": [
+      { "Key": "Rule", "Value": "desired" },
+      { "Key": "obsolete", "Value": null }
+    ],
+    "ProfileId": "profile-a",
+    "ReferenceSlot": "selected",
+    "CloneName": "isolated"
+  },
+  "Before": {
+    "Tenant": { "TenantId": "fixture-tenant" },
+    "Key": { "Kind": 1, "Id": "source-group" },
+    "Name": "source",
+    "Settings": { "rule": "keep", "obsolete": "remove", "Rule": "original" },
+    "Assignments": {},
+    "ScopeTags": ["tag", "Tag"],
+    "ReusableReferences": {},
+    "Metadata": { "referencingConfigurationPolicyCount": "1" },
+    "Version": "group-1"
+  },
+  "ReferencingProfiles": [
+    {
+      "Tenant": { "TenantId": "fixture-tenant" },
+      "Key": { "Kind": 0, "Id": "profile-a" },
+      "Name": "profile",
+      "Settings": { "audit": "enabled" },
+      "Assignments": { "assignment-a": "included" },
+      "ScopeTags": ["profile-tag"],
+      "ReusableReferences": { "selected": "source-group", "other": "other-group" },
+      "Metadata": { "platform": "windows" },
+      "Version": "profile-1"
+    }
+  ],
+  "PlannedClone": {
+    "Name": "isolated",
+    "Settings": { "rule": "keep", "Rule": "desired" },
+    "ScopeTags": ["tag", "Tag"],
+    "Metadata": {}
+  }
+}

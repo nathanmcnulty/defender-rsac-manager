@@ -201,6 +201,24 @@ public class PolicyTests
         Assert.True(XNode.DeepEquals(before, after));
     }
 
+    [Theory]
+    [InlineData("utf-16", "utf-8")]
+    [InlineData("UTF-8", "UTF-8")]
+    public void MobileConfigExportDeclaresTheEmittedEncoding(string inputEncoding, string expectedEncoding)
+    {
+        var profile = MacMobileConfig.Create(MacPolicy.Import(Fixture("deny_removable_media_except_kingston.json")),
+            "org.example.device-control", "Test café");
+        var declaration = $"<?xml version='1.0' encoding = '{inputEncoding}' standalone='yes'?>";
+        var body = "\r\n<!-- preserve whitespace -->\r\n" + profile.Export();
+        var exported = MacMobileConfig.Import("\uFEFF" + declaration + body).Export();
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(exported));
+
+        var parsed = XDocument.Load(stream);
+        Assert.Equal(expectedEncoding, parsed.Declaration?.Encoding);
+        Assert.Equal("plist", parsed.Root?.Name.LocalName);
+        Assert.Equal("\uFEFF" + declaration.Replace(inputEncoding, expectedEncoding, StringComparison.Ordinal) + body, exported);
+    }
+
     [Fact]
     public void NewMobileConfigHasDocumentedSwitchAndStableProfileIdentity()
     {

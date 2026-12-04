@@ -11,6 +11,9 @@ public static class HuntingResults
 {
     public const string CsvSourceHeader = "DeviceControlHuntingSource";
 
+    private static readonly string[] CanonicalMediaFields =
+        ["MediaName", "MediaInstanceId", "MediaSerialNumber", "MediaVendorId", "MediaProductId"];
+
     public static IEnumerable<HuntingRow> Filter(this HuntingResult result, params ResultFilter[] filters) =>
         result.Rows.Where(row => filters.All(filter => filter.Matches(row)));
 
@@ -20,9 +23,13 @@ public static class HuntingResults
         if (headers.Any(IsCsvSourceHeader))
             throw new InvalidOperationException($"The hunting schema uses the reserved CSV header '{CsvSourceHeader}'.");
 
+        var mediaFields = headers.Select(header => Array.Find(CanonicalMediaFields,
+            field => header.AsSpan().Trim().Equals(field, StringComparison.OrdinalIgnoreCase))).ToArray();
         WriteRecord(writer, headers.Append(CsvSourceHeader));
         foreach (var row in result.Filter(filters))
-            WriteRecord(writer, headers.Select(header => row.Value(header) ?? "").Append("Hunting"));
+            WriteRecord(writer, headers.Select((header, index) =>
+                (mediaFields[index] is { } field ? row.TextEvidence(field) : row.Value(header)) ?? "")
+                .Append("Hunting"));
     }
 
     public static bool IsCsvSourceHeader(string header) =>

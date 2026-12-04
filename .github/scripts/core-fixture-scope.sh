@@ -22,7 +22,7 @@ while IFS= read -r -d '' path; do
     continue
   fi
   case "$path" in
-    app/DeviceControl.Desktop/*|app/DeviceControl.Desktop.Hunting/*|app/DeviceControl.Desktop.Policies/*|tests/DeviceControl.Desktop.UiFixtures/*)
+    app/DeviceControl.Desktop/*|app/DeviceControl.Desktop.FilePublication/*|app/DeviceControl.Desktop.Hunting/*|app/DeviceControl.Desktop.Policies/*|tests/DeviceControl.Desktop.UiFixtures/*)
       suites+=(Desktop) ;;
     core/dotnet/DeviceControl.Hunting/*) suites+=(Hunting) ;;
     core/dotnet/DeviceControl.Projects/*) suites+=(Projects) ;;
@@ -35,6 +35,19 @@ while IFS= read -r -d '' path; do
       printf 'No fixture suite registered for changed path: %q\n' "$path" >&2
       exit 1 ;;
   esac
+
+  # Bridge references the three production projects and links one adapter fixture.
+  case "$path" in
+    core/dotnet/DeviceControl.Intune.Adapters/fixtures/device-control.mobileconfig)
+      suites+=(Intune.Bridge) ;;
+    core/dotnet/DeviceControl.Intune/tests/*|core/dotnet/DeviceControl.Intune.Adapters/fixtures/*)
+      ;;
+    core/dotnet/DeviceControl.Graph/*.cs|core/dotnet/DeviceControl.Graph/DeviceControl.Graph.csproj|core/dotnet/DeviceControl.Graph/Invoke-DeviceControlGraph.ps1|\
+    core/dotnet/DeviceControl.Intune/*.cs|core/dotnet/DeviceControl.Intune/DeviceControl.Intune.csproj|\
+    core/dotnet/DeviceControl.Intune.Adapters/*.cs|core/dotnet/DeviceControl.Intune.Adapters/DeviceControl.Intune.Adapters.csproj)
+      suites+=(Intune.Bridge) ;;
+  esac
+
   # Every registered core library is in Desktop's project-reference graph.
   if [[ "$path" == core/dotnet/* ]]; then
     desktop_inputs_changed=true

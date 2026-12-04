@@ -80,11 +80,20 @@ fingerprint() {
 }
 
 before=$(fingerprint)
-output=$(./flush_probe "$fixture")
+if ! output=$(./flush_probe "$fixture"); then
+  report "macOS native API smoke failed: the flush probe exited unsuccessfully."
+  exit 1
+fi
 printf '%s\n' "$output"
-[[ "$output" == 'F_FULLFSYNC returned success' ]]
+if [[ "$output" != 'F_FULLFSYNC returned success' ]]; then
+  report "macOS native API smoke failed: the flush probe did not report F_FULLFSYNC success."
+  exit 1
+fi
 after=$(fingerprint)
-[[ "$before" == "$after" ]]
+if [[ "$before" != "$after" ]]; then
+  report "macOS native API smoke failed: the synthetic fixture fingerprint changed."
+  exit 1
+fi
 cleanup
 trap - EXIT
 report "macOS native API smoke passed on local APFS. F_FULLFSYNC succeeded and the synthetic fixture fingerprint was unchanged."

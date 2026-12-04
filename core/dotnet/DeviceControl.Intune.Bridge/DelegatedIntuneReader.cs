@@ -49,6 +49,9 @@ public sealed class DelegatedIntuneReader
             .ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
 
+        if (!HasUniqueFields(bundle))
+            throw new InvalidDataException("Invalid Graph profile bundle.");
+
         // Replay only the three completed responses through the existing profile schema checks.
         var responses = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
         {
@@ -102,17 +105,25 @@ public sealed class DelegatedIntuneReader
 
     private static JsonElement ReadBody(JsonElement bundle, string key, bool collection)
     {
-        if (bundle.ValueKind != JsonValueKind.Object || !bundle.TryGetProperty(key, out var body))
+        if (!bundle.TryGetProperty(key, out var body))
             throw new InvalidDataException("Incomplete Graph profile bundle.");
         return ValidateBody(body, collection);
     }
 
     private static JsonElement ValidateBody(JsonElement body, bool collection)
     {
-        if (body.ValueKind != JsonValueKind.Object || body.TryGetProperty("@odata.nextLink", out _) ||
-            (collection && (!body.TryGetProperty("value", out var rows) ||
-                            rows.ValueKind != JsonValueKind.Array)))
+        if (body.ValueKind != JsonValueKind.Object ||
+            (collection && (!HasUniqueFields(body) || !body.TryGetProperty("value", out var rows) ||
+                            rows.ValueKind != JsonValueKind.Array)) ||
+            body.TryGetProperty("@odata.nextLink", out _))
             throw new InvalidDataException("Unexpected typed Graph response.");
         return body;
+    }
+
+    private static bool HasUniqueFields(JsonElement body)
+    {
+        var fields = new HashSet<string>(StringComparer.Ordinal);
+        return body.ValueKind == JsonValueKind.Object &&
+            body.EnumerateObject().All(field => fields.Add(field.Name));
     }
 }

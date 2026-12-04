@@ -18,7 +18,8 @@
     ],
     "ReusableReferences": {},
     "Metadata": {
-      "description": "fixture description"
+      "description": "fixture description",
+      "referencingConfigurationPolicyCount": "2"
     },
     "Version": "group-1"
   },

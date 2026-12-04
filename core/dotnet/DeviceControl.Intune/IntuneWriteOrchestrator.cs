@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 
 namespace DeviceControl.Intune;
 
@@ -27,6 +28,8 @@ public sealed class WritePreview
 public sealed class IntuneWriteOrchestrator(
     IWindowsIntuneAdapter windows, IMacIntuneAdapter mac, IOperationJournal journal)
 {
+    private const string ReferenceCount = "referencingConfigurationPolicyCount";
+
     public async Task<WritePreview> PreviewAsync(ChangeRequest request, CancellationToken ct = default)
     {
         Validate(request);
@@ -34,6 +37,8 @@ public sealed class IntuneWriteOrchestrator(
         var profiles = request.Target.Kind == ResourceKind.WindowsReusableGroup
             ? await ReadReferencesAsync(request.Tenant, request.Target.Id, ct)
             : [];
+        if (before.Key.Kind == ResourceKind.WindowsReusableGroup && !HasReferenceCount(before, profiles.Length))
+            throw new InvalidOperationException("The source group count disagrees with its referencing profiles.");
         var diff = request.Edits.Select(edit => new SettingDiff(edit.Key,
                 before.Settings.GetValueOrDefault(edit.Key), edit.Value))
             .Where(change => change.Before != change.After)
@@ -52,7 +57,8 @@ public sealed class IntuneWriteOrchestrator(
         if (before.Assignments.Count != 0 || before.ReusableReferences.Count != 0)
             throw new InvalidOperationException("The source group has assignments or references that cannot be cloned safely.");
 
-        var clone = new CloneSpec(request.CloneName!, ApplySettings(before.Settings, diff), before.ScopeTags, before.Metadata);
+        var clone = new CloneSpec(request.CloneName!, ApplySettings(before.Settings, diff), before.ScopeTags,
+            before.Metadata.Remove(ReferenceCount));
         return new WritePreview(request, before, profiles, [profile], diff, clone);
     }
 
@@ -68,7 +74,8 @@ public sealed class IntuneWriteOrchestrator(
         var profiles = request.Target.Kind == ResourceKind.WindowsReusableGroup
             ? await ReadReferencesAsync(request.Tenant, request.Target.Id, ct)
             : [];
-        if (!Same(preview.Before, current, compareVersion: true) ||
+        if ((current.Key.Kind == ResourceKind.WindowsReusableGroup && !HasReferenceCount(current, profiles.Length)) ||
+            !Same(preview.Before, current, compareVersion: true) ||
             !SameProfiles(preview.ReferencingProfiles, profiles))
             return new(ApplyStatus.Drift, "The source or its referencing profiles changed since preview.");
 
@@ -80,65 +87,113 @@ public sealed class IntuneWriteOrchestrator(
             return new(ApplyStatus.AlreadyRecorded, "The operation has already been recorded.");
 
         string? createdId = null;
-        var stage = "settings update";
+        var stage = ApplyStopStage.SettingsUpdate;
         try
         {
             if (preview.Clone is null)
             {
                 await UpdateAsync(current, preview.Diff, ct);
-                stage = "settings read-back";
+                stage = ApplyStopStage.SettingsReadBack;
                 var observed = await ReadAsync(request.Tenant, request.Target, ct);
                 var expected = current with { Settings = ApplySettings(current.Settings, preview.Diff) };
                 if (!Same(expected, observed))
-                    return new(ApplyStatus.Stopped, "Settings read-back differed from the planned state.");
+                    return Stop(ApplyStopReason.ReadBackMismatch,
+                        "Settings read-back differed from the planned state.");
 
                 if (request.Target.Kind == ResourceKind.WindowsReusableGroup &&
                     !SameProfiles(profiles, await ReadReferencesAsync(request.Tenant, request.Target.Id, ct),
                         compareVersion: false))
-                    return new(ApplyStatus.Stopped, "Referencing profiles changed during the group update.");
+                    return Stop(ApplyStopReason.ReadBackMismatch,
+                        "Referencing profiles changed during the group update.");
                 return new(ApplyStatus.Verified, "Settings and preserved state verified.");
             }
 
-            stage = "clone creation";
+            stage = ApplyStopStage.CloneCreation;
             createdId = await windows.CreateReusableGroupAsync(request.Tenant, operationId, preview.Clone, ct);
-            stage = "clone read-back";
+            stage = ApplyStopStage.CloneReadBack;
             var clone = await ReadAsync(request.Tenant, new(ResourceKind.WindowsReusableGroup, createdId), ct);
-            if (!IsExpectedClone(snapshot, clone))
-                return new(ApplyStatus.Stopped, "Clone read-back differed from the planned state.", createdId);
+            if (!IsExpectedClone(snapshot, clone, consumers: 0) ||
+                !(await ReadReferencesAsync(request.Tenant, clone.Key.Id, ct)).IsEmpty)
+                return Stop(ApplyStopReason.ReadBackMismatch,
+                    "Clone read-back differed from the planned state.");
 
-            stage = "pre-binding drift check";
+            stage = ApplyStopStage.PreBindingDriftCheck;
             var profile = profiles.Single(p => p.Key.Id == request.ProfileId);
             var latest = await ReadAsync(request.Tenant, profile.Key, ct);
             var latestSource = await ReadAsync(request.Tenant, request.Target, ct);
-            if (!Same(profile, latest, compareVersion: true) || !Same(current, latestSource, compareVersion: true))
-                return new(ApplyStatus.Stopped, "The profile or source changed after clone creation.", createdId);
+            if (!Same(profile, latest, compareVersion: true) || !Same(current, latestSource, compareVersion: true) ||
+                !SameProfiles(profiles, await ReadReferencesAsync(request.Tenant, request.Target.Id, ct)))
+                return Stop(ApplyStopReason.DriftDetected,
+                    "The profile or source changed after clone creation.");
 
-            stage = "profile reference update";
+            stage = ApplyStopStage.ProfileReferenceUpdate;
             await windows.ReplaceReusableReferenceAsync(request.Tenant, profile.Key.Id, request.ReferenceSlot!,
                 request.Target.Id, createdId, latest.Version, ct);
-            stage = "profile read-back";
+            stage = ApplyStopStage.ProfileReadBack;
             var observedProfile = await ReadAsync(request.Tenant, profile.Key, ct);
             var expectedProfile = profile with
             {
                 ReusableReferences = profile.ReusableReferences.SetItem(request.ReferenceSlot!, createdId)
             };
             if (!Same(expectedProfile, observedProfile))
-                return new(ApplyStatus.Stopped, "Profile read-back differed from the planned state.", createdId);
+                return Stop(ApplyStopReason.ReadBackMismatch,
+                    "Profile read-back differed from the planned state.");
 
-            stage = "bound clone read-back";
+            stage = ApplyStopStage.BoundCloneReadBack;
             var boundClone = await ReadAsync(request.Tenant, clone.Key, ct);
-            if (!IsExpectedClone(snapshot, boundClone))
-                return new(ApplyStatus.Stopped, "Bound clone read-back differed from the planned state.", createdId);
+            if (!IsExpectedClone(snapshot, boundClone, consumers: 1) ||
+                !SameProfiles([expectedProfile], await ReadReferencesAsync(request.Tenant, clone.Key.Id, ct),
+                    compareVersion: false))
+                return Stop(ApplyStopReason.ReadBackMismatch,
+                    "Bound clone read-back differed from the planned state.");
 
-            return new(ApplyStatus.Verified, "Clone and profile reference verified.", createdId);
+            stage = ApplyStopStage.SourceGroupReadBack;
+            var observedSource = await ReadAsync(request.Tenant, request.Target, ct);
+            var expectedConsumers = profiles.Select(p => p.Key == profile.Key ? expectedProfile : p)
+                .Where(p => p.ReusableReferences.Values.Contains(request.Target.Id, StringComparer.Ordinal))
+                .ToImmutableArray();
+            var expectedSource = current with
+            {
+                Metadata = WithReferenceCount(current.Metadata, expectedConsumers.Length)
+            };
+            if (!Same(expectedSource, observedSource) ||
+                !SameProfiles(expectedConsumers, await ReadReferencesAsync(request.Tenant, request.Target.Id, ct),
+                    compareVersion: false))
+                return Stop(ApplyStopReason.ReadBackMismatch,
+                    "Source group or its remaining consumers differed from the planned state.");
+
+            return new(ApplyStatus.Verified, "Clone, profile reference and source group verified.", createdId);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
             // After journaling, even cancellation can mean that the service received a write.
             // Avoid surfacing transport exception messages that may contain tenant data.
-            return new(ApplyStatus.Stopped, $"Could not verify {stage}. Operation recorded for investigation.", createdId);
+            var reason = exception is OperationCanceledException && ct.IsCancellationRequested
+                ? ApplyStopReason.CallerCancellation
+                : ApplyStopReason.AdapterFailure;
+            return Stop(reason, $"Could not verify {StageDescription(stage)}. Operation recorded for investigation.");
         }
+
+        ApplyResult Stop(ApplyStopReason reason, string detail) => new(ApplyStatus.Stopped, detail, createdId)
+        {
+            StopStage = stage,
+            StopReason = reason
+        };
     }
+
+    private static string StageDescription(ApplyStopStage stage) => stage switch
+    {
+        ApplyStopStage.SettingsUpdate => "settings update",
+        ApplyStopStage.SettingsReadBack => "settings read-back",
+        ApplyStopStage.CloneCreation => "clone creation",
+        ApplyStopStage.CloneReadBack => "clone read-back",
+        ApplyStopStage.PreBindingDriftCheck => "pre-binding drift check",
+        ApplyStopStage.ProfileReferenceUpdate => "profile reference update",
+        ApplyStopStage.ProfileReadBack => "profile read-back",
+        ApplyStopStage.BoundCloneReadBack => "bound clone read-back",
+        ApplyStopStage.SourceGroupReadBack => "source group read-back",
+        _ => throw new ArgumentOutOfRangeException(nameof(stage))
+    };
 
     /// <summary>
     /// Read-only recovery. Zero, multiple, or mismatched matches leave the operation unresolved.
@@ -152,9 +207,21 @@ public sealed class IntuneWriteOrchestrator(
             return new(ReconciliationStatus.UnknownOperation);
 
         var matches = await windows.FindCreatedGroupsAsync(tenant, operationId, ct);
-        return matches.Count == 1 && IsExpectedClone(operation, matches[0])
-            ? new(ReconciliationStatus.VerifiedClone, matches[0].Key.Id)
-            : new(ReconciliationStatus.Unresolved);
+        if (matches.Count != 1)
+            return new(ReconciliationStatus.Unresolved);
+
+        var clone = matches[0];
+        if (IsExpectedClone(operation, clone, consumers: 0) &&
+            (await ReadReferencesAsync(tenant, clone.Key.Id, ct)).IsEmpty)
+            return new(ReconciliationStatus.VerifiedClone, clone.Key.Id);
+        if (IsExpectedClone(operation, clone, consumers: 1))
+        {
+            var consumers = await ReadReferencesAsync(tenant, clone.Key.Id, ct);
+            if (consumers.Length == 1 && consumers[0].Key.Id == operation.Request.ProfileId &&
+                consumers[0].ReusableReferences.GetValueOrDefault(operation.Request.ReferenceSlot!) == clone.Key.Id)
+                return new(ReconciliationStatus.VerifiedClone, clone.Key.Id);
+        }
+        return new(ReconciliationStatus.Unresolved);
     }
 
     private async Task<ResourceState> ReadAsync(TenantScope tenant, ResourceKey key, CancellationToken ct)
@@ -220,14 +287,21 @@ public sealed class IntuneWriteOrchestrator(
         bool compareVersion = true) => expected.Length == actual.Length &&
         expected.Zip(actual).All(pair => Same(pair.First, pair.Second, compareVersion));
 
-    private static bool IsExpectedClone(OperationSnapshot operation, ResourceState actual)
+    private static bool HasReferenceCount(ResourceState group, int consumers) =>
+        group.Metadata.GetValueOrDefault(ReferenceCount) == consumers.ToString(CultureInfo.InvariantCulture);
+
+    private static ImmutableSortedDictionary<string, string> WithReferenceCount(
+        ImmutableSortedDictionary<string, string> metadata, int consumers) =>
+        metadata.SetItem(ReferenceCount, consumers.ToString(CultureInfo.InvariantCulture));
+
+    private static bool IsExpectedClone(OperationSnapshot operation, ResourceState actual, int consumers)
     {
         var spec = operation.PlannedClone!;
         return actual.Tenant == operation.Request.Tenant && actual.Key.Kind == ResourceKind.WindowsReusableGroup &&
             !string.IsNullOrWhiteSpace(actual.Key.Id) && actual.Key.Id != operation.Before.Key.Id &&
             actual.Name == spec.Name && SameMap(spec.Settings, actual.Settings) &&
             spec.ScopeTags.ToHashSet(StringComparer.Ordinal).SetEquals(actual.ScopeTags) &&
-            SameMap(spec.Metadata, actual.Metadata) &&
+            SameMap(WithReferenceCount(spec.Metadata, consumers), actual.Metadata) &&
             actual.Assignments.Count == 0 && actual.ReusableReferences.Count == 0;
     }
 

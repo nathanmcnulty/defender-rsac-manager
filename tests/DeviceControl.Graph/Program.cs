@@ -11,6 +11,7 @@ var tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
 using var fixtures = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "pages.json")));
 var query = fixtures.RootElement.GetProperty("query").GetString();
+await AssertOperationPlans();
 var hunting = await transport.SendAsync(new(tenant, GraphOperation.RunHuntingQuery, Query: query, Timespan: "P1D"));
 Assert(hunting.GetProperty("results")[0].GetProperty("Timestamp").GetString() == "2026-01-01T00:00:00.000Z");
 
@@ -21,6 +22,25 @@ Assert(profiles.GetProperty("value").EnumerateArray().Select(row => row.GetPrope
 await AssertFailure(transport, new(tenant, GraphOperation.ReadMacCustomConfiguration, "denied"),
     GraphFailure.GraphRejected, 403);
 await AssertFailure(transport, new(tenant, GraphOperation.ReadWindowsProfileSettings, "blocked"), GraphFailure.RequestFailed);
+foreach (var field in new[] { "value-first", "value-second", "link-first", "link-second", "metadata" })
+    await AssertRawFailure($"duplicate-page-{field}", null, "RequestFailed", GraphOperation.ReadWindowsProfileSettings);
+var settings = new GraphRequest(tenant, GraphOperation.ReadWindowsProfileSettings);
+await AssertRawFailure("http-invalid-utf8", null, "RequestFailed", settings.Operation);
+await AssertFailure(transport, settings with { ResourceId = "http-invalid-utf8" }, GraphFailure.RequestFailed);
+var utf8Page = await transport.SendAsync(settings with { ResourceId = "http-valid-utf8" });
+Assert(utf8Page.GetProperty("value")[0].GetProperty("id").GetString() == "sentinel-é");
+
+foreach (var id in new[] { "duplicate-version", "duplicate-code", "duplicate-code-reversed", "duplicate-body",
+    "duplicate-status", "duplicate-extra", "invalid-utf8" })
+    await AssertFailure(transport, settings with { ResourceId = $"stdout-{id}" }, GraphFailure.ProtocolError);
+var utf8Envelope = await transport.SendAsync(settings with { ResourceId = "stdout-valid-utf8" });
+Assert(utf8Envelope.GetProperty("id").GetString() == "sentinel-é");
+
+await AssertFailure(transport, settings with { ResourceId = "pages-fresh" }, GraphFailure.ResponseTooLarge);
+await AssertRawFailure("pages-cycle", null, "RequestFailed", settings.Operation);
+var terminal = await transport.SendAsync(settings with { ResourceId = "pages-terminal" });
+Assert(terminal.GetProperty("value").EnumerateArray().Select(row => row.GetProperty("id").GetInt32())
+    .SequenceEqual(Enumerable.Range(1, 100)));
 await AssertFailure(transport, new(Guid.NewGuid(), GraphOperation.ListWindowsProfiles), GraphFailure.Unavailable);
 
 await AssertFailure(transport, new(Guid.Empty, GraphOperation.ListWindowsProfiles), GraphFailure.InvalidRequest);
@@ -75,6 +95,10 @@ await AssertFailure(transport, bundle with { ResourceId = "bundle-alias" }, Grap
 await AssertFailure(transport, bundle with { ResourceId = "bundle-denied" }, GraphFailure.GraphRejected, 403);
 foreach (var id in new[] { "bundle-bytes", "bundle-pages" })
     await AssertFailure(transport, bundle with { ResourceId = id }, GraphFailure.ResponseTooLarge);
+await AssertRawFailure("bundle-cycle", null, "RequestFailed");
+var terminalBundle = await transport.SendAsync(bundle with { ResourceId = "bundle-terminal" });
+Assert(terminalBundle.GetProperty("settings").GetProperty("value").GetArrayLength() == 98);
+Assert(terminalBundle.GetProperty("assignments").GetProperty("value").GetArrayLength() == 1);
 
 foreach (var extra in new[]
 {
@@ -89,7 +113,82 @@ await AssertRawFailure("bundle-denied", null, "GraphRejected");
 await AssertPostStartCancellation(useBundle: false);
 await AssertPostStartCancellation(useBundle: true);
 
-async Task AssertRawFailure(string id, string? extra, string code)
+async Task AssertOperationPlans()
+{
+    const string huntingScope = "https://graph.microsoft.com/ThreatHunting.Read.All";
+    const string intuneScope = "https://graph.microsoft.com/DeviceManagementConfiguration.Read.All";
+    const string id = "fixture_42-id";
+    const string windowsProfiles = "/beta/deviceManagement/configurationPolicies";
+    const string windowsGroup = $"/beta/deviceManagement/reusablePolicySettings/{id}";
+    const string macProfile = $"/v1.0/deviceManagement/deviceConfigurations/{id}";
+    const string bundleName = nameof(GraphOperation.ReadWindowsProfileBundle);
+    string[] bundleReads =
+    [
+        nameof(GraphOperation.ReadWindowsProfile),
+        nameof(GraphOperation.ReadWindowsProfileSettings),
+        nameof(GraphOperation.ReadWindowsProfileAssignments)
+    ];
+    var expected = new Dictionary<string, (string Method, string Path, string Scope, bool Collection)>(StringComparer.Ordinal)
+    {
+        [nameof(GraphOperation.RunHuntingQuery)] = ("POST", "/v1.0/security/runHuntingQuery", huntingScope, false),
+        [nameof(GraphOperation.ListWindowsProfiles)] = ("GET", windowsProfiles, intuneScope, true),
+        [nameof(GraphOperation.ReadWindowsProfile)] = ("GET", $"{windowsProfiles}/{id}", intuneScope, false),
+        [nameof(GraphOperation.ReadWindowsProfileSettings)] = ("GET", $"{windowsProfiles}/{id}/settings", intuneScope, true),
+        [nameof(GraphOperation.ReadWindowsProfileAssignments)] = ("GET", $"{windowsProfiles}/{id}/assignments", intuneScope, true),
+        [nameof(GraphOperation.ReadWindowsReusableGroup)] = ("GET", windowsGroup, intuneScope, false),
+        [nameof(GraphOperation.ListReferencingProfiles)] = ("GET", $"{windowsGroup}/referencingConfigurationPolicies", intuneScope, true),
+        [nameof(GraphOperation.ReadMacCustomConfiguration)] = ("GET", macProfile, intuneScope, false),
+        [nameof(GraphOperation.ReadMacCustomConfigurationAssignments)] = ("GET", $"{macProfile}/assignments", intuneScope, true)
+    };
+    var names = Enum.GetNames<GraphOperation>();
+    var expectedNames = expected.Keys.Append(bundleName).ToArray();
+    var missing = names.Except(expectedNames, StringComparer.Ordinal).ToArray();
+    var extra = expectedNames.Except(names, StringComparer.Ordinal).ToArray();
+    Assert(missing.Length == 0 && extra.Length == 0,
+        $"Graph operation plan coverage differs. Missing [{string.Join(", ", missing)}]. Extra [{string.Join(", ", extra)}].");
+
+    var resolver = new PowerShellGraphTransport(pwshPath, Path.Combine(directory, "Fixture Graph Resolver.ps1"));
+    foreach (var name in names)
+    {
+        var operation = Enum.Parse<GraphOperation>(name);
+        var request = operation switch
+        {
+            GraphOperation.RunHuntingQuery => new GraphRequest(tenant, operation, Query: query, Timespan: "P1D"),
+            GraphOperation.ListWindowsProfiles => new GraphRequest(tenant, operation),
+            _ => new GraphRequest(tenant, operation, id)
+        };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var response = await resolver.SendAsync(request, deadline.Token);
+        Assert(response.GetProperty("operation").GetString() == name, $"Expected wire operation {name}.");
+        var plan = response.GetProperty("plan");
+        if (name == bundleName)
+        {
+            Assert(plan.GetProperty("Tenant").GetGuid() == tenant && plan.GetProperty("Scope").GetString() == intuneScope,
+                $"{bundleName} has the wrong tenant or scope.");
+            var reads = plan.GetProperty("Plans");
+            Assert(reads.GetArrayLength() == bundleReads.Length, $"{bundleName} has the wrong number of reads.");
+            for (var index = 0; index < bundleReads.Length; index++)
+                AssertPlan(bundleReads[index], reads[index]);
+        }
+        else
+        {
+            AssertPlan(name, plan);
+        }
+    }
+
+    void AssertPlan(string name, JsonElement plan)
+    {
+        var (method, path, scope, collection) = expected[name];
+        Assert(plan.GetProperty("Tenant").GetGuid() == tenant, $"{name} has the wrong tenant.");
+        Assert(plan.GetProperty("Method").GetProperty("Method").GetString() == method, $"{name} must use {method}.");
+        Assert(plan.GetProperty("Path").GetString() == path, $"{name} must resolve to {path}.");
+        Assert(plan.GetProperty("Scope").GetString() == scope, $"{name} must request {scope}.");
+        Assert(plan.GetProperty("Collection").GetBoolean() == collection, $"{name} must have Collection = {collection}.");
+    }
+}
+
+async Task AssertRawFailure(string id, string? extra, string code,
+    GraphOperation operation = GraphOperation.ReadWindowsProfileBundle)
 {
     var start = new ProcessStartInfo(pwshPath)
     {
@@ -103,7 +202,7 @@ async Task AssertRawFailure(string id, string? extra, string code)
     using var process = Process.Start(start)!;
     var extension = extra is null ? "" : "," + extra;
     await process.StandardInput.WriteAsync($$"""
-        {"version":1,"tenantId":"{{tenant:D}}","operation":"ReadWindowsProfileBundle","resourceId":"{{id}}"{{extension}}}
+        {"version":1,"tenantId":"{{tenant:D}}","operation":"{{operation}}","resourceId":"{{id}}"{{extension}}}
         """);
     process.StandardInput.Close();
     var stderr = process.StandardError.ReadToEndAsync();
@@ -165,10 +264,10 @@ async Task AssertPostStartCancellation(bool useBundle)
 
 Console.WriteLine("Graph helper fixtures passed.");
 
-static void Assert(bool condition)
+static void Assert(bool condition, string message = "Graph fixture assertion failed.")
 {
     if (!condition)
-        throw new Exception("Graph fixture assertion failed.");
+        throw new Exception(message);
 }
 
 static async Task AssertFailure(IGraphTransport transport, GraphRequest request, GraphFailure failure, int? status = null)
@@ -181,8 +280,8 @@ static async Task AssertFailure(IGraphTransport transport, GraphRequest request,
     catch (GraphTransportException exception)
     {
         Assert(exception.Failure == failure && exception.Status == status);
-        if (failure == GraphFailure.ResponseTooLarge)
-            Assert(exception.Message == "Graph helper: ResponseTooLarge.");
+        if (status is null)
+            Assert(exception.Message == $"Graph helper: {failure}." && exception.InnerException is null);
         Assert(!exception.ToString().Contains("sentinel", StringComparison.Ordinal));
     }
 }

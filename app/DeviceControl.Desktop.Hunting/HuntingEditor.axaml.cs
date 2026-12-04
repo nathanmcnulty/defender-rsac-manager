@@ -1,6 +1,8 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using DeviceControl.Graph;
 using DeviceControl.Hunting;
 using DeviceControl.Projects;
@@ -11,10 +13,11 @@ public partial class HuntingEditor : UserControl
 {
     private const int PageSize = 100;
     private readonly HuntingEditorOptions options;
-    private readonly GraphHuntingClient fixtures = HuntingQueries.Fixtures();
+    private readonly GraphHuntingClient fixtures;
     private CancellationTokenSource? operation;
     private bool operationCanCancel;
     private int queryRevision;
+    private int projectRevision;
     private HuntingResult? result;
     private HuntingRow[] filtered = [];
     private DenyDraftPreview? draft;
@@ -25,9 +28,12 @@ public partial class HuntingEditor : UserControl
 
     public HuntingEditor() : this(null) { }
 
-    public HuntingEditor(HuntingEditorOptions? options)
+    public HuntingEditor(HuntingEditorOptions? options) : this(options, null) { }
+
+    public HuntingEditor(HuntingEditorOptions? options, GraphHuntingClient? fixtureClient)
     {
         this.options = options ?? new();
+        fixtures = fixtureClient ?? HuntingQueries.Fixtures();
         InitializeComponent();
         SourceBox.SelectedIndex = 0;
         OperationBox.ItemsSource = Enum.GetValues<DeniedOperation>();
@@ -74,8 +80,12 @@ public partial class HuntingEditor : UserControl
         SetPreset(HuntingPresets.Discovery);
     }
 
+    public bool FocusResultsFilter() =>
+        ResultPanel.IsEffectivelyVisible && FilterText.Focus(NavigationMethod.Tab);
+
     public void ResetProjectContext()
     {
+        projectRevision++;
         operation?.Cancel();
         TargetBox.ItemsSource = null;
         CandidateStatus.Text = "";
@@ -192,6 +202,16 @@ public partial class HuntingEditor : UserControl
             FilterText.Text = "";
             ApplyFilter();
         });
+        if (revision != queryRevision || result is null)
+            return;
+
+        // Let the result panel lay out before bringing the rows into view.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (revision != queryRevision || !ResultPanel.IsEffectivelyVisible)
+                return;
+            (filtered.Length == 0 ? (Control)PageText : RowsBox).BringIntoView();
+        }, DispatcherPriority.Background);
     }
 
     private static string LiveFailure(GraphTransportException error) => error.Failure switch
@@ -267,6 +287,7 @@ public partial class HuntingEditor : UserControl
                 Title = "Export filtered hunting rows",
                 SuggestedFileName = "hunting-results.csv",
                 DefaultExtension = "csv",
+                ShowOverwritePrompt = false,
                 FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }]
             });
             if (revision != queryRevision)
@@ -277,17 +298,36 @@ public partial class HuntingEditor : UserControl
                 return;
             }
 
-            await Task.Run(async () =>
+            if (file.TryGetLocalPath() is not { } path)
             {
-                token.ThrowIfCancellationRequested();
-                await using var stream = await file.OpenWriteAsync();
-                if (stream.CanSeek)
-                    stream.SetLength(0);
-                await using var writer = new StreamWriter(stream);
-                current.WriteCsv(writer, filters);
-            }, token);
-            if (revision == queryRevision)
-                ExportStatus.Text = "Filtered rows exported.";
+                ExportStatus.Text = "Choose a local folder that supports safe CSV publication.";
+                return;
+            }
+
+            try
+            {
+                using var destination = new HuntingCsvDestination(path);
+                if (destination.Exists &&
+                    (options.ConfirmCsvOverwriteAsync is not { } confirm || !await confirm(path)))
+                {
+                    if (revision == queryRevision)
+                        ExportStatus.Text = "CSV export canceled.";
+                    return;
+                }
+                if (revision != queryRevision)
+                    return;
+
+                var backup = await Task.Run(() => destination.Publish(writer => current.WriteCsv(writer, filters), token), token);
+                if (revision == queryRevision)
+                    ExportStatus.Text = backup is null
+                        ? "Filtered rows exported."
+                        : $"Filtered rows exported. Previous file was moved to '{backup}'.";
+            }
+            catch (IOException error) when (revision == queryRevision)
+            {
+                ExportStatus.Text = error.Message;
+                return;
+            }
         }, canCancel: false);
     }
 
@@ -299,12 +339,15 @@ public partial class HuntingEditor : UserControl
         {
             var targets = options.GetDraftTargets?.Invoke().ToArray() ?? [];
             TargetBox.ItemsSource = targets;
-            DraftStatus.Text = targets.Length == 0 ? "No local draft targets are available." : "Select a project and policy.";
+            DraftStatus.Text = targets.Length == 0
+                ? "No draft targets found. Open a project, select Windows, and import a policy with a named deny rule."
+                : "";
         }
         catch (Exception)
         {
             DraftStatus.Text = "Local draft targets could not be loaded.";
         }
+        UpdateActions();
     }
 
     private void ShowRules()
@@ -329,8 +372,9 @@ public partial class HuntingEditor : UserControl
             var matchRows = string.Join(Environment.NewLine, matches.Take(20).Select(RowLabel));
             var vendorProduct = draft.Identifier.Product is { } product ? $" / {product}" : "";
             DraftReview.Text =
-                $"Project {draft.Target.ProjectId} · Policy {draft.Target.PolicyId} · {draft.Target.Platform}{Environment.NewLine}" +
-                $"Rule {draft.Rule.Id} ({draft.Rule.ObservedPolicyName}) · {draft.Operation}{Environment.NewLine}" +
+                $"Policy {target.Label} · {draft.Target.Platform}{Environment.NewLine}" +
+                $"Rule {draft.Rule.ObservedPolicyName} · {draft.Operation}{Environment.NewLine}" +
+                $"Project ID {draft.Target.ProjectId} · Policy ID {draft.Target.PolicyId} · Rule ID {draft.Rule.Id}{Environment.NewLine}" +
                 $"Selected row {row.RowNumber:N0} · Exact {draft.Identifier.Kind}: {draft.Identifier.Value}{vendorProduct}{Environment.NewLine}" +
                 $"An exception using this identifier may also match devices outside the returned telemetry.{Environment.NewLine}" +
                 $"{matches.Count:N0} other matching rows across the full result · {draft.RowsMissingComparableIdentifier:N0} rows lack comparable identifiers.{Environment.NewLine}" +
@@ -364,11 +408,12 @@ public partial class HuntingEditor : UserControl
         await PerformAsync(DraftStatus, "The local draft could not be saved.", async token =>
         {
             await save(preview.Confirm(true), token);
+            token.ThrowIfCancellationRequested();
             if (revision != queryRevision)
                 return;
             ResetDraft();
             DraftStatus.Text = "Draft added. Save the project to keep it.";
-        }, canCancel: false);
+        }, canCancel: false, usesProjectContext: true);
     }
 
     private async Task PreviewCandidateAsync()
@@ -392,19 +437,26 @@ public partial class HuntingEditor : UserControl
         {
             var preview = await callback(request, token);
             token.ThrowIfCancellationRequested();
+            if (preview.WasCanceled)
+            {
+                CandidateStatus.Text = "Candidate review canceled.";
+                return;
+            }
             var issues = string.Join(" ", preview.Issues.Select(issue => issue.Message));
             CandidateStatus.Text = $"{preview.Status} · {candidate.Name} · {candidate.VendorId}:{candidate.ProductId}" +
                 (candidate.SerialNumber is { } serial ? $" · Serial {serial}" : "") +
                 (issues.Length == 0 ? "" : $" · {issues}");
-        });
+        }, usesProjectContext: true);
     }
 
-    private async Task PerformAsync(TextBlock status, string failure, Func<CancellationToken, Task> work, bool canCancel = true)
+    private async Task PerformAsync(TextBlock status, string failure, Func<CancellationToken, Task> work,
+        bool canCancel = true, bool usesProjectContext = false)
     {
         if (operation is not null)
             return;
         using var cancellation = new CancellationTokenSource();
         var revision = queryRevision;
+        var context = projectRevision;
         operation = cancellation;
         operationCanCancel = canCancel;
         UpdateActions();
@@ -412,9 +464,9 @@ public partial class HuntingEditor : UserControl
         {
             await work(cancellation.Token);
         }
-        catch (Exception) when (revision != queryRevision)
+        catch (Exception) when (revision != queryRevision || (usesProjectContext && context != projectRevision))
         {
-            // The operation's status belongs to the previous query context.
+            // Feedback belongs to the query and workspace that started the operation.
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -458,13 +510,35 @@ public partial class HuntingEditor : UserControl
         NextButton.IsEnabled = ready && (page + 1) * PageSize < filtered.Length;
 
         var draftAvailable = options.GetDraftTargets is not null && options.SaveDraftAsync is not null;
-        TargetsButton.IsEnabled = TargetBox.IsEnabled = RuleBox.IsEnabled = OperationBox.IsEnabled = ready && draftAvailable;
+        TargetsButton.IsEnabled = ready && draftAvailable;
+        TargetBox.IsEnabled = TargetsButton.IsEnabled && TargetBox.ItemCount > 0;
+        RuleBox.IsEnabled = TargetsButton.IsEnabled && RuleBox.ItemCount > 0;
+        OperationBox.IsEnabled = TargetsButton.IsEnabled && SelectedRow is not null;
         DraftPreviewButton.IsEnabled = ready && draftAvailable && SelectedRow is not null &&
             TargetBox.SelectedItem is DraftTarget && RuleBox.SelectedItem is RuleItem && OperationBox.SelectedItem is DeniedOperation;
+        DraftHint.Text = DraftInstruction(draftAvailable);
+        DraftReview.IsVisible = draft is not null;
         ConfirmBox.IsEnabled = ready && draft is not null;
         SaveDraftButton.IsEnabled = ConfirmBox.IsEnabled && ConfirmBox.IsChecked == true;
         PlatformBox.IsEnabled = ready && options.PreviewCandidatesAsync is not null;
         CandidateButton.IsEnabled = PlatformBox.IsEnabled && PlatformBox.SelectedItem is Platform && SelectedRow is not null;
+    }
+
+    private string DraftInstruction(bool available)
+    {
+        if (!available)
+            return "Open a local project to prepare a draft.";
+        if (SelectedRow is null)
+            return "Select a denied result above to start.";
+        if (TargetBox.ItemCount == 0)
+            return "Load project policies to see available draft targets.";
+        if (TargetBox.SelectedItem is null)
+            return "Choose the policy for this draft.";
+        if (RuleBox.SelectedItem is null || OperationBox.SelectedItem is null)
+            return "Choose the affected deny rule and operation.";
+        return draft is null
+            ? "Review the identifier and other matching rows."
+            : "Check the review box, then select Save local draft. The draft stays in this project.";
     }
 
     private sealed record RowItem(HuntingRow Row, string Label)

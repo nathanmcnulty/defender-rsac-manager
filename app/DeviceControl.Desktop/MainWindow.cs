@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using DeviceControl.Projects;
 
@@ -16,7 +17,13 @@ internal sealed class MainWindow : Window
     private readonly ProjectSession session = new();
     private readonly ContentControl body = new();
     private readonly TextBlock projectLabel = Ui.Text("No project open", 17, true);
-    private readonly TextBlock status = Ui.Text("Create a project or open a saved project to begin.");
+    private readonly TextBlock projectGuidance = Ui.Text("");
+    private readonly SelectableTextBlock status = new()
+    {
+        FontSize = 14,
+        TextWrapping = TextWrapping.Wrap,
+        IsVisible = false
+    };
     private readonly ListBox navigation = new()
     {
         ItemsSource = new[] { "Groups", "Policies", "Hunting" },
@@ -24,12 +31,15 @@ internal sealed class MainWindow : Window
     };
     private readonly ComboBox platform = new() { ItemsSource = new[] { "Windows", "macOS" }, PlaceholderText = "Select platform" };
     private readonly Button save;
+    private readonly Button close;
     private readonly GroupsView groups;
     private readonly PoliciesView policies;
     private readonly HuntingEditor hunting;
     private readonly OfflinePolicies offlinePolicies;
     private readonly Func<Task<string?>>? pickOpenPath;
+    private readonly Func<Task<string?>>? pickNewProjectPath;
     private readonly Func<FilePickerSaveOptions, Task<string?>>? pickExportPath;
+    private bool closeConfirmationPending;
     private bool confirmedClose;
 
     internal Platform? ActivePlatform => platform.SelectedIndex switch
@@ -46,9 +56,11 @@ internal sealed class MainWindow : Window
 
     internal MainWindow(Func<Task<string?>>? pickOpenPath = null,
         Func<FilePickerSaveOptions, Task<string?>>? pickExportPath = null, PolicyExport? policyExport = null,
-        Func<Task<Stream?>>? openIntuneFixture = null, Func<string, Task<string?>>? pickPolicyPath = null)
+        Func<Task<Stream?>>? openIntuneFixture = null, Func<string, Task<string?>>? pickPolicyPath = null,
+        Func<Task<string?>>? pickNewProjectPath = null)
     {
         this.pickOpenPath = pickOpenPath;
+        this.pickNewProjectPath = pickNewProjectPath;
         this.pickExportPath = pickExportPath;
         Title = "Device Control Manager";
         Width = 1160;
@@ -60,6 +72,8 @@ internal sealed class MainWindow : Window
         policies = new(this, session, offlinePolicies, policyExport ?? new(), openIntuneFixture, pickPolicyPath);
         hunting = new(new HuntingEditorOptions
         {
+            ConfirmCsvOverwriteAsync = path => Ui.Confirm(this, "Replace CSV",
+                $"Replace the existing report at “{path}”?", "Replace CSV"),
             GetDraftTargets = () => offlinePolicies.Targets(ActivePlatform),
             SaveDraftAsync = (draft, token) =>
             {
@@ -72,17 +86,19 @@ internal sealed class MainWindow : Window
         });
         groups = new GroupsView(this, session);
         save = Ui.Button("_Save", Save);
+        close = Ui.Button("_Close project", () => Run(CloseProject));
         var projectActions = Ui.Actions(
             Ui.Button("_New project", () => Run(NewProject)),
             Ui.Button("_Open project", () => Run(OpenProject)),
-            save, Ui.Button("_Close project", () => Run(CloseProject)));
+            save, close);
         var platformPicker = Ui.Stack(Ui.Text("Active platform", 13, true), platform);
         platformPicker.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetName(platform, "Active platform");
         AutomationProperties.SetName(navigation, "Workspace navigation");
+        AutomationProperties.SetLiveSetting(projectGuidance, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var projectHeader = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 20 };
-        projectHeader.Place(Ui.Stack(Ui.Text("Device Control Manager", 25, true), projectLabel, projectActions), 0);
+        projectHeader.Place(Ui.Stack(Ui.Text("Device Control Manager", 25, true), projectLabel, projectActions, projectGuidance), 0);
         projectHeader.Place(platformPicker, 0, 1);
         var layout = new Grid
         {
@@ -100,16 +116,16 @@ internal sealed class MainWindow : Window
         platform.SelectionChanged += (_, _) =>
         {
             RefreshContext();
-            Report($"{platform.SelectedItem} is active.");
+            if (ActivePlatform is { } selected)
+                Report($"{PlatformLabel(selected)} is active.");
         };
-        Closing += async (_, args) =>
+        Closing += (_, args) =>
         {
-            if (!session.IsDirty || confirmedClose)
+            if (confirmedClose || (!closeConfirmationPending && !session.IsDirty))
                 return;
             args.Cancel = true;
-            confirmedClose = await CanLeave();
-            if (confirmedClose)
-                Close();
+            if (!closeConfirmationPending)
+                Run(ConfirmWindowClose);
         };
         KeyDown += OnKeyDown;
         SelectView(0);
@@ -137,15 +153,24 @@ internal sealed class MainWindow : Window
         projectLabel.Text = session.Current is { } project
             ? $"{project.Name}{(session.IsDirty ? " · Unsaved changes" : "")}"
             : "No project open";
+        projectGuidance.Text = session.Current is null
+            ? "Select New project to start or Open project to continue."
+            : ActivePlatform is null ? "Choose Windows or macOS in Active platform to manage groups." : "";
+        projectGuidance.IsVisible = projectGuidance.Text.Length > 0;
         ToolTip.SetTip(projectLabel, session.Path);
         save.IsEnabled = session.IsDirty;
+        close.IsEnabled = session.Current is not null;
         groups.Refresh();
         policies.Refresh();
         if (resetHunting)
             hunting.ResetProjectContext();
     }
 
-    internal void Report(string message) => status.Text = message;
+    internal void Report(string message)
+    {
+        status.Text = message;
+        status.IsVisible = true;
+    }
 
     internal async void Run(Func<Task> operation)
     {
@@ -157,39 +182,69 @@ internal sealed class MainWindow : Window
         ? Ui.Confirm(this, "Unsaved project", "Discard unsaved project changes?", "Discard changes")
         : Task.FromResult(true);
 
+    private async Task<bool> ValidateDiscard(long openInstance, Project? approvedChanges, string contextChanged)
+    {
+        while (openInstance == session.OpenInstance && session.IsDirty &&
+            !ReferenceEquals(approvedChanges, session.Current))
+        {
+            approvedChanges = session.Current;
+            if (!await CanLeave())
+                return false;
+        }
+
+        if (openInstance == session.OpenInstance)
+            return true;
+
+        Report(contextChanged);
+        return false;
+    }
+
     private async Task NewProject()
     {
+        var openInstance = session.OpenInstance;
+        var approvedChanges = session.IsDirty ? session.Current : null;
         if (!await CanLeave())
             return;
-        var input = await Ui.Edit(this, "New local project", ("Project name", null));
+        var input = await Ui.EditFields(this, "New local project",
+            [new("Project name", null, RequiredMessage: "Enter a project name.")], "Choose save location");
         if (input is null)
             return;
-        if (string.IsNullOrWhiteSpace(input[0]))
-        {
-            Report("Enter a project name before creating a project.");
+        var path = await (pickNewProjectPath ?? PickNewProjectPath)();
+        if (path is null)
             return;
-        }
-        var file = await StorageProvider.SaveFilePickerAsync(new()
+        if (!await ValidateDiscard(openInstance, approvedChanges, "Project changed. Start the new project again."))
+            return;
+
+        session.Create(path, input[0]);
+        RefreshContext();
+        Report($"Created {Path.GetFileName(path)}. Project is saved in format {ProjectStore.CurrentVersion}.");
+    }
+
+    private async Task<string?> PickNewProjectPath()
+    {
+        using var file = await StorageProvider.SaveFilePickerAsync(new()
         {
             Title = "Save new local project",
             SuggestedFileName = "Project",
             DefaultExtension = "dcproject",
             FileTypeChoices = [ProjectFile]
         });
-        if (file is null)
-            return;
-        session.Create(LocalPath(file), input[0]);
-        RefreshContext();
-        Report($"Created {file.Name} · Project format {ProjectStore.CurrentVersion}");
+        return file is null ? null : LocalPath(file);
     }
 
     private async Task OpenProject()
     {
+        var openInstance = session.OpenInstance;
+        var approvedChanges = session.IsDirty ? session.Current : null;
         if (!await CanLeave())
             return;
         var path = await (pickOpenPath ?? PickProjectPath)();
         if (path is null)
             return;
+
+        if (!await ValidateDiscard(openInstance, approvedChanges, "Project changed. Start the open again."))
+            return;
+
         session.Open(path);
         RefreshContext();
         var upgrade = session.FormatVersion < ProjectStore.CurrentVersion ? " · Upgrades on next save" : "";
@@ -234,11 +289,28 @@ internal sealed class MainWindow : Window
 
     private async Task CloseProject()
     {
-        if (!await CanLeave())
+        if (!await ValidateDiscard(session.OpenInstance, null, "Project changed. Start the close again."))
             return;
         session.Close();
         RefreshContext();
         Report("Project closed.");
+    }
+
+    private async Task ConfirmWindowClose()
+    {
+        closeConfirmationPending = true;
+        try
+        {
+            if (!await ValidateDiscard(session.OpenInstance, null, "Project changed. Start the close again."))
+                return;
+            confirmedClose = true;
+            Close();
+        }
+        finally
+        {
+            confirmedClose = false;
+            closeConfirmationPending = false;
+        }
     }
 
     private async Task<CandidatePreviewResult> PreviewCandidate(CandidatePreviewRequest request, CancellationToken token)
@@ -259,10 +331,14 @@ internal sealed class MainWindow : Window
             PlaceholderText = "Choose destination group",
             DisplayMemberBinding = new Avalonia.Data.Binding(nameof(PeripheralGroup.Name))
         };
+        AutomationProperties.SetName(choice, "Destination group");
         var panel = Ui.Stack(Ui.Text($"{request.Evidence.Source} · Row {request.Evidence.RecordNumber}"),
             Ui.Text($"{PlatformLabel(request.Platform)} · {row.Status} · {row.Peripheral!.Name} · " +
-                $"{row.Peripheral.VendorId}:{row.Peripheral.ProductId} · {row.Peripheral.SerialNumber}"),
-            Ui.Text(string.Join(" ", row.Issues.Select(issue => issue.Message))), choice);
+                $"{row.Peripheral.VendorId}:{row.Peripheral.ProductId} · {row.Peripheral.SerialNumber}"));
+        if (!row.Issues.IsEmpty)
+            panel.Children.Add(Ui.Text(string.Join(" ", row.Issues.Select(issue => issue.Message))));
+        panel.Children.Add(Ui.Text("Destination group"));
+        panel.Children.Add(choice);
         panel.Margin = new Thickness(20);
         var dialog = Ui.Dialog("Review hunting inventory candidate", panel);
         var apply = Ui.Button("Apply candidate", () => dialog.Close(choice.SelectedItem));
@@ -271,13 +347,14 @@ internal sealed class MainWindow : Window
         var cancel = Ui.Button("Cancel", () => dialog.Close());
         cancel.IsCancel = true;
         panel.Children.Add(Ui.Actions(apply, cancel));
-        if (await dialog.ShowDialog<PeripheralGroup?>(this) is { } group)
-        {
-            token.ThrowIfCancellationRequested();
-            session.Apply(preview, [row.Line], request.Platform, group.Id);
-            RefreshContext(resetHunting: false);
-            Report("Hunting candidate added to the selected group.");
-        }
+        dialog.Opened += (_, _) => choice.Focus(NavigationMethod.Tab);
+        if (await dialog.ShowDialog<PeripheralGroup?>(this) is not { } group)
+            return new(row.Status, row.Issues) { WasCanceled = true };
+
+        token.ThrowIfCancellationRequested();
+        session.Apply(preview, [row.Line], request.Platform, group.Id);
+        RefreshContext(resetHunting: false);
+        Report("Hunting candidate added to the selected group.");
         return new(row.Status, row.Issues);
     }
 
@@ -305,7 +382,14 @@ internal sealed class MainWindow : Window
             case Key.D1: SelectView(0); break;
             case Key.D2: SelectView(1); break;
             case Key.D3: SelectView(2); break;
-            case Key.F when navigation.SelectedIndex == 0: groups.FocusSearch(); break;
+            case Key.F:
+                args.Handled = navigation.SelectedIndex switch
+                {
+                    1 => policies.FocusSearch(),
+                    2 => hunting.FocusResultsFilter(),
+                    _ => groups.FocusSearch()
+                };
+                return;
             default: return;
         }
         args.Handled = true;

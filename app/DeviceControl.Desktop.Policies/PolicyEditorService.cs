@@ -18,7 +18,10 @@ public sealed record PolicyItem(PolicyItemKind Kind, int Index, string Id, strin
     public string DisplayName => $"{Kind} · {(string.IsNullOrEmpty(Name) ? "(unnamed)" : Name)} · {Id}";
 }
 
-public sealed record PolicyDetail(PolicyItem Item, bool CanRename, string? Include, string? Exclude, string Payload);
+public sealed record PolicyDetail(PolicyItem Item, bool CanRename, string? Include, string? Exclude, string Payload)
+{
+    public bool CanEdit => CanRename || Include is not null || Exclude is not null;
+}
 public sealed record PolicyEdit(string Name, string? Include, string? Exclude);
 public sealed record PolicyReport(PolicyPlatform Platform, PolicyFileFormat? Format, int Groups, int Rules,
     IReadOnlyList<PolicyDiagnostic> Diagnostics)
@@ -44,6 +47,9 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         ? platform : throw new ArgumentOutOfRangeException(nameof(platform));
 
     public PolicyReport Report { get; private set; } = new(platform, null, 0, 0, []);
+
+    /// <summary>Named Windows rules with a Deny entry in the current valid policy, in document order.</summary>
+    public IReadOnlyList<PolicyItem> WindowsDenyRules { get; private set; } = [];
     public event EventHandler? ReportChanged;
 
     public void Import(PolicyFileFormat format, string primary, string? rulesXml = null)
@@ -168,11 +174,19 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
 
     private void Refresh(PolicyFileFormat format)
     {
+        var diagnostics = windows?.Validate() ?? mac!.Validate();
         if (windows is not null)
         {
             var (groups, rules) = windows.Snapshot();
-            items = XmlRows(groups.Root!.Elements("Group"), PolicyItemKind.Group)
-                .Concat(XmlRows(rules.Root!.Elements("PolicyRule"), PolicyItemKind.Rule)).ToArray();
+            var ruleNodes = rules.Root!.Elements("PolicyRule");
+            var ruleItems = XmlRows(ruleNodes, PolicyItemKind.Rule).ToArray();
+            items = XmlRows(groups.Root!.Elements("Group"), PolicyItemKind.Group).Concat(ruleItems).ToArray();
+            WindowsDenyRules = diagnostics.Count == 0
+                ? Array.AsReadOnly(ruleItems.Zip(ruleNodes)
+                    .Where(pair => !string.IsNullOrWhiteSpace(pair.First.Name) &&
+                        pair.Second.Elements("Entry").Any(entry => WindowsPolicy.ReadEntryType(entry) == "Deny"))
+                    .Select(pair => pair.First).ToArray())
+                : [];
         }
         else
         {
@@ -180,7 +194,6 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
             items = JsonRows(json, PolicyItemKind.Group).Concat(JsonRows(json, PolicyItemKind.Rule)).ToArray();
         }
 
-        var diagnostics = windows?.Validate() ?? mac!.Validate();
         Report = new(Platform, format, items.Count(item => item.Kind == PolicyItemKind.Group),
             items.Count(item => item.Kind == PolicyItemKind.Rule), Array.AsReadOnly(diagnostics.ToArray()));
         ReportChanged?.Invoke(this, EventArgs.Empty);

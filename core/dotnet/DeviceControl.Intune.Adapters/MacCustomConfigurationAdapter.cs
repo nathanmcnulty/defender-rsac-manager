@@ -36,7 +36,9 @@ public static class MacCustomConfigurationAdapter
         GraphRead.String(profile, "displayName");
         GraphRead.String(profile, "payloadName");
         GraphRead.String(profile, "payloadFileName");
-        var assignments = GraphRead.Unique(await GraphRead.AllAsync(get, Assignments(id), ct));
+        var assignments = await GraphRead.AllAsync(get, Assignments(id), ct);
+        if (!ValidAssignments(assignments))
+            throw new InvalidDataException("Invalid macOS configuration assignment rows.");
         var result = new MacCustomConfiguration(profile, assignments);
         _ = result.Payload;
         return result;
@@ -67,6 +69,14 @@ public static class MacCustomConfigurationAdapter
         }, null);
     }
 
+    /// <summary>Read the policy and encode the plist with a fixed placeholder for that policy.</summary>
+    public static (string PolicyJson, string PreservedPayload) ProjectPolicy(byte[] payload)
+    {
+        var (document, policy) = ReadPolicy(payload);
+        var policyJson = policy.Value;
+        return (policyJson, ReplacePolicyAndEncodePayload(document, policy, "{}"));
+    }
+
     public static WritePlan UpdatePolicy(MacCustomConfiguration before, string policyJson)
     {
         if (!IsCustomConfiguration(before.Resource))
@@ -74,12 +84,11 @@ public static class MacCustomConfigurationAdapter
         RequirePolicyJson(policyJson);
         var sourcePayload = before.Payload;
         var (document, policy) = ReadPolicy(sourcePayload);
-        policy.ReplaceNodes(new XText(policyJson));
         var endpoint = Profile(GraphRead.String(before.Resource, "id"));
         return new("PATCH", endpoint, new()
         {
             ["@odata.type"] = Type,
-            ["payload"] = Convert.ToBase64String(Utf8.GetBytes(document.ToString(SaveOptions.DisableFormatting)))
+            ["payload"] = ReplacePolicyAndEncodePayload(document, policy, policyJson)
         }, endpoint, PayloadHash(sourcePayload));
     }
 
@@ -108,9 +117,19 @@ public static class MacCustomConfigurationAdapter
             plan.SourcePayloadHash != PayloadHash(before.Payload))
             return false;
         return IsCustomConfiguration(after.Resource) &&
+            ValidAssignments(before.Assignments) && ValidAssignments(after.Assignments) &&
             GraphRead.VerifyFields(GraphRead.Apply(before.Resource, patch), after.Resource,
                 "@odata.context", "@odata.etag", "lastModifiedDateTime", "version") &&
             GraphRead.SameRows(before.Assignments, after.Assignments);
+    }
+
+    private static bool ValidAssignments(IReadOnlyList<JsonElement> assignments) =>
+        GraphRead.ValidRows(assignments, row => AssignmentTarget.ValidAssignmentTarget(row, allowUnknownType: true));
+
+    private static string ReplacePolicyAndEncodePayload(XDocument document, XElement policy, string policyJson)
+    {
+        policy.ReplaceNodes(new XText(policyJson));
+        return Convert.ToBase64String(Utf8.GetBytes(document.ToString(SaveOptions.DisableFormatting)));
     }
 
     private static string PayloadHash(byte[] payload) => Convert.ToHexString(SHA256.HashData(payload));

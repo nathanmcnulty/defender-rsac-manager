@@ -31,23 +31,9 @@ internal static class StateProjection
 
     public static ResourceState Mac(TenantScope tenant, MacCustomConfiguration config)
     {
-        var policy = Policy(config.DeviceControlPolicy);
-        // Use the adapter's lossless plist edit with a fixed placeholder so verification can
-        // compare the remaining plist while the orchestrator compares the selected policy.
-        var preserved = MacAdapter.UpdatePolicy(config, "{}").Body!.Value.GetProperty("payload").GetString()!;
-        foreach (var assignment in config.Assignments)
-        {
-            if (!assignment.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.Object)
-                throw new InvalidDataException("Assignment row omitted its target object.");
-            var type = Text(target, "@odata.type");
-            if (type.StartsWith('#'))
-                type = type[1..];
-            if (type is "microsoft.graph.groupAssignmentTarget" or "microsoft.graph.exclusionGroupAssignmentTarget")
-                _ = Text(target, "groupId");
-        }
-
+        var (policy, preserved) = MacAdapter.ProjectPolicy(config.Payload);
         var state = State(tenant, ResourceKind.MacCustomConfig, config.Resource, "displayName",
-            Empty.Add(IntuneBridge.MacPolicyKey, policy), Rows(config.Assignments), Empty, "payload");
+            Empty.Add(IntuneBridge.MacPolicyKey, Policy(policy)), Rows(config.Assignments), Empty, "payload");
         return state with { Metadata = state.Metadata.Add("payload", JsonSerializer.Serialize(preserved)) };
     }
 

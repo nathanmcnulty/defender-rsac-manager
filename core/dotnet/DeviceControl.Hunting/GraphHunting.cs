@@ -65,7 +65,30 @@ public sealed record HuntingRow(HuntingSource Source, int RowNumber, JsonElement
         Field(column) is { } value ? SearchableText(value) : null;
 
     internal string? TextEvidence(string column) =>
-        Field(column) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+        EvidenceField(column) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+    private JsonElement? EvidenceField(string column)
+    {
+        JsonElement? exact = null;
+        JsonElement? fallback = null;
+        var ambiguousFallback = false;
+        foreach (var field in Raw.EnumerateObject())
+        {
+            if (field.NameEquals(column))
+            {
+                if (exact.HasValue)
+                    return null;
+                exact = field.Value;
+            }
+            else if (field.Name.Equals(column, StringComparison.OrdinalIgnoreCase))
+            {
+                ambiguousFallback |= fallback.HasValue;
+                fallback = field.Value;
+            }
+        }
+
+        return exact ?? (ambiguousFallback ? null : fallback);
+    }
 
     private JsonElement? Field(string column)
     {
@@ -112,20 +135,29 @@ public sealed class GraphHuntingClient(IHuntingTransport transport)
     public async Task<HuntingResult> RunAsync(HuntingQuery query, CancellationToken cancellationToken = default)
     {
         var response = await transport.SendAsync(CreateRequest(query), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         if (response.Status != HttpStatusCode.OK)
             throw new HuntingServiceException(response);
 
         using var document = JsonDocument.Parse(response.Body);
+        cancellationToken.ThrowIfCancellationRequested();
         var root = document.RootElement;
         var columns = root.GetProperty("schema").EnumerateArray()
             .Select(column => new HuntingColumn(RequiredString(column, "name"), RequiredString(column, "type")))
             .ToArray();
         var source = new HuntingSource(response.Source, response.RequestId, query);
-        var rows = root.GetProperty("results").EnumerateArray()
-            .Select((row, index) => row.ValueKind == JsonValueKind.Object
-                ? new HuntingRow(source, index + 1, row.Clone())
-                : throw new JsonException("A hunting result row must be an object."))
-            .ToArray();
+        var results = root.GetProperty("results");
+        var rows = new HuntingRow[results.GetArrayLength()];
+        var index = 0;
+        foreach (var row in results.EnumerateArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (row.ValueKind != JsonValueKind.Object)
+                throw new JsonException("A hunting result row must be an object.");
+            rows[index] = new HuntingRow(source, index + 1, row.Clone());
+            index++;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         return new(source, Array.AsReadOnly(columns), Array.AsReadOnly(rows),
             new(rows.Length, rows.Length >= HuntingCoverage.MaximumRows));
     }

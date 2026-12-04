@@ -1,10 +1,12 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.Json;
 
 namespace DeviceControl.Intune.Tests;
 
 internal sealed class FixtureTransport : IWindowsIntuneAdapter, IMacIntuneAdapter
 {
+    internal const string ReferenceCount = "referencingConfigurationPolicyCount";
     private readonly Dictionary<Guid, List<ResourceKey>> created = new();
 
     public Dictionary<ResourceKey, ResourceState> States { get; } = JsonSerializer
@@ -18,6 +20,7 @@ internal sealed class FixtureTransport : IWindowsIntuneAdapter, IMacIntuneAdapte
     public Action? BeforeWrite { get; set; }
     public Action? AfterCreate { get; set; }
     public Action<ResourceKey>? AfterBinding { get; set; }
+    public Func<string, ResourceState[], ResourceState[]>? ProjectReferences { get; set; }
     public string? LastPrecondition { get; private set; }
 
     public Task<ResourceState> ReadProfileAsync(TenantScope tenant, string id, CancellationToken ct) =>
@@ -33,10 +36,14 @@ internal sealed class FixtureTransport : IWindowsIntuneAdapter, IMacIntuneAdapte
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<ResourceState>>(States.Values.Where(state =>
-            state.Tenant == tenant && state.Key.Kind == ResourceKind.WindowsProfile &&
-            state.ReusableReferences.Values.Contains(groupId)).ToArray());
+        var profiles = ReferencingProfiles(tenant, groupId);
+        return Task.FromResult<IReadOnlyList<ResourceState>>(ProjectReferences?.Invoke(groupId, profiles) ?? profiles);
     }
+
+    private ResourceState[] ReferencingProfiles(TenantScope tenant, string groupId) =>
+        States.Values.Where(state =>
+            state.Tenant == tenant && state.Key.Kind == ResourceKind.WindowsProfile &&
+            state.ReusableReferences.Values.Contains(groupId, StringComparer.Ordinal)).ToArray();
 
     public Task UpdateProfileSettingsAsync(TenantScope tenant, string id, ImmutableArray<SettingEdit> edits,
         string? version, CancellationToken ct) => UpdateAsync(tenant, new(ResourceKind.WindowsProfile, id), edits, version, ct);
@@ -57,7 +64,7 @@ internal sealed class FixtureTransport : IWindowsIntuneAdapter, IMacIntuneAdapte
         var key = new ResourceKey(ResourceKind.WindowsReusableGroup, $"clone-{operationId:N}");
         var settings = CorruptReadBack ? clone.Settings.Clear() : clone.Settings;
         States.Add(key, new(tenant, key, clone.Name, settings, ImmutableSortedDictionary<string, string>.Empty,
-            clone.ScopeTags, ImmutableSortedDictionary<string, string>.Empty, clone.Metadata, "clone-1"));
+            clone.ScopeTags, ImmutableSortedDictionary<string, string>.Empty, clone.Metadata.Add(ReferenceCount, "0"), "clone-1"));
         created.Add(operationId, [key]);
         AfterCreate?.Invoke();
         ct.ThrowIfCancellationRequested();
@@ -80,8 +87,18 @@ internal sealed class FixtureTransport : IWindowsIntuneAdapter, IMacIntuneAdapte
         if (RejectBinding || current.ReusableReferences.GetValueOrDefault(slot) != expectedGroupId)
             throw new IOException("Synthetic binding rejection.");
         States[key] = current with { ReusableReferences = current.ReusableReferences.SetItem(slot, newGroupId) };
+        RefreshReferenceCount(tenant, expectedGroupId);
+        RefreshReferenceCount(tenant, newGroupId);
         AfterBinding?.Invoke(new(ResourceKind.WindowsReusableGroup, newGroupId));
         return Task.CompletedTask;
+    }
+
+    private void RefreshReferenceCount(TenantScope tenant, string groupId)
+    {
+        var key = new ResourceKey(ResourceKind.WindowsReusableGroup, groupId);
+        var group = States[key];
+        var count = ReferencingProfiles(tenant, groupId).Length;
+        States[key] = group with { Metadata = group.Metadata.SetItem(ReferenceCount, count.ToString(CultureInfo.InvariantCulture)) };
     }
 
     private Task UpdateAsync(TenantScope tenant, ResourceKey key, ImmutableArray<SettingEdit> edits,

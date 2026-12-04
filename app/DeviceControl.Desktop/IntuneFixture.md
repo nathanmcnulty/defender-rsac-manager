@@ -1,7 +1,8 @@
 # Offline Intune preview
 
 In Policies, select the active platform and choose **Preview Intune fixture (offline)**.
-The input is a local UTF-8 JSON file up to 8 MiB. Version 1 fixtures contain:
+The input is a local UTF-8 JSON file up to 8 MiB. Top-level property names must be unique.
+Version 1 fixtures contain:
 
 - `version` set to `1`, an explicit `tenantId` GUID, and a `resourceId`.
 - `kind` set to `macCustomConfiguration`, `windowsProfile`, or `windowsReusableGroup`.

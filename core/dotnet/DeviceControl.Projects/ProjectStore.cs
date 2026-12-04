@@ -22,15 +22,18 @@ public sealed class ProjectValidationException(ImmutableArray<ValidationIssue> i
 
 public sealed class ProjectSnapshot
 {
-    internal ProjectSnapshot(string path, Project project, string revision, int formatVersion)
+    internal ProjectSnapshot(string path, Project project, string revision, int formatVersion,
+        UnixProjectFile.Identity? identity)
     {
         Path = path;
         Project = project;
         Revision = revision;
         FormatVersion = formatVersion;
+        Identity = identity;
     }
 
     internal string Path { get; }
+    internal UnixProjectFile.Identity? Identity { get; }
     public Project Project { get; }
     public string Revision { get; }
     public int FormatVersion { get; }
@@ -81,7 +84,9 @@ public sealed class ProjectStore
 
     public ProjectSnapshot Load()
     {
-        var bytes = ReadFile();
+        using var stream = OpenProject();
+        var identity = OperatingSystem.IsWindows() ? null : (UnixProjectFile.Identity?)UnixProjectFile.Stat(stream.SafeFileHandle).FileIdentity;
+        var bytes = ReadFile(stream);
         using var json = JsonDocument.Parse(bytes);
         var root = json.RootElement;
         CheckPropertyNames(root);
@@ -91,11 +96,15 @@ public sealed class ProjectStore
             throw new JsonException("A numeric project version is required.");
         if (number is not (1 or CurrentVersion))
             throw new NotSupportedException($"Project version {number} is unsupported.");
+        if (number == 1 && root.TryGetProperty("project", out var legacyProject) &&
+            legacyProject.ValueKind == JsonValueKind.Object &&
+            (legacyProject.TryGetProperty("policies", out _) || legacyProject.TryGetProperty("denyDrafts", out _)))
+            throw new JsonException("Version 1 projects cannot contain policies or deny drafts.");
 
         var file = root.Deserialize<ProjectFile>(JsonOptions);
         var project = file?.Project ?? throw new JsonException("The project data is missing.");
         EnsureValid(project);
-        return new(Path, project, RevisionOf(bytes), number);
+        return new(Path, project, RevisionOf(bytes), number, identity);
     }
 
     public ProjectSnapshot Create(Project project) => Write(project, expected: null);
@@ -113,32 +122,24 @@ public sealed class ProjectStore
         EnsureValid(project);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new ProjectFile(CurrentVersion, project), JsonOptions);
         using var writeLock = new FileStream(Path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        if (expected is not null)
-        {
-            byte[] current;
-            try
-            {
-                current = ReadFile();
-            }
-            catch (FileNotFoundException)
-            {
-                throw new ProjectConflictException("The project file was removed.");
-            }
-
-            if (RevisionOf(current) != expected.Revision)
-                throw new ProjectConflictException("The project changed. Reload it before saving.");
-        }
+        var replacing = expected is not null;
+        using var original = replacing ? OpenForSave() : null;
+        UnixProjectFile.Status? originalStatus = null;
+        if (!OperatingSystem.IsWindows() && original is not null)
+            originalStatus = UnixProjectFile.Stat(original.SafeFileHandle);
+        if (expected is not null && (expected.Identity != originalStatus?.FileIdentity ||
+            RevisionOf(ReadFile(original!)) != expected.Revision))
+            throw new ProjectConflictException("The project changed. Reload it before saving.");
 
         var temporaryPath = System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(Path)!, $".device-control-{Guid.NewGuid():N}.tmp");
-        var replacing = expected is not null;
         const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         // A replacement inode can inherit different group or ACL entries from the directory.
-        var unixMode = OperatingSystem.IsWindows() || !replacing
-            ? privateMode
-            : File.GetUnixFileMode(Path) & privateMode;
+        var unixMode = originalStatus is { } status ? status.Mode & privateMode : privateMode;
+        UnixProjectFile.Identity? identity = null;
         if (OperatingSystem.IsWindows())
         {
+            original?.Dispose();
             PublishWindows(temporaryPath, bytes, replacing);
         }
         else
@@ -156,18 +157,26 @@ public sealed class ProjectStore
             {
                 using (temporary)
                 {
+                    if (originalStatus is { } destination)
+                        UnixProjectFile.PreserveOwnership(temporary.SafeFileHandle, destination.Owner);
                     // Restore owner bits masked by umask before writing project bytes.
                     if (replacing && !OperatingSystem.IsMacOS())
                         File.SetUnixFileMode(temporary.SafeFileHandle, unixMode);
-                    if (OperatingSystem.IsMacOS() && replacing)
-                        ReplaceMacOSProject(temporary, bytes);
+                    if (OperatingSystem.IsMacOS() && original is not null)
+                        ReplaceMacOSProject(original.SafeFileHandle, temporary, bytes);
                     else
                     {
                         temporary.Write(bytes);
                         temporary.Flush(flushToDisk: true);
                     }
+
+                    identity = UnixProjectFile.Stat(temporary.SafeFileHandle).FileIdentity;
                 }
 
+                // Keep the lock and original handle through publication. Recheck the
+                // leaf without following links, including changes to its security metadata.
+                if (originalStatus is { } before && UnixProjectFile.StatLeaf(Path) != before)
+                    throw new ProjectConflictException("The project path changed. Reload it before saving.");
                 File.Move(temporaryPath, Path, overwrite: replacing);
             }
             finally
@@ -176,7 +185,7 @@ public sealed class ProjectStore
             }
         }
 
-        return new(Path, project, RevisionOf(bytes), CurrentVersion);
+        return new(Path, project, RevisionOf(bytes), CurrentVersion, identity);
     }
 
     private const string Darwin = "libSystem.B.dylib";
@@ -252,10 +261,8 @@ public sealed class ProjectStore
         }
     }
 
-    private void ReplaceMacOSProject(FileStream temporary, byte[] bytes)
+    private static void ReplaceMacOSProject(SafeFileHandle original, FileStream temporary, byte[] bytes)
     {
-        using var original = File.OpenHandle(Path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete);
         var acl = ReadMacOSAcl(original, out _);
         try
         {
@@ -501,9 +508,24 @@ public sealed class ProjectStore
     private static IOException NativeError(string message) =>
         new(message, new Win32Exception(Marshal.GetLastPInvokeError()));
 
-    private byte[] ReadFile()
+    private FileStream OpenProject() => OperatingSystem.IsWindows()
+        ? new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+        : UnixProjectFile.Open(Path);
+
+    private FileStream OpenForSave()
     {
-        using var stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        try
+        {
+            return OpenProject();
+        }
+        catch (FileNotFoundException)
+        {
+            throw new ProjectConflictException("The project file was removed.");
+        }
+    }
+
+    private static byte[] ReadFile(FileStream stream)
+    {
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         return buffer.ToArray();

@@ -1,7 +1,9 @@
-# Private portable desktop packages
+# Portable desktop packaging
 
-The private GitHub Actions workflow builds a self-contained archive on each
-target OS and architecture. Jobs labeled `fixture` exercise the harness.
+The GitHub Actions workflow builds and smoke-tests a self-contained archive on
+each target OS and architecture. It runs for pull requests from branches in the
+canonical repository. Package and evidence uploads require a private repository.
+Jobs labeled `fixture` exercise the harness.
 Product evidence requires jobs labeled `product` at a commit containing both
 the Avalonia project and packaging workflow.
 
@@ -22,9 +24,12 @@ checks the ordered native smoke markers and fingerprints the external project.
 
 The manifest records the exact commit, SDK, runner, archive digest, and file
 digests from two publishes with fresh intermediates at the same build path.
-This checks payload file repeatability on the same runner. The update test stages another verified copy of the same
-archive before replacing the app directory. Removal deletes that directory
-and checks that the external project survives. Archive byte reproducibility,
+This checks payload file repeatability on the same runner. The separate
+`installed_payload_file_sha256` inventory records the packaged files relative
+to the extraction directory, including files such as the macOS bundle's
+`Contents/Info.plist`. The harness checks that inventory on fresh extraction
+and again on the staged copy before replacing the app directory. Removal
+deletes that directory and checks that the external project survives. Archive byte reproducibility,
 cross-version upgrades, signing, and OS-native installer and uninstaller
 behavior require separate evidence.
 
@@ -50,3 +55,6 @@ Use the matching RID on a Windows x64 or macOS arm64 desktop. Add
 run, the earlier app creates a disposable external project and lock. The
 later app reopens and exercises that project after the payload swap. The
 verifier compares both files' digests after staging, launch, and removal.
+The pinned archives have the older inventory rooted at the executable's
+directory. On macOS their lifecycle file comparison covers `Contents/MacOS`.
+The pinned SHA256 still covers the entire archive.
