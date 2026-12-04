@@ -1,6 +1,6 @@
 # Intune Device Control adapters
 
-Portable .NET 8 request and read-back contracts. The project has no Graph SDK, authentication code, mutation executor, or dependency on the safety worktree. A caller supplies a read-only Graph callback. A `Documented` write plan contains a method, endpoint, JSON body and an item read-back URI where the ID is known. This status describes the documented API surface. All mutation plans are offline previews pending the safety integration and disposable lab gate.
+Portable .NET 10 request and read-back contracts. The project has no Graph SDK, authentication code, mutation executor, or dependency on the safety worktree. A caller supplies a read-only Graph callback. A `Documented` write plan contains a method, endpoint, JSON body and an item read-back URI where the ID is known. This status describes the documented API surface. All mutation plans are offline previews pending the safety integration and disposable lab gate.
 
 ## Windows native Device Control
 

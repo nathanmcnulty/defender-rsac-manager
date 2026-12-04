@@ -47,12 +47,6 @@ if (!$elevated) {
     return
 }
 
-if (!(Get-Command dotnet -ErrorAction SilentlyContinue) -or
-    !(dotnet --list-sdks | Where-Object { $_ -match '^8\.' })) {
-    Write-Evidence 'SKIPPED: preinstalled .NET 8 SDK unavailable for fixture export.'
-    return
-}
-
 $directory = Join-Path $env:RUNNER_TEMP ('device-control-xml-' + [guid]::NewGuid())
 dotnet run --project (Join-Path $PSScriptRoot 'ExportFixture.csproj') --configuration Release -- $directory
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture export failed.' }

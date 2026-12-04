@@ -3,6 +3,7 @@ name: Desktop portable verification
 on:
   pull_request:
     paths:
+      - 'global.json'
       - 'app/**'
       - 'core/**'
       - 'packaging/**'
@@ -88,7 +89,7 @@ jobs:
         run: python -m unittest discover -s packaging -p test_verify_upgrade.py -v
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
-          global-json-file: packaging/global.json
+          global-json-file: global.json
       - name: Install Linux desktop prerequisites
         if: runner.os == 'Linux'
         run: |

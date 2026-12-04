@@ -4,7 +4,7 @@ Avalonia and Tauri 2 with Rust, Svelte and TypeScript show the same four-column 
 
 ## Run locally on Linux x64
 
-Use .NET 8, Node 22, stable Rust, Python 3.10 or newer, and the operating-system dependencies listed in the workflow. Run from this directory. Use an existing desktop session or prefix the measurement commands with `xvfb-run -a`. Windows and macOS build commands, runner images, and executable paths are in the workflow.
+Use .NET 10, Node 22, stable Rust, Python 3.10 or newer, and the operating-system dependencies listed in the workflow. Run from this directory. Use an existing desktop session or prefix the measurement commands with `xvfb-run -a`. Windows and macOS build commands, runner images, and executable paths are in the workflow.
 
 ```sh
 python3 -m venv out/venv
