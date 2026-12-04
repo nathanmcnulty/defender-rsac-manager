@@ -1,6 +1,6 @@
 # Device Control Manager desktop
 
-Build or run `DeviceControl.Desktop.csproj` with .NET 8. Create or open a local `.dcproject` file and explicitly select Windows or macOS. The desktop reads version 1 projects and saves version 2 with policy packages and reviewed drafts in the same document as inventory and groups.
+Build or run `DeviceControl.Desktop.csproj` with the .NET 10 SDK pinned in [global.json](../../global.json). Create or open a local `.dcproject` file and explicitly select Windows or macOS. The desktop reads version 1 projects and saves version 2 with policy packages and reviewed drafts in the same document as inventory and groups.
 
 - In **Groups**, create a group for the selected platform. Shared inventory can belong to groups on either platform. Choose a group, import a CSV, map name/vendor/product and optionally serial, preview, and check the rows to apply. Invalid rows are disabled. Selecting a duplicate reuses the same inventory identity and adds membership once.
 - In **Policies**, choose a format and import a Windows XML pair, macOS JSON or a macOS mobileconfig for the active platform. Inspect, edit and export validated policy groups and rules. References belong to the imported policy package. Inventory groups are managed in Groups. Reviewed Hunting drafts are listed under their local policy.

@@ -1,6 +1,6 @@
 # DeviceControl.Projects
 
-Portable offline library for .NET 8 or later. The library has no package or UI dependencies.
+Portable offline library for .NET 10 or later. The library has no package or UI dependencies.
 
 - Use `Project.Create` to build a project and `ProjectStore.Create` to save it to a new path in an existing directory. Keep the `ProjectSnapshot` returned by `Load`, `Create`, or `Save` as the expected revision for the next save. On a revision conflict, reload and reapply changes. Concurrent writers using the same path coordinate through a persistent adjacent `.lock` file.
 - Project files use versioned JSON. Version 2 adds local policy packages and reviewed deny drafts, with draft-to-policy references validated on load and save. Version 1 files load with empty policy and draft collections and upgrade on the next save. The store rejects unsupported versions, unknown properties, duplicate properties, and invalid data before producing a writable snapshot. Saves flush a temporary file in the project directory before replacing the destination. The original remains in place if validation or replacement fails.

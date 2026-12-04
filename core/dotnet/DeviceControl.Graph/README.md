@@ -84,7 +84,7 @@ in its own helper process. Graph serves the GETs sequentially and may change bet
 
 ## Offline verification
 
-Run the .NET 8 fixture executable with the absolute path to `pwsh` as its only argument.
+Run the .NET 10 fixture executable with the absolute path to `pwsh` as its only argument.
 
 ```sh
 dotnet run --project tests/DeviceControl.Graph -- "$(command -v pwsh)"

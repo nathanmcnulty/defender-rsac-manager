@@ -7,7 +7,7 @@ Jobs labeled `fixture` exercise the harness.
 Product evidence requires jobs labeled `product` at a commit containing both
 the Avalonia project and packaging workflow.
 
-From a clean checkout, with the .NET SDK specified in `packaging/global.json`
+From a clean checkout, with the .NET SDK specified in `global.json`
 and Python 3.12 or later:
 
 ```sh

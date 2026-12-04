@@ -1,6 +1,6 @@
 # Intune bridge
 
-This .NET 8 library connects the platform GET adapters to the safety contracts. Normal composition exposes typed imports, configured Windows impact, and safety previews. Each preview carries a write availability reason. The library has no Graph mutation callback, credentials, or authentication implementation.
+This .NET 10 library connects the platform GET adapters to the safety contracts. Normal composition exposes typed imports, configured Windows impact, and safety previews. Each preview carries a write availability reason. The library has no Graph mutation callback, credentials, or authentication implementation.
 
 ## Pinned integration inputs
 
@@ -57,7 +57,7 @@ still awaits lab evidence for schema and permissions.
 
 ## Fixture verification
 
-From the repository root, run the following with the .NET 8 SDK.
+From the repository root, run the following with the .NET 10 SDK.
 
 ```sh
 dotnet run --project core/dotnet/DeviceControl.Intune.Bridge/fixtures/Fixtures.csproj -c Release

@@ -1,6 +1,6 @@
 # DeviceControl.Formats
 
-A portable .NET 8 library for offline Microsoft Defender for Endpoint Device Control files. It accepts and returns text, so callers own file I/O. Use UTF-8 when saving the exported text. Windows XML and macOS policies have separate APIs and validation.
+A portable .NET 10 library for offline Microsoft Defender for Endpoint Device Control files. It accepts and returns text, so callers own file I/O. Use UTF-8 when saving the exported text. Windows XML and macOS policies have separate APIs and validation.
 
 | Format | API | Offline validation |
 | --- | --- | --- |
