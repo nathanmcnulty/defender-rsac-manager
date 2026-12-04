@@ -62,6 +62,9 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
                     var error = Marshal.GetLastPInvokeError();
                     if (error == 2)
                         return null;
+                    // Darwin reports ELOOP for a leaf symlink opened with O_NOFOLLOW.
+                    if (OperatingSystem.IsMacOS() && error == 62)
+                        throw WrongType(path, directory: false);
                     throw NativeError(path, error);
                 }
                 handle = new SafeFileHandle((IntPtr)descriptor, ownsHandle: true);

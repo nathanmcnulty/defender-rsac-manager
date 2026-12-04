@@ -1015,14 +1015,22 @@ internal sealed class FixtureApp : Application
         {
             pickers.Destinations = new(paths);
             Click(window, "Export files");
-            await WaitFor(() => ReplacementConfirmation() is not null ||
-                (pickers.Destinations.Count == 0 && Status(window, expected)));
-            if (ReplacementConfirmation() is { } confirmation)
+            try
             {
-                var button = confirmation.GetVisualDescendants().OfType<Button>()
-                    .Single(control => control.Content is "Replace file" or "Replace files");
-                Click(confirmation, (string)button.Content!);
-                await WaitFor(() => Status(window, expected));
+                await WaitFor(() => ReplacementConfirmation() is not null ||
+                    (pickers.Destinations.Count == 0 && Status(window, expected)));
+                if (ReplacementConfirmation() is { } confirmation)
+                {
+                    var button = confirmation.GetVisualDescendants().OfType<Button>()
+                        .Single(control => control.Content is "Replace file" or "Replace files");
+                    Click(confirmation, (string)button.Content!);
+                    await WaitFor(() => Status(window, expected));
+                }
+            }
+            catch (TimeoutException error)
+            {
+                throw new InvalidOperationException(
+                    $"Expected export status '{expected}'. Actual status: '{window.StatusText}'.", error);
             }
         }
 
