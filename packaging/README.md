@@ -58,3 +58,55 @@ verifier compares both files' digests after staging, launch, and removal.
 The pinned archives have the older inventory rooted at the executable's
 directory. On macOS their lifecycle file comparison covers `Contents/MacOS`.
 The pinned SHA256 still covers the entire archive.
+
+## Windows Artifact Signing candidate
+
+Use **Sign Windows desktop candidate** in GitHub Actions and dispatch from
+`main` as `nathanmcnulty`. The workflow and verifier come from the exact
+dispatch commit. The product checkout is pinned separately to
+`b155ab3e7662fdb46f23108b0be998ac994a8ab3`, the merge commit whose tree matches
+the tested unsigned candidate built from `2f9d251`. To sign another source
+commit, review a change to `APPROVED_SOURCE_SHA` and land it on canonical
+`main` before dispatching.
+
+The signing job uses the `artifact-signing` GitHub environment. Restrict its
+deployment branch to `main` so other refs cannot use the environment-based
+OIDC identity. For GitHub's default environment subject, provision this
+federated identity on the dedicated Azure application or user-assigned managed
+identity:
+
+| Field | Value |
+| --- | --- |
+| Issuer | `https://token.actions.githubusercontent.com` |
+| Audience | `api://AzureADTokenExchange` |
+| Subject | `repo:nathanmcnulty/defender-rsac-manager:environment:artifact-signing` |
+
+Grant the identity's service principal **Artifact Signing Certificate Profile
+Signer** on the chosen certificate profile. The scope is
+`/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.CodeSigning/codeSigningAccounts/<account>/certificateProfiles/<profile>`.
+See [Microsoft's role assignment guide](https://learn.microsoft.com/en-us/azure/artifact-signing/tutorial-assign-roles).
+
+Set these variables on the `artifact-signing` environment:
+
+| Variable | Value |
+| --- | --- |
+| `RSAC_SIGNING_CLIENT_ID` | Application or managed identity client ID |
+| `RSAC_SIGNING_TENANT_ID` | Microsoft Entra tenant ID |
+| `RSAC_SIGNING_SUBSCRIPTION_ID` | Azure subscription ID for the signing account |
+| `RSAC_SIGNING_ENDPOINT` | [Regional HTTPS endpoint](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations) for the account |
+| `RSAC_SIGNING_ACCOUNT` | Artifact Signing account name |
+| `RSAC_SIGNING_PROFILE` | Certificate profile name in that account |
+| `RSAC_SIGNING_PROFILE_EKU` | Expected Artifact Signing profile OID from the signing certificate's Enhanced Key Usage extension |
+| `RSAC_SIGNING_SUBJECT` | Full expected signer certificate Subject DN as displayed by Windows Authenticode |
+
+The workflow compares two unsigned publishes, signs the apphost and the
+explicitly listed first-party assemblies, and verifies embedded Authenticode,
+the publisher subject, the profile EKU and the timestamp. It regenerates the
+file inventory and SHA256 receipt from the signed candidate and exercises
+fresh extraction, same-archive replacement and portable removal. Intermediate
+files stay on the runner. The signed archive and receipts are retained only
+for private repository runs. The unsigned portable workflow remains available
+for the first preview.
+
+The first authorized dispatch from `main` will verify live Azure signing and
+the signed candidate on Windows.
