@@ -71,15 +71,15 @@ commit, review a change to `APPROVED_SOURCE_SHA` and land it on canonical
 
 The signing job uses the `artifact-signing` GitHub environment. Restrict its
 deployment branch to `main` so other refs cannot use the environment-based
-OIDC identity. For GitHub's default environment subject, provision this
-federated identity on the dedicated Azure application or user-assigned managed
-identity:
+OIDC identity. This repository's [immutable OIDC subject](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
+includes the numeric owner and repository IDs. Use the exact environment
+subject below when configuring the dedicated Azure identity:
 
 | Field | Value |
 | --- | --- |
 | Issuer | `https://token.actions.githubusercontent.com` |
 | Audience | `api://AzureADTokenExchange` |
-| Subject | `repo:nathanmcnulty/defender-rsac-manager:environment:artifact-signing` |
+| Subject | `repo:nathanmcnulty@6653432/defender-rsac-manager@1479046521:environment:artifact-signing` |
 
 Grant the identity's service principal **Artifact Signing Certificate Profile
 Signer** on the chosen certificate profile. The scope is
