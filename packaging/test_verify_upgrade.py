@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
@@ -61,12 +61,17 @@ class UpgradeTests(unittest.TestCase):
         self.earlier = self.artifact("earlier", "a" * 40)
         self.later = self.artifact("later", "b" * 40)
 
-    def artifact(self, name, commit, *, rid=RID, entry=ENTRY):
+    def artifact(self, name, commit, *, rid=RID, entry=ENTRY, bundle=False):
         directory = self.root / name
         directory.mkdir()
         archive = directory / f"DeviceControl.Desktop-{rid}.zip"
         with ZipFile(archive, "w") as package:
             package.writestr(entry.as_posix(), name)
+            if bundle:
+                package.writestr((entry.parents[1] / "Info.plist").as_posix(), "<plist/>")
+        extracted = directory / "extracted"
+        with ZipFile(archive) as package:
+            package.extractall(extracted)
         digest = sha256(archive)
         payload_file = directory / "payload"
         payload_file.write_text(name, encoding="ascii")
@@ -80,6 +85,7 @@ class UpgradeTests(unittest.TestCase):
             "archive_size_bytes": archive.stat().st_size,
             "entrypoint": entry.as_posix(),
             "sha256": digest,
+            "installed_payload_file_sha256": tree_fingerprint(extracted),
             "reproducibility": {
                 "payload_file_sha256": {entry.name: sha256(payload_file)}
             },
@@ -120,7 +126,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse((temp / "installed").exists())
         return receipt
 
-    def run_cli(self, *options):
+    def run_cli(self, *options, rid=RID, directories=None, host="win32", machine="AMD64"):
         earlier_dir, earlier_pin = self.earlier
         later_dir, later_pin = self.later
         pins = self.root / "pins.json"
@@ -128,13 +134,118 @@ class UpgradeTests(unittest.TestCase):
         stdout = StringIO()
         with (
             patch("verify_upgrade.PINS", pins),
-            patch("verify_upgrade.sys.argv", ["verify_upgrade.py", RID, str(earlier_dir), str(later_dir), *options]),
-            patch("verify_upgrade.sys.platform", "win32"),
-            patch("verify_upgrade.platform.machine", return_value="AMD64"),
+            patch("verify_upgrade.sys.argv", [
+                "verify_upgrade.py", rid, *map(str, directories or (earlier_dir, later_dir)), *options
+            ]),
+            patch("verify_upgrade.sys.platform", host),
+            patch("verify_upgrade.platform.machine", return_value=machine),
             redirect_stdout(stdout),
         ):
             main()
         return json.loads(stdout.getvalue())
+
+    def run_candidate(self, *options, candidate_options=None, **kwargs):
+        directory, pin = self.candidate
+        if candidate_options is None:
+            candidate_options = [
+                "--candidate-source-sha", pin["source_sha"], "--candidate-sha256", pin["sha256"][kwargs.get("rid", RID)]
+            ]
+        return self.run_cli(*candidate_options, *options, directories=(self.later[0], directory), **kwargs)
+
+    def test_candidate_requires_independent_full_pins(self):
+        self.candidate = self.artifact("candidate", "c" * 40)
+        sha = "--candidate-source-sha"
+        digest = "--candidate-sha256"
+        baseline = self.later[1]
+        candidate_digest = self.candidate[1]["sha256"][RID]
+        for options in (
+            [sha, "c" * 40], [digest, candidate_digest],
+            [sha, "c" * 39, digest, candidate_digest],
+            [sha, "c" * 40, digest, "z" * 64],
+            [sha, baseline["source_sha"], digest, candidate_digest],
+            [sha, "c" * 40, digest, baseline["sha256"][RID]],
+        ):
+            with self.subTest(options=options), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                self.run_candidate("--verify-only", candidate_options=options)
+        for options, error in (
+            ([sha, "d" * 40, digest, candidate_digest], "manifest source_sha"),
+            ([sha, "c" * 40, digest, "e" * 64], "manifest sha256"),
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(RuntimeError, error):
+                self.run_candidate("--verify-only", candidate_options=options)
+
+    def test_candidate_verify_only_checks_macos_inventories_on_another_host(self):
+        rid = "osx-arm64"
+        entry = Path("DeviceControl.Desktop.app", "Contents", "MacOS", "DeviceControl.Desktop")
+        self.later = self.artifact("mac-baseline", "b" * 40, rid=rid, entry=entry, bundle=True)
+        self.candidate = self.artifact("mac-candidate", "c" * 40, rid=rid, entry=entry, bundle=True)
+        with patch("desktop.run") as native, patch("verify_upgrade.verify_lifecycle") as lifecycle:
+            receipt = self.run_candidate("--verify-only", rid=rid, host="linux")
+        self.assertIsNone(receipt["lifecycle"])
+        self.assertEqual(receipt["artifacts"]["baseline"]["run_id"], "mac-baseline")
+        native.assert_not_called()
+        lifecycle.assert_not_called()
+        for artifact, key, error in (
+            (self.candidate, "installed_payload_file_sha256", "candidate extraction-root"),
+            (self.later, "reproducibility", "historical executable-root"),
+        ):
+            path = artifact[0] / "manifest.json"
+            manifest = json.loads(path.read_text())
+            if key == "reproducibility":
+                manifest[key]["payload_file_sha256"].clear()
+            else:
+                del manifest[key][(entry.parents[1] / "Info.plist").as_posix()]
+            path.write_text(json.dumps(manifest))
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, error):
+                self.run_candidate("--verify-only", rid=rid, host="linux")
+            if key == "installed_payload_file_sha256":
+                manifest[key] = tree_fingerprint(artifact[0] / "extracted")
+                path.write_text(json.dumps(manifest))
+
+    def test_candidate_staging_is_verified_before_first_smoke(self):
+        rid = "osx-arm64"
+        entry = Path("DeviceControl.Desktop.app", "Contents", "MacOS", "DeviceControl.Desktop")
+        self.later = self.artifact("mac-baseline", "b" * 40, rid=rid, entry=entry, bundle=True)
+        self.candidate = self.artifact("mac-candidate", "c" * 40, rid=rid, entry=entry, bundle=True)
+        for altered, error in (("installed", "Extracted files differ"), ("staged", "Replacement files differ")):
+            def extract(archive, _digest, destination, _rid, _entry, **_kwargs):
+                with ZipFile(archive) as package:
+                    package.extractall(destination)
+                if destination.name == altered:
+                    (destination / entry.parents[1] / "Info.plist").write_text("changed")
+
+            with (
+                self.subTest(altered=altered),
+                patch("desktop.extract", side_effect=extract),
+                patch("desktop.check_smoke") as smoke,
+                self.assertRaisesRegex(RuntimeError, error),
+            ):
+                self.run_candidate(rid=rid, host="darwin", machine="arm64")
+            smoke.assert_not_called()
+
+    def test_candidate_smoke_preserves_external_project_and_lock(self):
+        self.candidate = self.artifact("candidate", "c" * 40)
+        executables = []
+
+        def smoke(executable, _profile, projects, product):
+            self.assertTrue(product)
+            executables.append(executable)
+            if len(executables) == 1:
+                self.assertEqual(executable.read_text(), "later")
+                self.assertEqual((executable.parents[2] / "staged" / ENTRY).read_text(), "candidate")
+                (projects / PROJECT).write_bytes(b"project")
+                (projects / LOCK).touch()
+            else:
+                self.assertEqual(executable.read_text(), "candidate")
+                self.assertEqual((projects / PROJECT).read_bytes(), b"project")
+                self.assertEqual((projects / LOCK).read_bytes(), b"")
+            return list(PRODUCT_CHECKS)
+
+        with patch("desktop.check_smoke", side_effect=smoke):
+            receipt = self.run_candidate()
+        self.assertEqual(executables, [executables[0]] * 2)
+        self.assertTrue(receipt["lifecycle"]["portable_removal_preserved_project"])
+        self.assertEqual(receipt["lifecycle"]["project_file_sha256"].keys(), {PROJECT, LOCK})
 
     def test_caller_paths_can_change_after_snapshot_verification(self):
         snapshots = []
@@ -176,7 +287,15 @@ class UpgradeTests(unittest.TestCase):
             patch("verify_upgrade.sha256", side_effect=record_hash),
             patch("verify_upgrade.verify_lifecycle") as lifecycle,
         ):
-            self.assertIsNone(self.run_cli("--verify-only")["lifecycle"])
+            receipt = self.run_cli("--verify-only")
+        self.assertEqual(receipt, {
+            "rid": RID,
+            "artifacts": {
+                name: {"source_sha": pin["source_sha"], "run_id": pin["run_id"], "sha256": pin["sha256"][RID]}
+                for name, (_, pin) in (("earlier", self.earlier), ("later", self.later))
+            },
+            "lifecycle": None,
+        })
         lifecycle.assert_not_called()
         self.assertEqual(len(snapshots), 2)
         for snapshot in snapshots:
