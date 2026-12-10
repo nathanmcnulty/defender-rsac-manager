@@ -64,9 +64,10 @@ The pinned SHA256 still covers the entire archive.
 Use **Sign Windows desktop candidate** in GitHub Actions and dispatch from
 `main` as `nathanmcnulty`. The workflow and verifier come from the exact
 dispatch commit. The product checkout is pinned separately to
-`b155ab3e7662fdb46f23108b0be998ac994a8ab3`, the approved unsigned preview
-source. To sign another source commit, review a change to `APPROVED_SOURCE_SHA`
-and land it on canonical `main` before dispatching.
+`b155ab3e7662fdb46f23108b0be998ac994a8ab3`, the merge commit whose tree matches
+the tested unsigned candidate built from `2f9d251`. To sign another source
+commit, review a change to `APPROVED_SOURCE_SHA` and land it on canonical
+`main` before dispatching.
 
 The signing job uses the `artifact-signing` GitHub environment. Restrict its
 deployment branch to `main` so other refs cannot use the environment-based
@@ -107,6 +108,5 @@ files stay on the runner. The signed archive and receipts are retained only
 for private repository runs. The unsigned portable workflow remains available
 for the first preview.
 
-Live Azure signing and Windows verification of a signed candidate are pending
-environment and identity provisioning and the first authorized dispatch from
-`main`.
+The first authorized dispatch from `main` will verify live Azure signing and
+the signed candidate on Windows.
