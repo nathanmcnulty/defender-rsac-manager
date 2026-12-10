@@ -1,0 +1,166 @@
+name: Sign Windows desktop candidate
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rsac-windows-artifact-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'nathanmcnulty/defender-rsac-manager' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'nathanmcnulty' &&
+      github.triggering_actor == 'nathanmcnulty'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    environment: artifact-signing
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      APPROVED_SOURCE_SHA: b155ab3e7662fdb46f23108b0be998ac994a8ab3
+      AZURE_CORE_OUTPUT: none
+      PYTHONDONTWRITEBYTECODE: '1'
+      RSAC_SIGNING_CLIENT_ID: ${{ vars.RSAC_SIGNING_CLIENT_ID }}
+      RSAC_SIGNING_TENANT_ID: ${{ vars.RSAC_SIGNING_TENANT_ID }}
+      RSAC_SIGNING_SUBSCRIPTION_ID: ${{ vars.RSAC_SIGNING_SUBSCRIPTION_ID }}
+      RSAC_SIGNING_ENDPOINT: ${{ vars.RSAC_SIGNING_ENDPOINT }}
+      RSAC_SIGNING_ACCOUNT: ${{ vars.RSAC_SIGNING_ACCOUNT }}
+      RSAC_SIGNING_PROFILE: ${{ vars.RSAC_SIGNING_PROFILE }}
+      RSAC_SIGNING_PROFILE_EKU: ${{ vars.RSAC_SIGNING_PROFILE_EKU }}
+      RSAC_SIGNING_SUBJECT: ${{ vars.RSAC_SIGNING_SUBJECT }}
+    steps:
+      - name: Validate signing configuration
+        run: |
+          foreach ($field in 'CLIENT_ID', 'TENANT_ID', 'SUBSCRIPTION_ID') {
+              $value = [Environment]::GetEnvironmentVariable("RSAC_SIGNING_$field")
+              if ($value -notmatch '\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z' -or [guid]$value -eq [guid]::Empty) {
+                  throw "Set RSAC_SIGNING_$field to a nonzero GUID in artifact-signing."
+              }
+          }
+          if ($env:RSAC_SIGNING_ENDPOINT -notmatch '\Ahttps://[a-z0-9]+\.(codesigning|artifactsigning)\.azure\.net/?\z') {
+              throw 'Set RSAC_SIGNING_ENDPOINT to the regional Artifact Signing HTTPS endpoint.'
+          }
+          foreach ($field in 'ACCOUNT', 'PROFILE', 'SUBJECT') {
+              if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable("RSAC_SIGNING_$field"))) {
+                  throw "Set RSAC_SIGNING_$field in artifact-signing."
+              }
+          }
+          if ($env:RSAC_SIGNING_PROFILE_EKU -notmatch '\A1\.3\.6\.1\.4\.1\.311\.97\.\d+(\.\d+){3,}\z') {
+              throw 'Set RSAC_SIGNING_PROFILE_EKU to the expected Artifact Signing profile OID.'
+          }
+          "AZURE_CONFIG_DIR=$env:RUNNER_TEMP/rsac-azure" >> $env:GITHUB_ENV
+
+      - name: Check out the workflow and packaging verifier
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          path: workflow
+          persist-credentials: false
+
+      - name: Check out only the approved product source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.APPROVED_SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: source/global.json
+
+      - name: Test signing scope and packaging checks offline
+        run: |
+          $env:ACTIONS_ID_TOKEN_REQUEST_URL = $null
+          $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = $null
+          python -m unittest discover -s workflow/packaging -v
+
+      - name: Compare unsigned publishes and stage the explicit PE allowlist
+        id: stage
+        run: |
+          $env:ACTIONS_ID_TOKEN_REQUEST_URL = $null
+          $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = $null
+          python source/packaging/desktop.py win-x64 "$env:RUNNER_TEMP/rsac-signing/unsigned" --kind product --source-sha $env:APPROVED_SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Unsigned candidate failed verification.' }
+          python workflow/packaging/windows_candidate.py stage
+          if ($LASTEXITCODE -ne 0) { throw 'Could not stage the signing allowlist.' }
+
+      - name: Authenticate the signer with GitHub OIDC
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ env.RSAC_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ env.RSAC_SIGNING_TENANT_ID }}
+          subscription-id: ${{ env.RSAC_SIGNING_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+
+      - name: Sign the first-party Windows binaries
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ env.RSAC_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.RSAC_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.RSAC_SIGNING_PROFILE }}
+          files: ${{ steps.stage.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Clear Azure CLI session before running the signed app
+        run: |
+          az logout
+          if ($LASTEXITCODE -ne 0) { throw 'Could not clear the signing session.' }
+          if (Test-Path -LiteralPath $env:AZURE_CONFIG_DIR) {
+              Remove-Item -LiteralPath $env:AZURE_CONFIG_DIR -Recurse -Force
+          }
+
+      - name: Verify signatures and exercise the exact signed archive
+        env:
+          SIGNING_FILES: ${{ steps.stage.outputs.files }}
+        run: |
+          $env:ACTIONS_ID_TOKEN_REQUEST_URL = $null
+          $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = $null
+          foreach ($path in $env:SIGNING_FILES.Split(',')) {
+              $signature = Get-AuthenticodeSignature -LiteralPath $path
+              if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
+                  $signature.SignerCertificate.Subject -ine $env:RSAC_SIGNING_SUBJECT -or
+                  -not $signature.TimeStamperCertificate) {
+                  throw "Expected valid embedded Authenticode, configured publisher and timestamp for $path."
+              }
+              $eku = $signature.SignerCertificate.Extensions['2.5.29.37']
+              if (-not $eku -or $env:RSAC_SIGNING_PROFILE_EKU -notin $eku.EnhancedKeyUsages.Value) {
+                  throw "Unexpected certificate profile EKU for $path."
+              }
+          }
+          python workflow/packaging/windows_candidate.py repack
+          if ($LASTEXITCODE -ne 0) { throw 'Signed candidate failed portable lifecycle verification.' }
+
+      - name: Retain the verified candidate in a private repository
+        if: github.event.repository.private == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-product-win-x64-signed-${{ env.APPROVED_SOURCE_SHA }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rsac-signing/signed-candidate
+          if-no-files-found: error
+          retention-days: 14
