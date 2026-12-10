@@ -128,7 +128,8 @@ def publish_payload(project, workspace, rid):
 
 
 def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files, *,
-                     replacement=None, full_payload=False, extraction_stdout=None):
+                     replacement=None, full_payload=False, extraction_stdout=None,
+                     stage_before_smoke=False):
     installed = temp / "installed"
     staged = temp / "staged"
     previous = temp / "previous"
@@ -140,6 +141,15 @@ def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files, 
     extract(archive, digest, installed, rid, entry, stdout=extraction_stdout)
     if tree_fingerprint(installed / payload_root) != payload_files:
         raise RuntimeError("Extracted files differ from the recorded payload")
+
+    def check_replacement():
+        if tree_fingerprint(staged / payload_root) != update_payload:
+            raise RuntimeError("Replacement files differ from the recorded payload")
+
+    update_archive, update_digest, update_payload = replacement or (archive, digest, payload_files)
+    if stage_before_smoke:
+        extract(update_archive, update_digest, staged, rid, entry, stdout=extraction_stdout)
+        check_replacement()
     fresh_checks = check_smoke(installed / entry, temp / "profile-fresh", projects, product)
     project_name = "offline-smoke.dcproject" if product else "fixture-project.txt"
     project_files = tree_fingerprint(projects)
@@ -149,10 +159,9 @@ def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files, 
         raise RuntimeError("Fresh smoke did not create the external project lock")
 
     # Stage a verified replacement before touching the active app directory.
-    update_archive, update_digest, update_payload = replacement or (archive, digest, payload_files)
-    extract(update_archive, update_digest, staged, rid, entry, stdout=extraction_stdout)
-    if tree_fingerprint(staged / payload_root) != update_payload:
-        raise RuntimeError("Replacement files differ from the recorded payload")
+    if not stage_before_smoke:
+        extract(update_archive, update_digest, staged, rid, entry, stdout=extraction_stdout)
+    check_replacement()
     installed.rename(previous)
     try:
         staged.rename(installed)

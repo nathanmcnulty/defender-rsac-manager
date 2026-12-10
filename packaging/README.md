@@ -59,6 +59,35 @@ The pinned archives have the older inventory rooted at the executable's
 directory. On macOS their lifecycle file comparison covers `Contents/MacOS`.
 The pinned SHA256 still covers the entire archive.
 
+### Check a new candidate against the pinned .NET 8 build
+
+Pass the artifact directory from run 46733211210 first and the candidate
+directory second. Supply both the full source commit SHA and the archive
+SHA-256 for the chosen RID. Obtain those values from trusted build evidence
+independent of the candidate directory's `manifest.json` and `SHA256SUMS`.
+
+```sh
+python3 packaging/verify_upgrade.py linux-x64 /path/to/baseline /path/to/candidate \
+  --candidate-source-sha "$CANDIDATE_SOURCE_SHA" \
+  --candidate-sha256 "$CANDIDATE_ARCHIVE_SHA256" --verify-only
+```
+
+Candidate mode verifies both archive snapshots, checks the historical
+inventory relative to the baseline executable, and checks the candidate's
+complete `installed_payload_file_sha256` inventory relative to the
+extraction root. The baseline snapshot supplies the full inventory for
+checking the native extraction, including the macOS bundle's
+`Contents/Info.plist`. Both archives must use the same entrypoint and have
+distinct source commits and archive digests.
+
+`--verify-only` runs these checks on any host and leaves `lifecycle` null in
+the JSON receipt. For native lifecycle verification, omit that flag and use
+the matching OS and architecture with a desktop available (for example,
+prefix the Linux command with `xvfb-run -a`). The verifier checks both
+native extractions before the first launch, then runs product smoke across
+the replacement and verifies that the external project and lock survive
+replacement and removal.
+
 ## Windows Artifact Signing candidate
 
 Use **Sign Windows desktop candidate** in GitHub Actions and dispatch from
