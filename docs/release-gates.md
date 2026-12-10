@@ -68,6 +68,18 @@ read-back and recovery still need the lab evidence in the table.
 
 ## Hosted offline evidence
 
+To run the full .NET fixture matrix, open **Actions → .NET core fixtures**,
+select **Run workflow**, and choose the branch you want to verify.
+Record the checkout SHA and the results for Windows, macOS, and Linux. The
+manual dispatch selects all eight offline suites on each OS (Desktop, Formats,
+Graph, Hunting, Intune, Intune.Adapters, Intune.Bridge, and Projects). Pull
+requests and pushes to `main` continue to select suites based on changed paths.
+
+The portable packaging workflow discovers the offline Python tests in
+`packaging/`, including the upgrade verifier and Windows signing allowlist
+tests. Live tenant, device enforcement, and manual packaged UI checks still
+require the evidence listed in the release gates above.
+
 **Local projects and CSV (#28).** The post-merge run at
 `f7aec3b1d63942132f5f1b92e2f197f971c6fd83` reported
 `UI_FIXTURE_OK GroupsCsvRoundTrip` on Linux, Windows, and macOS. The native
