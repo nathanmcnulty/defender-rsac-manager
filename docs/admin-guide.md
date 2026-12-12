@@ -41,16 +41,16 @@ and save it to a new project file. This opens a Windows practice group with a
 synthetic device and sample policies for Windows and macOS. Use these policy
 exports for practice only.
 
-1. In **Groups**, choose **Try practice CSV**. The app fills in the mapping for
-   the supplied data. Choose **Preview rows**, **Select ready rows**, and
-   **Apply selected**. Save, close, and reopen the project to confirm that
+1. In **Groups**, choose **Try practice CSV**. Review the prefilled preview,
+   then choose **Select ready rows** and **Apply selected**. Save, close, and
+   reopen the project to confirm that
    **Sample USB** was added to the Windows practice group.
 2. In **Policies**, select **Sample Windows policy**, edit a group name, and
    export the XML pair to a practice folder. Use **Active platform** to explore
    and export the sample macOS policy as JSON.
 3. In **Hunting**, select **Offline sample data** and run the
-   **Policy impact preset**. With Windows selected, use the denied row to review
-   a draft against the **Block media** rule for **Write**.
+   **Policy impact preset**. With Windows selected, choose the denied row,
+   then **Go to draft review** to inspect the **Block media** rule for **Write**.
 
 The first downloadable preview uses the file-based walkthrough below. You can
 also use it to practice importing your own project inputs.

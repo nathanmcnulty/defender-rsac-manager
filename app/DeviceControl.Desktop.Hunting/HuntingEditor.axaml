@@ -41,12 +41,13 @@
         </Expander>
         <TextBlock x:Name="QueryStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
         <TextBlock x:Name="CoverageText" TextWrapping="Wrap" />
-        <Grid x:Name="ResultPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+        <Grid x:Name="ResultPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
               RowSpacing="8">
           <WrapPanel ItemSpacing="8" LineSpacing="8">
             <ComboBox x:Name="FilterColumn" PlaceholderText="Filter column" AutomationProperties.Name="Filter column" />
             <TextBox x:Name="FilterText" Width="210" Watermark="Contains" AutomationProperties.Name="Filter text" />
             <Button x:Name="CsvButton" Content="Export filtered CSV" />
+            <Button x:Name="GoToDraftButton" Classes="workspace-primary" Content="Go to draft review" IsVisible="False" />
           </WrapPanel>
           <WrapPanel Grid.Row="1" ItemSpacing="8" LineSpacing="8">
             <Button x:Name="PreviousButton" Content="Previous page" />
@@ -54,28 +55,30 @@
             <TextBlock x:Name="PageText" VerticalAlignment="Center" />
           </WrapPanel>
           <ListBox Grid.Row="2" x:Name="RowsBox" Classes="workspace-list" Height="180" AutomationProperties.Name="Result rows" />
-          <TextBox Grid.Row="3" x:Name="RowDetails" Height="130" IsReadOnly="True" AcceptsReturn="True"
+          <TextBox Grid.Row="3" x:Name="RowDetails" Height="100" IsVisible="False" IsReadOnly="True" AcceptsReturn="True"
                    TextWrapping="Wrap" AutomationProperties.Name="Selected row fields" />
           <TextBlock Grid.Row="4" x:Name="ExportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
           <TextBlock Grid.Row="5" Text="Local deny draft" FontSize="18" FontWeight="SemiBold" />
           <TextBlock Grid.Row="6" x:Name="DraftHint" TextWrapping="Wrap" />
-          <WrapPanel Grid.Row="7" ItemSpacing="8" LineSpacing="8">
-            <Button x:Name="TargetsButton" Content="Load project policies" />
-            <ComboBox x:Name="TargetBox" PlaceholderText="Project / policy" AutomationProperties.Name="Project and policy" />
-            <ComboBox x:Name="RuleBox" PlaceholderText="Affected deny rule" AutomationProperties.Name="Affected deny rule" />
-            <ComboBox x:Name="OperationBox" PlaceholderText="Denied operation" AutomationProperties.Name="Denied operation" />
-            <Button x:Name="DraftPreviewButton" Content="Review draft" />
+          <Grid Grid.Row="7" ColumnDefinitions="2*,2*,Auto" ColumnSpacing="8">
+            <ComboBox x:Name="TargetBox" HorizontalAlignment="Stretch" PlaceholderText="Project / policy" AutomationProperties.Name="Project and policy" />
+            <ComboBox Grid.Column="1" x:Name="RuleBox" HorizontalAlignment="Stretch" PlaceholderText="Affected deny rule" AutomationProperties.Name="Affected deny rule" />
+            <ComboBox Grid.Column="2" x:Name="OperationBox" PlaceholderText="Denied operation" AutomationProperties.Name="Denied operation" />
+          </Grid>
+          <WrapPanel Grid.Row="8" ItemSpacing="8" LineSpacing="8">
+            <Button x:Name="TargetsButton" Classes="workspace-quiet" Content="Load project policies" />
+            <Button x:Name="DraftPreviewButton" Classes="workspace-primary" Content="Review draft" />
           </WrapPanel>
-          <TextBox Grid.Row="8" x:Name="DraftReview" IsVisible="False" MinHeight="100" MaxHeight="200" IsReadOnly="True"
+          <TextBox Grid.Row="9" x:Name="DraftReview" IsVisible="False" MinHeight="100" MaxHeight="200" IsReadOnly="True"
                    AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="Draft review details" />
-          <CheckBox Grid.Row="9" x:Name="ConfirmBox" Content="I reviewed the target, rule, operation, and wider match scope." />
-          <Button Grid.Row="10" x:Name="SaveDraftButton" Content="Save local draft" />
-          <TextBlock Grid.Row="11" x:Name="DraftStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-          <WrapPanel Grid.Row="12" ItemSpacing="8" LineSpacing="8">
+          <CheckBox Grid.Row="10" x:Name="ConfirmBox" Content="I reviewed the target, rule, operation, and wider match scope." />
+          <Button Grid.Row="11" x:Name="SaveDraftButton" Content="Save local draft" />
+          <TextBlock Grid.Row="12" x:Name="DraftStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <WrapPanel Grid.Row="13" ItemSpacing="8" LineSpacing="8">
             <ComboBox x:Name="PlatformBox" PlaceholderText="Candidate platform" AutomationProperties.Name="Candidate platform" />
             <Button x:Name="CandidateButton" Content="Preview inventory candidate" />
           </WrapPanel>
-          <TextBlock Grid.Row="13" x:Name="CandidateStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock Grid.Row="14" x:Name="CandidateStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
         </Grid>
       </StackPanel>
     </ScrollViewer>

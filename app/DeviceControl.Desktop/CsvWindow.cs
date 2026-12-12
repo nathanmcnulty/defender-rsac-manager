@@ -26,7 +26,7 @@ internal sealed class CsvWindow : Window
         Title = "Map and preview inventory CSV";
         Classes.Add("workspace");
         Width = 800;
-        Height = 640;
+        Height = practice ? 455 : 640;
         MinWidth = 620;
         MinHeight = 380;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -153,7 +153,8 @@ internal sealed class CsvWindow : Window
                 e.Handled = true;
             }
         }, RoutingStrategies.Tunnel);
-        var previewButton = Ui.Button("Preview rows", () =>
+        var previewButton = Ui.Button("Preview rows", Preview);
+        void Preview()
         {
             Reset();
             Run(() =>
@@ -182,11 +183,11 @@ internal sealed class CsvWindow : Window
                 status.Text = $"{readyCount} ready · {duplicates} duplicate · {invalid} invalid. {guidance}";
                 UpdateSelection();
             });
-        });
+        }
         clearSelection.Click += (_, _) =>
         {
             if (clearSelection.IsFocused)
-                (selectReady.IsEnabled ? selectReady : previewButton).Focus(NavigationMethod.Tab);
+                (selectReady.IsEnabled ? selectReady : practice ? (Control)rows : previewButton).Focus(NavigationMethod.Tab);
             ChangeSelection(selectReadyRows: false);
         };
         foreach (var picker in new[] { name, vendor, product, serial, origin })
@@ -202,10 +203,19 @@ internal sealed class CsvWindow : Window
         var originRow = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 12 };
         originRow.Place(LabeledPicker("CSV origin", origin), 0);
         originRow.Place(Ui.Text(originHelp), 0, 1);
-        var mappingControls = Ui.Stack(
+        var mappingFields = Ui.Stack(
             Ui.Actions(LabeledPicker("Name (required)", name), LabeledPicker("Vendor ID (required)", vendor),
                 LabeledPicker("Product ID (required)", product), LabeledPicker("Serial number (optional)", serial)),
-            originRow, Ui.Actions(previewButton, selectReady, clearSelection), status);
+            originRow);
+        mappingFields.Spacing = 6;
+        if (practice)
+            mappingFields.Children.Add(previewButton);
+        Control mapping = practice
+            ? new Expander { Header = "Column mapping", Content = mappingFields, MaxWidth = 760 }
+            : mappingFields;
+        var selectionTools = practice ? Ui.Actions(selectReady, clearSelection)
+            : Ui.Actions(previewButton, selectReady, clearSelection);
+        var mappingControls = Ui.Stack(mapping, selectionTools, status);
         mappingControls.Spacing = 6;
         var layout = new Grid
         {
@@ -213,7 +223,9 @@ internal sealed class CsvWindow : Window
             Margin = new Thickness(12),
             RowSpacing = 6
         };
-        layout.Place(destinationLabel, 0);
+        var summary = Ui.Stack(destinationLabel, Ui.Caption(source));
+        summary.Spacing = 2;
+        layout.Place(summary, 0);
         // Bound wrapped controls so the virtualized preview always has its own viewport.
         layout.Place(new ScrollViewer { Content = mappingControls, MaxHeight = 230 }, 1);
         layout.Place(rows, 2);
@@ -223,7 +235,13 @@ internal sealed class CsvWindow : Window
         selectionStatus.VerticalAlignment = VerticalAlignment.Center;
         layout.Place(Ui.Actions(apply, cancel, selectionStatus), 3);
         Content = layout;
-        Opened += (_, _) => (practice ? (Control)previewButton : name).Focus(NavigationMethod.Tab);
+        if (practice)
+            Preview();
+        Opened += (_, _) =>
+        {
+            var first = practice ? (selectReady.IsEnabled ? (Control)selectReady : rows) : name;
+            first.Focus(NavigationMethod.Tab);
+        };
 
         PeripheralGroup RequireDestination()
         {

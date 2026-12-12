@@ -42,6 +42,9 @@ internal sealed class PoliciesView : UserControl
     private readonly Func<Task<Stream?>> openIntuneFixture;
     private readonly Func<string, Task<string?>>? pickPolicyPath;
     private bool previewInProgress;
+    private bool refreshingPolicies;
+    private long loadedInstance = -1;
+    private Guid? loadedPolicy;
     private PolicyEditorService? editor;
     private PolicyDetail? selectedDetail;
 
@@ -96,7 +99,7 @@ internal sealed class PoliciesView : UserControl
         selectors.Place(label, 0, 1);
         selectors.Place(Ui.Stack(Ui.Text("Import format"), formats), 0, 2);
         layout.Place(selectors, 1);
-        layout.Place(Ui.Actions(export, import, edit, drafts, intune, remove), 2);
+        layout.Place(Ui.Actions(export, import, drafts, intune, remove), 2);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
         formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
@@ -116,13 +119,19 @@ internal sealed class PoliciesView : UserControl
         details.Place(items, 0);
         details.Place(new Border { Classes = { "workspace-rule" } }, 0, 1);
         var itemDetail = new Grid { RowDefinitions = new("Auto,*") };
-        itemDetail.Place(Ui.Stack(detailHint, editReason), 0);
+        var itemActions = Ui.Stack(detailHint, editReason, edit);
+        itemActions.Spacing = 4;
+        itemDetail.Place(itemActions, 0);
         itemDetail.Place(new ScrollViewer { Content = payload }, 1);
         details.Place(itemDetail, 0, 2);
         layout.Place(details, 5);
         Content = layout;
 
-        policies.SelectionChanged += (_, _) => LoadPolicy();
+        policies.SelectionChanged += (_, _) =>
+        {
+            if (!refreshingPolicies)
+                LoadPolicy();
+        };
         formats.SelectionChanged += (_, _) => UpdateButtons();
         items.SelectionChanged += (_, _) =>
         {
@@ -143,8 +152,13 @@ internal sealed class PoliciesView : UserControl
     {
         selected ??= Policy?.Id;
         var choices = workflows.Choices(owner.ActivePlatform);
-        policies.ItemsSource = choices;
-        policies.SelectedItem = choices.FirstOrDefault(choice => choice.Policy.Id == selected) ?? choices.FirstOrDefault();
+        refreshingPolicies = true;
+        try
+        {
+            policies.ItemsSource = choices;
+            policies.SelectedItem = choices.FirstOrDefault(choice => choice.Policy.Id == selected) ?? choices.FirstOrDefault();
+        }
+        finally { refreshingPolicies = false; }
         PolicyFileFormat[] supported = owner.ActivePlatform switch
         {
             Platform.Windows => [PolicyFileFormat.WindowsXmlPair],
@@ -152,12 +166,19 @@ internal sealed class PoliciesView : UserControl
             _ => []
         };
         if (formats.ItemsSource is not PolicyFileFormat[] current || !current.SequenceEqual(supported))
+        {
             formats.ItemsSource = supported;
+            if (supported.Length == 1)
+                formats.SelectedIndex = 0;
+        }
         LoadPolicy();
     }
 
     private void LoadPolicy()
     {
+        var item = loadedInstance == session.OpenInstance && loadedPolicy == Policy?.Id ? Item : null;
+        loadedInstance = session.OpenInstance;
+        loadedPolicy = Policy?.Id;
         items.ItemsSource = null;
         editor = null;
         policyId.Text = Policy is { } selected ? $"Policy ID · {selected.Id}" : "";
@@ -184,16 +205,20 @@ internal sealed class PoliciesView : UserControl
             }
         }
         catch (Exception error) { diagnosticStatus.Text = Ui.Error(error); }
-        ShowItems();
+        ShowItems(item);
         if (remove.IsVisible)
             diagnosticStatus.Text += drafts.IsEnabled
                 ? " · Import corrected files as a new policy. Reviewed drafts prevent removal of this copy."
                 : " · Import corrected files as a new policy, then remove this copy.";
     }
 
-    private void ShowItems()
+    private void ShowItems(PolicyItem? preserve = null)
     {
-        items.ItemsSource = editor?.Search(search.Text).Select(item => new ItemChoice(item)).ToArray();
+        var choices = editor?.Search(search.Text).Select(item => new ItemChoice(item)).ToArray() ?? [];
+        items.ItemsSource = choices;
+        if (preserve is not null)
+            items.SelectedItem = choices.FirstOrDefault(choice => choice.Item.Kind == preserve.Kind &&
+                choice.Item.Index == preserve.Index && choice.Item.Id == preserve.Id);
         UpdateButtons();
     }
 
@@ -205,6 +230,7 @@ internal sealed class PoliciesView : UserControl
         search.IsEnabled = editor is not null;
         import.IsEnabled = formats.IsEnabled && formats.SelectedItem is PolicyFileFormat;
         edit.IsEnabled = selectedDetail?.CanEdit == true;
+        edit.IsVisible = selectedDetail is not null;
         export.IsEnabled = editor?.Report.CanExport == true;
         detailHint.IsVisible = selectedDetail is null && items.ItemCount > 0;
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
