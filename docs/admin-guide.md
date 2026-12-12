@@ -155,9 +155,22 @@ Available in current source after Preview 2.
    the differences before choosing **Export compared handoff**. For an export
    without a baseline, choose **Export handoff** from the Policies view.
 4. Choose a parent folder. The app creates a new handoff folder with the
-   policy files, `Review.md`, and `manifest.json`. Match the SHA-256 of
-   each file to the manifest and follow the native validation steps in the
-   report. If the app reports an incomplete handoff, start a fresh export.
+   policy files, `Review.md`, and `manifest.json`. Follow the native
+   validation steps in the report. If the app reports an incomplete handoff,
+   start a fresh export.
+
+From a source checkout with Python 3.9 or later, run the
+[handoff verifier](../packaging/verify_policy_handoff.py) against the exported
+folder:
+
+```sh
+python3 packaging/verify_policy_handoff.py "/path/to/Policy-handoff"
+```
+
+The verifier checks the policy files and review report against the manifest.
+For a handoff you receive, ask the sender to share the printed manifest digest
+separately and pass it as `--manifest-sha256`. This lets you check the exact
+manifest the sender reviewed.
 
 **Offline checks passed** describes the checks the app can run locally.
 Validate the files and confirm endpoint behavior separately before relying
