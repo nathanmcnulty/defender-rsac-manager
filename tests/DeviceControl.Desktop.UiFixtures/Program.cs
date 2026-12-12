@@ -1461,6 +1461,11 @@ internal sealed partial class FixtureApp : Application
         Require(diagnostics.IsVisible && diagnostics.Focus() && diagnosticPeer is IValueProvider { IsReadOnly: true, Value: { } accessibleDiagnostics } &&
             accessibleDiagnostics.Split(Environment.NewLine).SequenceEqual(expected.Select(issue => $"{issue.Location} · {issue.Message}")),
             "Policy diagnostics were unavailable to keyboard or automation, reordered, truncated, or missing locations.");
+        var secondLocation = diagnostics.Text!.IndexOf(expected.Last().Location, StringComparison.Ordinal);
+        diagnostics.CaretIndex = secondLocation;
+        Click(window, "Inspect affected item");
+        Require(items.SelectedItem?.ToString()?.Contains("55555555-5555-4555-8555-555555555555", StringComparison.Ordinal) == true,
+            "The diagnostic did not select the rule at the caret's issue location.");
         var beforeRemoval = window.Session.RequireProject();
         foreach (var action in new[] { "Cancel", "Remove from project" })
         {
@@ -1706,6 +1711,23 @@ internal sealed partial class FixtureApp : Application
         var targetPicker = hunting.FindControl<ComboBox>("TargetBox")!;
         await WaitFor(() => targetPicker.ItemCount == 1 && targetPicker.IsFocused);
         Require(window.Session.RequireProject().DenyDrafts.IsEmpty, "Jumping to review created a draft.");
+        targetPicker.SelectedIndex = 0;
+        hunting.FindControl<ComboBox>("RuleBox")!.SelectedIndex = 0;
+        hunting.FindControl<ComboBox>("OperationBox")!.SelectedItem = DeniedOperation.Write;
+        Click(window, "Review draft");
+        hunting.FindControl<CheckBox>("ConfirmBox")!.IsChecked = true;
+        Click(window, "Save local draft");
+        await WaitFor(() => hunting.FindControl<Button>("OpenDraftTargetButton")!.IsEffectivelyEnabled);
+        Click(window, "Open target policy");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Local reviewed drafts"));
+        var reviewDialog = desktop.Windows.Single(candidate => candidate.Title == "Local reviewed drafts");
+        var linkedPolicy = window.Session.RequireProject().DenyDrafts.Single().PolicyId;
+        Require(window.ActiveView is PoliciesView && Status(reviewDialog, $"Policy ID · {linkedPolicy}") &&
+            Status(reviewDialog, "Reviewed against current policy") && Status(reviewDialog, "record evidence"),
+            "The saved draft did not link to the correct target and freshness details.");
+        Click(reviewDialog, "Close");
+        await WaitFor(() => !reviewDialog.IsVisible);
+        window.SelectView(2);
         Click(window, "Discovery preset");
 
         window.SelectView(0);
@@ -1814,7 +1836,7 @@ internal sealed partial class FixtureApp : Application
         window.SelectPlatform(Platform.Windows);
         Require(Status(window, "No groups for Windows yet.") && Status(window, "The shared inventory is empty.") &&
             !Action("Import _CSV").IsEnabled, "Empty groups or inventory has no actionable guidance.");
-        var groupSearch = Search("Search groups");
+        var groupSearch = Search("Search inventory groups");
         groupSearch.Text = "some other group";
         await Idle();
         Require(Status(window, "No groups for Windows yet.") && !VisibleText(window, "No groups match your search."),

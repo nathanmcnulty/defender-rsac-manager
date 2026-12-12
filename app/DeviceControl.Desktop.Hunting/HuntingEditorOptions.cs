@@ -23,5 +23,6 @@ public sealed class HuntingEditorOptions
     public Func<string, Task<bool>>? ConfirmCsvOverwriteAsync { get; init; }
     public Func<IReadOnlyList<DraftTarget>>? GetDraftTargets { get; init; }
     public Func<LocalDenyDraft, CancellationToken, Task<bool>>? SaveDraftAsync { get; init; }
+    public Action<LocalPolicyTarget>? OpenDraftTarget { get; init; }
     public Func<CandidatePreviewRequest, CancellationToken, Task<CandidatePreviewResult>>? PreviewCandidatesAsync { get; init; }
 }

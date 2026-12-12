@@ -21,6 +21,7 @@ public partial class HuntingEditor : UserControl
     private HuntingResult? result;
     private HuntingRow[] filtered = [];
     private DenyDraftPreview? draft;
+    private LocalPolicyTarget? savedDraftTarget;
     private int page;
 
     private HuntingRow? SelectedRow => (RowsBox.SelectedItem as RowItem)?.Row;
@@ -93,6 +94,11 @@ public partial class HuntingEditor : UserControl
                 }, DispatcherPriority.Loaded);
         };
         SaveDraftButton.Click += async (_, _) => await SaveDraftAsync();
+        OpenDraftTargetButton.Click += (_, _) =>
+        {
+            if (savedDraftTarget is { } target)
+                this.options.OpenDraftTarget?.Invoke(target);
+        };
         PlatformBox.SelectionChanged += (_, _) =>
         {
             CandidateStatus.Text = "";
@@ -443,6 +449,7 @@ public partial class HuntingEditor : UserControl
     private void ResetDraft()
     {
         draft = null;
+        savedDraftTarget = null;
         ConfirmBox.IsChecked = false;
         DraftReview.Text = "";
         DraftStatus.Text = "";
@@ -464,7 +471,8 @@ public partial class HuntingEditor : UserControl
             var outcome = added
                 ? "Draft added. Save the project to keep it. Saving requires project format 3, which older apps cannot open."
                 : "This draft is already in the project.";
-            DraftStatus.Text = $"{outcome} In Policies, select the target policy and choose View reviewed drafts.";
+            savedDraftTarget = preview.Target;
+            DraftStatus.Text = $"{outcome} The review records evidence. Policy files are unchanged.";
         }, canCancel: false, usesProjectContext: true);
     }
 
@@ -576,6 +584,8 @@ public partial class HuntingEditor : UserControl
         DraftReview.IsVisible = draft is not null;
         ConfirmBox.IsEnabled = ready && draft is not null;
         SaveDraftButton.IsEnabled = ConfirmBox.IsEnabled && ConfirmBox.IsChecked == true;
+        OpenDraftTargetButton.IsVisible = savedDraftTarget is not null && options.OpenDraftTarget is not null;
+        OpenDraftTargetButton.IsEnabled = ready && OpenDraftTargetButton.IsVisible;
         PlatformBox.IsEnabled = ready && options.PreviewCandidatesAsync is not null;
         CandidateButton.IsEnabled = PlatformBox.IsEnabled && PlatformBox.SelectedItem is Platform && SelectedRow is not null;
     }
