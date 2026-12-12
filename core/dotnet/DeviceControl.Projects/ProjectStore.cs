@@ -41,7 +41,7 @@ public sealed class ProjectSnapshot
 
 public sealed class ProjectStore
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -94,12 +94,19 @@ public sealed class ProjectStore
             !root.TryGetProperty("version", out var version) ||
             version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number))
             throw new JsonException("A numeric project version is required.");
-        if (number is not (1 or CurrentVersion))
+        if (number is not (1 or 2 or CurrentVersion))
             throw new NotSupportedException($"Project version {number} is unsupported.");
         if (number == 1 && root.TryGetProperty("project", out var legacyProject) &&
             legacyProject.ValueKind == JsonValueKind.Object &&
             (legacyProject.TryGetProperty("policies", out _) || legacyProject.TryGetProperty("denyDrafts", out _)))
             throw new JsonException("Version 1 projects cannot contain policies or deny drafts.");
+
+        if (number == 2 && root.TryGetProperty("project", out var versionTwo) &&
+            versionTwo.ValueKind == JsonValueKind.Object &&
+            versionTwo.TryGetProperty("denyDrafts", out var drafts) && drafts.ValueKind == JsonValueKind.Array &&
+            drafts.EnumerateArray().Any(draft => draft.ValueKind == JsonValueKind.Object &&
+                draft.TryGetProperty("provenance", out _)))
+            throw new JsonException("Draft provenance requires project version 3.");
 
         var file = root.Deserialize<ProjectFile>(JsonOptions);
         var project = file?.Project ?? throw new JsonException("The project data is missing.");
@@ -120,7 +127,9 @@ public sealed class ProjectStore
     private ProjectSnapshot Write(Project project, ProjectSnapshot? expected)
     {
         EnsureValid(project);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new ProjectFile(CurrentVersion, project), JsonOptions);
+        var version = expected?.FormatVersion == CurrentVersion || project.DenyDrafts.Any(d => d.Provenance != null)
+            ? CurrentVersion : 2;
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new ProjectFile(version, project), JsonOptions);
         using var writeLock = new FileStream(Path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var replacing = expected is not null;
         using var original = replacing ? OpenForSave() : null;
@@ -185,7 +194,7 @@ public sealed class ProjectStore
             }
         }
 
-        return new(Path, project, RevisionOf(bytes), CurrentVersion, identity);
+        return new(Path, project, RevisionOf(bytes), version, identity);
     }
 
     private const string Darwin = "libSystem.B.dylib";

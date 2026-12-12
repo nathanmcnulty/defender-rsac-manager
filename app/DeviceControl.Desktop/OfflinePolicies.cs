@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Xml.Linq;
 using DeviceControl.Desktop.Hunting;
 using DeviceControl.Desktop.Policies;
@@ -9,6 +10,33 @@ namespace DeviceControl.Desktop;
 
 internal sealed class OfflinePolicies(ProjectSession session)
 {
+    internal sealed record PolicyChoice(ProjectPolicy Policy, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    internal PolicyChoice[] Choices(Platform? platform)
+    {
+        if (session.Current is not { } project)
+            return [];
+
+        var policies = project.Policies.Where(policy => policy.Platform == platform).ToArray();
+        var names = policies.ToLookup(policy => policy.Name.Trim(), StringComparer.OrdinalIgnoreCase);
+        var labels = names.Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return policies.Select(policy =>
+        {
+            var name = policy.Name.Trim();
+            if (names[name].Count() == 1)
+                return new PolicyChoice(policy, name);
+
+            var prefix = policy.Id.ToString()[..8];
+            var label = $"[{prefix}] {name}";
+            for (var index = 2; !labels.Add(label); index++)
+                label = $"[{prefix}-{index}] {name}";
+            return new PolicyChoice(policy, label);
+        }).ToArray();
+    }
+
     internal static PolicyEditorService Read(ProjectPolicy policy)
     {
         var editor = new PolicyEditorService(policy.Platform == Platform.Windows ? PolicyPlatform.Windows : PolicyPlatform.MacOS);
@@ -43,14 +71,54 @@ internal sealed class OfflinePolicies(ProjectSession session)
         if (platform != Platform.Windows || session.Current is not { } project)
             return [];
 
-        return project.Policies.Where(policy => policy.Platform == platform)
-            .Select(policy => new DraftTarget(policy.Name,
-                new(project.Id.ToString(), policy.Id.ToString(), DevicePlatform.Windows),
-                Read(policy).WindowsDenyRules.Select(item => new AffectedDenyRule(item.Id, item.Name)).ToArray()))
-            .Where(target => target.Rules.Count > 0).ToArray();
+        var targets = new List<DraftTarget>();
+        foreach (var (policy, label) in Choices(platform))
+        {
+            PolicyEditorService editor;
+            try { editor = Read(policy); }
+            catch (Exception error) when (error is FormatException or ArgumentException or System.Xml.XmlException)
+            {
+                // The Policies view still shows this copy and its import error.
+                continue;
+            }
+            if (editor.WindowsDenyRules.Count > 0)
+                targets.Add(new(label, new(project.Id.ToString(), policy.Id.ToString(), DevicePlatform.Windows)
+                    { PolicySha256 = PolicyDigest(policy) },
+                    editor.WindowsDenyRules.Select(item => new AffectedDenyRule(item.Id, item.Name)).ToArray()));
+        }
+        return targets;
     }
 
-    internal void SaveDraft(LocalDenyDraft draft, Platform? platform)
+    // BinaryWriter length-prefixes UTF-8 strings. Keep null distinct from an empty payload.
+    private static string Digest(params string?[] fields)
+    {
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes);
+        foreach (var field in fields)
+        {
+            writer.Write(field is not null);
+            if (field is not null)
+                writer.Write(field);
+        }
+        return Convert.ToHexString(SHA256.HashData(bytes.GetBuffer().AsSpan(0, (int)bytes.Length)));
+    }
+
+    internal static string PolicyDigest(ProjectPolicy policy) =>
+        Digest(policy.Platform.ToString(), policy.Format, policy.Primary, policy.Secondary);
+
+    private static string EvidenceDigest(HuntingRow row)
+    {
+        var query = row.Source.Query;
+        var timestamp = row.Value("Timestamp");
+        var device = row.Value("DeviceId");
+        var report = row.Value("ReportId");
+        // Custom queries can omit the event key. Use the selected row in memory as a fallback.
+        return string.IsNullOrWhiteSpace(timestamp) || string.IsNullOrWhiteSpace(device) || string.IsNullOrWhiteSpace(report)
+            ? Digest(query.Query, query.Timespan, row.Raw.GetRawText())
+            : Digest(query.Query, query.Timespan, timestamp, device, report);
+    }
+
+    internal bool SaveDraft(LocalDenyDraft draft, Platform? platform)
     {
         var review = draft.Review;
         var project = session.RequireProject();
@@ -69,8 +137,14 @@ internal sealed class OfflinePolicies(ProjectSession session)
         var stored = new ProjectDenyDraft(policyId, review.Rule.Id, review.Rule.ObservedPolicyName,
             review.Operation.ToString(), review.Identifier.Kind.ToString(), review.Identifier.Value,
             review.Identifier.Product, review.Selected.Source.Name, review.Selected.RowNumber,
-            review.OtherObservedMatches.Count, review.RowsMissingComparableIdentifier);
-        if (!project.DenyDrafts.Contains(stored))
-            session.Update(project with { DenyDrafts = project.DenyDrafts.Add(stored) });
+            review.OtherObservedMatches.Count, review.RowsMissingComparableIdentifier)
+        {
+            Provenance = new(review.Target.PolicySha256!, EvidenceDigest(review.Selected))
+        };
+        // Result ordering and request IDs can change across runs of the same query.
+        if (project.DenyDrafts.Any(existing => existing == (stored with { RowNumber = existing.RowNumber })))
+            return false;
+        session.Update(project with { DenyDrafts = project.DenyDrafts.Add(stored) });
+        return true;
     }
 }

@@ -3,6 +3,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -12,13 +13,75 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from desktop import PRODUCT_CHECKS, sha256, tree_fingerprint, verify_lifecycle
+from desktop import (PRODUCT, PRODUCT_CHECKS, archive_payload, check_smoke, parse_args,
+                     sha256, tree_fingerprint, verify_lifecycle)
 from verify_upgrade import main, verify_artifact
 
 RID = "win-x64"
 ENTRY = Path("DeviceControl.Desktop", "DeviceControl.Desktop.exe")
 PROJECT = "offline-smoke.dcproject"
 LOCK = f"{PROJECT}.lock"
+
+
+class MacBundleTests(unittest.TestCase):
+    base = ["output", "--kind", "product", "--source-sha", "a" * 40]
+
+    def test_bundle_versions_and_inventory(self):
+        for flags, version, build in (
+            ([], "1.0.0", "1"),
+            (["--macos-version", "0.1.0", "--macos-build", "23"], "0.1.0", "23"),
+        ):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as directory, \
+                 patch("desktop.run"):
+                args = parse_args(["osx-arm64", *self.base, *flags])
+                root = Path(directory)
+                publish = root / PRODUCT.stem
+                publish.mkdir()
+                (publish / PRODUCT.stem).touch()
+                _, entry, files = archive_payload(
+                    publish, root, root, PRODUCT.stem, args.rid,
+                    macos_version=args.macos_version, macos_build=args.macos_build,
+                )
+                plist = entry.parents[1] / "Info.plist"
+                metadata = plistlib.loads((root / plist).read_bytes())
+                self.assertEqual(metadata["CFBundleShortVersionString"], version)
+                self.assertEqual(metadata["CFBundleVersion"], build)
+                self.assertEqual(files[plist.as_posix()], sha256(root / plist))
+
+    def test_invalid_options_fail_during_argument_parsing(self):
+        version = ["--macos-version", "0.1.0"]
+        build = ["--macos-build", "2"]
+        for rid, flags in (
+            ("osx-arm64", version),
+            ("osx-arm64", build),
+            ("osx-arm64", ["--macos-version", "0.1.0-preview", *build]),
+            ("osx-arm64", [*version, "--macos-build", "0"]),
+            ("osx-arm64", [*version, "--macos-build", "02"]),
+            ("win-x64", version + build),
+        ):
+            with self.subTest(rid=rid, flags=flags), redirect_stderr(StringIO()), \
+                 self.assertRaises(SystemExit) as error:
+                parse_args([rid, *self.base, *flags])
+            self.assertEqual(error.exception.code, 2)
+
+
+class SmokeDiagnosticsTests(unittest.TestCase):
+    def test_timeout_keeps_partial_markers_and_stderr(self):
+        timeout = subprocess.TimeoutExpired(
+            ["desktop", "--smoke"], 90,
+            output=b"DESKTOP_SMOKE_OK Groups\n",
+            stderr=b"startup diagnostic\xff\n",
+        )
+        output = StringIO()
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch("desktop.subprocess.run", side_effect=timeout), redirect_stdout(output):
+            root = Path(temporary)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                check_smoke(root / "desktop", root / "profile-updated", root / "projects", True)
+
+        self.assertIn("Smoke timed out after 90 seconds (profile-updated).", output.getvalue())
+        self.assertIn("smoke stdout | DESKTOP_SMOKE_OK Groups", output.getvalue())
+        self.assertIn("smoke stderr | startup diagnostic\N{REPLACEMENT CHARACTER}", output.getvalue())
 
 
 class ReleaseEvidenceTests(unittest.TestCase):

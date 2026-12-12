@@ -1,0 +1,4 @@
+Name,Vendor,Product,Serial
+Sample USB,1234,ABCD,SYNTHETIC
+Sample USB duplicate,1234,ABCD,SYNTHETIC
+Invalid vendor,INVALID,ABCD,INVALID-01

@@ -21,7 +21,7 @@ using DeviceControl.Formats.MacOS;
 using DeviceControl.Hunting;
 using DeviceControl.Projects;
 
-internal sealed class FixtureApp : Application
+internal sealed partial class FixtureApp : Application
 {
     private const string FirstId = "11111111-1111-4111-8111-111111111111";
     private const string SecondId = "22222222-2222-4222-8222-222222222222";
@@ -94,12 +94,14 @@ internal sealed class FixtureApp : Application
                         break;
                     case "--project-create":
                         await ExerciseProjectCreate(desktop, window, pickers, root);
+                        await ExerciseSaveCopy(window, pickers, root);
                         break;
                     case "--project-close":
                         await ExerciseClose(desktop, window, root, closeWindow: false);
                         break;
                     case "--window-close":
                         await ExerciseClose(desktop, window, root, closeWindow: true);
+                        await ExerciseHuntingCsvWindowClose(desktop, root);
                         break;
                     case "--group-editor":
                         await ExerciseGroupEditor(desktop, window, root, group: true);
@@ -118,9 +120,11 @@ internal sealed class FixtureApp : Application
                         await ExercisePolicySelection(desktop, window, pickers, root);
                         await ExerciseProjectOpen(desktop, window, pickers, root);
                         await ExerciseProjectCreate(desktop, window, pickers, root);
+                        await ExerciseSaveCopy(window, pickers, root);
                         await ExerciseOfflineDenyDrafts(root, desktop, window);
                         await ExerciseClose(desktop, window, root, closeWindow: false);
                         await ExerciseClose(desktop, window, root, closeWindow: true);
+                        await ExerciseHuntingCsvWindowClose(desktop, root);
                         await ExerciseGroupEditor(desktop, window, root, group: true);
                         await ExerciseGroupEditor(desktop, window, root, group: false);
                         break;
@@ -168,7 +172,12 @@ internal sealed class FixtureApp : Application
             var draft = review.Confirm(true);
 
             if (canSave)
-                policies.SaveDraft(draft, Platform.Windows);
+            {
+                Require(policies.SaveDraft(draft, Platform.Windows), "The first draft was not added.");
+                var afterFirst = session.Current;
+                Require(!policies.SaveDraft(draft, Platform.Windows) && ReferenceEquals(afterFirst, session.Current),
+                    "The same draft reported an addition or changed the project.");
+            }
             else
             {
                 var rejected = false;
@@ -188,6 +197,48 @@ internal sealed class FixtureApp : Application
 
         session.Save();
         Require(new ProjectStore(path).Load().Project.DenyDrafts.Length == 2, "The two confirmed Write drafts did not persist.");
+        session.Open(path);
+        LocalDenyDraft Review(DraftTarget selectedTarget, HuntingRow selected)
+        {
+            var rows = result.Rows.Select(row => row == deny ? selected : row).ToArray();
+            var rerun = result with { Source = selected.Source, Rows = Array.AsReadOnly(rows) };
+            return DenyDraftPreview.Create(rerun, selected.RowNumber, selectedTarget.Target,
+                selectedTarget.Rules.Single(), DeniedOperation.Write).Confirm(true);
+        }
+
+        var originalTarget = policies.Targets(Platform.Windows).First();
+        var repeated = deny with { Source = deny.Source with { RequestId = "new-request" }, RowNumber = 4 };
+        Require(!policies.SaveDraft(Review(originalTarget, repeated), Platform.Windows) && !session.IsDirty,
+            "A reordered event on a fresh request duplicated the saved review.");
+        var originalPolicy = session.RequireProject().Policies[0];
+        var group = OfflinePolicies.Read(originalPolicy).Search(null).First(item => item.Kind == PolicyItemKind.Group);
+        policies.Edit(originalPolicy, group, new("Changed group", null, null));
+        try
+        {
+            policies.SaveDraft(Review(originalTarget, deny), Platform.Windows);
+            throw new InvalidOperationException("A review for an earlier policy revision was accepted.");
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains("draft target changed")) { }
+
+        var changedTarget = policies.Targets(Platform.Windows).First();
+        Require(policies.SaveDraft(Review(changedTarget, deny), Platform.Windows),
+            "Reviewing the revised policy was treated as a duplicate.");
+        var project = session.RequireProject();
+        session.Update(project with { DenyDrafts = project.DenyDrafts.Add(project.DenyDrafts[0] with { Provenance = null }) });
+
+        var otherTarget = policies.Targets(Platform.Windows)[1];
+        var raw = JsonNode.Parse(deny.Raw.GetRawText())!;
+        raw["reportId"] = 42;
+        var otherEvent = deny with { Raw = System.Text.Json.JsonSerializer.SerializeToElement(raw) };
+        var query = deny.Source.Query with { Query = deny.Source.Query.Query + "\n// fixture-private-query" };
+        var otherQuery = deny with { Source = deny.Source with { Query = query } };
+        Require(policies.SaveDraft(Review(otherTarget, otherEvent), Platform.Windows) &&
+            policies.SaveDraft(Review(otherTarget, otherQuery), Platform.Windows),
+            "A distinct event or query at the same row was lost.");
+        session.Save();
+        var savedText = File.ReadAllText(path);
+        Require(!savedText.Contains("fixture-private-query") && !savedText.Contains("synthetic-endpoint-1"),
+            "The saved draft included raw query or event data.");
         var reopened = new MainWindow(pickOpenPath: () => Task.FromResult<string?>(path));
         reopened.Show(owner);
         try
@@ -205,7 +256,10 @@ internal sealed class FixtureApp : Application
             var draftsDialog = dialog ?? throw new InvalidOperationException("The reviewed drafts dialog did not open.");
             var list = draftsDialog.GetVisualDescendants().OfType<ListBox>()
                 .Single(control => AutomationProperties.GetName(control) == "Reviewed local drafts");
-            Require(list.ItemCount == 1 &&
+            Require(list.ItemCount == 3 &&
+                list.Items[0]?.ToString()?.Contains("Stale review") == true &&
+                list.Items[1]?.ToString()?.Contains("Reviewed against current policy") == true &&
+                list.Items[2]?.ToString()?.Contains("Policy revision unavailable") == true &&
                 list.ItemTemplate?.Build(list.Items[0]) is TextBlock { TextWrapping: Avalonia.Media.TextWrapping.Wrap } text &&
                 text.Text?.Contains("rows without comparable identifiers") == true,
                 "The reopened policy draft did not expose its full wrapped details.");
@@ -766,6 +820,7 @@ internal sealed class FixtureApp : Application
         }
         Console.WriteLine("UI_FIXTURE_OK LegacyReferenceSeparators");
         await ExerciseHuntingSource(window, At("non-executable-pwsh.txt"));
+        await ExerciseLiveHuntingClient(window);
         await ExerciseHuntingQueryContext(window);
 
         window.SelectView(1);
@@ -1202,6 +1257,15 @@ internal sealed class FixtureApp : Application
         secondRule.Element("Entry")!.SetAttributeValue("Id", "{66666666-6666-4666-8666-666666666666}");
         invalidRules.Add(secondRule);
         var invalid = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Invalid policy", groups, invalidRules.ToString());
+        var unreadable = valid with { Id = Guid.NewGuid(), Name = "Unreadable", Primary = "<Groups>" };
+        var duplicate = valid with { Id = Guid.Parse(FirstId), Name = "Groups.xml" };
+        var sibling = duplicate with { Id = Guid.Parse("11111111-1111-4111-8111-111111111112") };
+        var initial = setup.RequireProject();
+        setup.Update(initial with
+        {
+            Policies = initial.Policies.Add(unreadable).Add(duplicate).Add(sibling),
+            DenyDrafts = [new(unreadable.Id, "rule", "Reviewed", "Write", "SerialNumber", "123", null, "Fixture", 1, 0, 0)]
+        });
         setup.Save();
 
         pickers.OpenPath = path;
@@ -1220,8 +1284,18 @@ internal sealed class FixtureApp : Application
         var diagnostics = view.GetVisualDescendants().OfType<TextBox>()
             .Single(box => AutomationProperties.GetName(box) == "Policy diagnostics");
 
+        var targets = new OfflinePolicies(window.Session).Targets(Platform.Windows);
+        var labels = chooser.Items.Cast<object>().Select(item => item.ToString()).ToArray();
+        Require(targets.Select(target => target.Target.PolicyId).SequenceEqual(
+                new[] { valid.Id.ToString(), duplicate.Id.ToString(), sibling.Id.ToString() }) &&
+            labels.Distinct().Count() == labels.Length && labels.TakeLast(2).SequenceEqual(targets.Skip(1).Select(target => target.Label)),
+            "An unreadable policy blocked valid targets or same-name policy labels were ambiguous across views.");
+        var remove = view.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Remove invalid policy"));
+        SelectPolicy(unreadable);
+        Require(remove.IsVisible && !remove.IsEnabled && Status(window, "Reviewed drafts prevent removal"),
+            "An unreadable policy with a linked draft offered removal or hid the reason.");
         SelectPolicy(valid);
-        Require(!edit.IsEnabled && !reason.IsVisible && !diagnostics.IsVisible, "The empty selection was not reset.");
+        Require(!remove.IsVisible && !edit.IsEnabled && !reason.IsVisible && !diagnostics.IsVisible, "The empty selection was not reset.");
         SelectItem("Group · First · ");
         Require(!edit.IsEnabled && reason.IsVisible && AutomationProperties.GetHelpText(edit) == readOnlyReason,
             "The attributed group name did not expose a read-only reason.");
@@ -1259,6 +1333,23 @@ internal sealed class FixtureApp : Application
         Require(diagnostics.IsVisible && diagnostics.Focus() && diagnosticPeer is IValueProvider { IsReadOnly: true, Value: { } accessibleDiagnostics } &&
             accessibleDiagnostics.Split(Environment.NewLine).SequenceEqual(expected.Select(issue => $"{issue.Location} · {issue.Message}")),
             "Policy diagnostics were unavailable to keyboard or automation, reordered, truncated, or missing locations.");
+        var beforeRemoval = window.Session.RequireProject();
+        foreach (var action in new[] { "Cancel", "Remove from project" })
+        {
+            Click(window, "Remove invalid policy");
+            await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Remove invalid policy?"));
+            var confirmation = desktop.Windows.Single(candidate => candidate.Title == "Remove invalid policy?");
+            Require(Status(confirmation, invalid.Id.ToString()), "Removal did not identify the selected policy.");
+            Click(confirmation, action);
+            await WaitFor(() => !confirmation.IsVisible);
+            if (action == "Cancel")
+                Require(window.Session.RequireProject() == beforeRemoval, "Canceling removal changed the project.");
+        }
+        await WaitFor(() => Status(window, "Policy removed from the project."));
+        var afterRemoval = window.Session.RequireProject();
+        Require(afterRemoval.Policies.SequenceEqual(beforeRemoval.Policies.Remove(invalid)) &&
+            afterRemoval.DenyDrafts.SequenceEqual(beforeRemoval.DenyDrafts),
+            "Removal changed another policy or draft.");
         SelectPolicy(valid);
         Require(!diagnostics.IsVisible && string.IsNullOrEmpty(diagnostics.Text) && !reason.IsVisible,
             "Changing policy did not clear previous diagnostics or the read-only reason.");
@@ -2499,7 +2590,7 @@ internal sealed class FixtureApp : Application
             SaveDraftAsync = (_, _) =>
             {
                 saves++;
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             },
             PreviewCandidatesAsync = (_, _) => Task.FromResult(new CandidatePreviewResult(ImportStatus.Ready, []))
         };

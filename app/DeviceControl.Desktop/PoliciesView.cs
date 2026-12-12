@@ -34,6 +34,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Button edit;
     private readonly Button export;
     private readonly Button drafts;
+    private readonly Button remove;
     private readonly Button intune;
     private readonly Func<Task<Stream?>> openIntuneFixture;
     private readonly Func<string, Task<string?>>? pickPolicyPath;
@@ -41,7 +42,8 @@ internal sealed class PoliciesView : UserControl
     private PolicyEditorService? editor;
     private PolicyDetail? selectedDetail;
 
-    private ProjectPolicy? Policy => (policies.SelectedItem as PolicyChoice)?.Policy;
+    private OfflinePolicies.PolicyChoice? Choice => policies.SelectedItem as OfflinePolicies.PolicyChoice;
+    private ProjectPolicy? Policy => Choice?.Policy;
     private PolicyItem? Item => (items.SelectedItem as ItemChoice)?.Item;
 
     internal PoliciesView(MainWindow owner, ProjectSession session, OfflinePolicies workflows, PolicyExport policyExport,
@@ -58,10 +60,11 @@ internal sealed class PoliciesView : UserControl
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
         export = Ui.Button("Export files", () => owner.Run(Export));
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
+        remove = Ui.Button("Remove invalid policy", () => owner.Run(RemoveInvalid));
         var layout = new Grid { RowDefinitions = new("Auto,Auto,Auto,Auto,*"), RowSpacing = 10 };
         layout.Place(Ui.Actions(Ui.Stack(Ui.Text("Project policy"), policies),
             Ui.Stack(Ui.Text("Import format"), formats)), 0);
-        layout.Place(Ui.Actions(import, edit, export, drafts, intune), 1);
+        layout.Place(Ui.Actions(import, edit, export, drafts, intune, remove), 1);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
         formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
@@ -103,8 +106,7 @@ internal sealed class PoliciesView : UserControl
     internal void Refresh(Guid? selected = null)
     {
         selected ??= Policy?.Id;
-        var choices = session.Current?.Policies.Where(policy => policy.Platform == owner.ActivePlatform)
-            .Select(policy => new PolicyChoice(policy)).ToArray() ?? [];
+        var choices = workflows.Choices(owner.ActivePlatform);
         policies.ItemsSource = choices;
         policies.SelectedItem = choices.FirstOrDefault(choice => choice.Policy.Id == selected) ?? choices.FirstOrDefault();
         PolicyFileFormat[] supported = owner.ActivePlatform switch
@@ -144,6 +146,10 @@ internal sealed class PoliciesView : UserControl
         }
         catch (Exception error) { diagnosticStatus.Text = Ui.Error(error); }
         ShowItems();
+        if (remove.IsVisible)
+            diagnosticStatus.Text += drafts.IsEnabled
+                ? " · Import corrected files as a new policy. Reviewed drafts prevent removal of this copy."
+                : " · Import corrected files as a new policy, then remove this copy.";
     }
 
     private void ShowItems()
@@ -161,6 +167,8 @@ internal sealed class PoliciesView : UserControl
         edit.IsEnabled = selectedDetail?.CanEdit == true;
         export.IsEnabled = editor?.Report.CanExport == true;
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
+        remove.IsVisible = Policy is not null && editor?.Report.CanExport != true;
+        remove.IsEnabled = remove.IsVisible && !drafts.IsEnabled;
         intune.IsEnabled = !previewInProgress && owner.ActivePlatform is not null;
     }
 
@@ -300,6 +308,25 @@ internal sealed class PoliciesView : UserControl
         return (files[0].Name, await reader.ReadToEndAsync());
     }
 
+    private async Task RemoveInvalid()
+    {
+        if (!remove.IsEnabled || Choice is not { } choice)
+            return;
+        var project = session.RequireProject();
+        if (!await Ui.Confirm(owner, "Remove invalid policy?",
+            $"Remove {choice.Label} ({choice.Policy.Id}) from this project? Any edits to this copy will be lost. Source files will remain unchanged.",
+            "Remove from project"))
+            return;
+        if (!ReferenceEquals(session.Current, project) || Choice != choice || !remove.IsEnabled)
+        {
+            owner.Report("Project or policy changed. Review the selection again.");
+            return;
+        }
+        session.Update(project with { Policies = project.Policies.Remove(choice.Policy) });
+        owner.RefreshContext();
+        owner.Report("Policy removed from the project. Save the project to keep this change.");
+    }
+
     private async Task Edit()
     {
         if (Policy is not { } policy || selectedDetail is not { CanEdit: true } detail)
@@ -379,12 +406,20 @@ internal sealed class PoliciesView : UserControl
 
     private async Task ViewDrafts()
     {
-        if (Policy is not { } policy)
+        if (Choice is not { } choice)
             return;
+        var current = OfflinePolicies.PolicyDigest(choice.Policy);
+        string ReviewStatus(ProjectDenyDraft draft) => draft.Provenance switch
+        {
+            null => "Policy revision unavailable (legacy draft)",
+            var proof when proof.PolicySha256 == current => "Reviewed against current policy",
+            _ => "Stale review — policy changed"
+        };
+
         var list = new ListBox
         {
-            ItemsSource = session.RequireProject().DenyDrafts.Where(draft => draft.PolicyId == policy.Id)
-                .Select(draft => $"{draft.ObservedPolicyName} · {draft.RuleId} · {draft.Operation} · " +
+            ItemsSource = session.RequireProject().DenyDrafts.Where(draft => draft.PolicyId == choice.Policy.Id)
+                .Select(draft => $"{ReviewStatus(draft)} · {draft.ObservedPolicyName} · {draft.RuleId} · {draft.Operation} · " +
                     $"{draft.IdentifierKind}: {draft.Identifier} {draft.Product} · " +
                     $"{draft.Source}, row {draft.RowNumber} · {draft.OtherMatches} other matches, " +
                     $"{draft.MissingIdentifiers} rows without comparable identifiers").ToArray(),
@@ -399,18 +434,13 @@ internal sealed class PoliciesView : UserControl
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = layout
         };
-        layout.Place(Ui.Text(policy.Name, 18, true), 0);
+        layout.Place(Ui.Text(choice.Label, 18, true), 0);
         layout.Place(list, 1);
         var close = Ui.Button("Close", () => dialog.Close());
         close.IsCancel = true;
         layout.Place(close, 2);
         dialog.Opened += (_, _) => close.Focus();
         await dialog.ShowDialog(owner);
-    }
-
-    private sealed record PolicyChoice(ProjectPolicy Policy)
-    {
-        public override string ToString() => Policy.Name;
     }
 
     private sealed record ItemChoice(PolicyItem Item)

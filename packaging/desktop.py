@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -22,13 +23,16 @@ PLATFORMS = {
 }
 PRODUCT_CHECKS = ("Groups", "Policies", "Hunting", "CSV", "ProjectReopen")
 PROJECT_DIR_ENV = "DEVICECONTROL_SMOKE_PROJECT_DIR"
+DEFAULT_MACOS_VERSION = "1.0.0"
+DEFAULT_MACOS_BUILD = "1"
 
 
 def run(*args, cwd=ROOT, stdout=None):
     return subprocess.run(args, cwd=cwd, check=True, stdout=stdout)
 
 
-def archive_payload(publish, temp, output, app, rid):
+def archive_payload(publish, temp, output, app, rid, *,
+                    macos_version=DEFAULT_MACOS_VERSION, macos_build=DEFAULT_MACOS_BUILD):
     executable = app + (".exe" if rid == "win-x64" else "")
     if not (publish / executable).is_file():
         raise RuntimeError(f"Publish output is missing the apphost {executable}")
@@ -45,8 +49,8 @@ def archive_payload(publish, temp, output, app, rid):
                 "CFBundleIdentifier": identifier,
                 "CFBundleName": app,
                 "CFBundlePackageType": "APPL",
-                "CFBundleShortVersionString": "1.0.0",
-                "CFBundleVersion": "1",
+                "CFBundleShortVersionString": macos_version,
+                "CFBundleVersion": macos_build,
                 "NSHighResolutionCapable": True,
             }, stream)
         archive = output / f"{app}-{rid}.zip"
@@ -72,13 +76,16 @@ def check_smoke(executable, directory, project_dir, product):
         profile.mkdir(parents=True)
         env[key] = str(profile)
 
-    result = subprocess.run(
-        [str(executable), "--smoke"], cwd=directory, env=env, timeout=90,
-        capture_output=True, encoding="utf-8", errors="replace",
-    )
-    for stream, output in (("stdout", result.stdout), ("stderr", result.stderr)):
-        for line in output.splitlines():
-            print(f"smoke {stream} | {line}")
+    try:
+        result = subprocess.run(
+            [str(executable), "--smoke"], cwd=directory, env=env, timeout=90,
+            capture_output=True, encoding="utf-8", errors="replace",
+        )
+    except subprocess.TimeoutExpired as error:
+        print(f"Smoke timed out after {error.timeout} seconds ({directory.name}).", flush=True)
+        log_smoke_output(error.stdout, error.stderr)
+        raise
+    log_smoke_output(result.stdout, result.stderr)
     result.check_returncode()
 
     if product:
@@ -92,6 +99,15 @@ def check_smoke(executable, directory, project_dir, product):
     if result.stdout.splitlines().count("SMOKE PASS FixtureWindow") != 1:
         raise RuntimeError("Fixture window did not pass")
     return ["FixtureWindow"]
+
+
+def log_smoke_output(stdout, stderr):
+    for stream, output in (("stdout", stdout), ("stderr", stderr)):
+        # TimeoutExpired can carry bytes even when the child was opened in text mode.
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        for line in (output or "").splitlines():
+            print(f"smoke {stream} | {line}", flush=True)
 
 
 def extract(archive, digest, destination, rid, entry, *, stdout=None):
@@ -195,13 +211,29 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rid", choices=PLATFORMS)
     parser.add_argument("output", type=Path)
     parser.add_argument("--kind", required=True, choices=("fixture", "product"))
     parser.add_argument("--source-sha", required=True)
-    args = parser.parse_args()
+    parser.add_argument("--macos-version", metavar="X.Y.Z", help="CFBundleShortVersionString")
+    parser.add_argument("--macos-build", metavar="N", help="Positive integer CFBundleVersion")
+    args = parser.parse_args(argv)
+    if args.macos_version is not None or args.macos_build is not None:
+        if args.rid != "osx-arm64":
+            parser.error("--macos-version and --macos-build require osx-arm64")
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.macos_version or ""):
+            parser.error("Specify --macos-version as three numbers separated by dots")
+        if not re.fullmatch(r"[1-9][0-9]*", args.macos_build or ""):
+            parser.error("Specify --macos-build as a positive integer without leading zeros")
+    else:
+        args.macos_version, args.macos_build = DEFAULT_MACOS_VERSION, DEFAULT_MACOS_BUILD
+    return args
+
+
+def main():
+    args = parse_args()
     target_os, target_arches = PLATFORMS[args.rid]
     if sys.platform != target_os or platform.machine().lower() not in target_arches:
         parser.error("Smoke requires the target OS and architecture")
@@ -242,7 +274,8 @@ def main():
         if differences:
             raise RuntimeError(f"Independent publishes differ: {', '.join(differences)}")
         archive, entry, installed_files = archive_payload(
-            publish, publish.parent, output, project.stem, args.rid
+            publish, publish.parent, output, project.stem, args.rid,
+            macos_version=args.macos_version, macos_build=args.macos_build,
         )
         digest = sha256(archive)
         lifecycle = verify_lifecycle(
