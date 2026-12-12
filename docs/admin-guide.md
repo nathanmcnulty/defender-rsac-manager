@@ -91,7 +91,7 @@ and local macOS import controls after the candidate build.
 **Current source only.** Commit `7fe294c` added the Hunting source selector
 and live query controls after the candidate build. The candidate runs the
 bundled synthetic presets directly. In current source, Hunting opens with
-**Embedded fixtures (offline)** selected. Use **Discovery preset** or
+**Offline sample data** selected. Use **Discovery preset** or
 **Policy impact preset** to work with synthetic data.
 
 1. In **Hunting**, select **Live Microsoft Graph (read-only)**.
