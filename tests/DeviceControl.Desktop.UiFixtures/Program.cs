@@ -94,6 +94,7 @@ internal sealed partial class FixtureApp : Application
                 {
                     case "--policy-selection":
                         await ExercisePolicySelection(desktop, window, pickers, root);
+                        await ExerciseInventoryPolicyGroup(desktop, window, pickers, root);
                         break;
                     case "--first-run":
                         await ExerciseFirstRun(desktop, window, pickers, root);
@@ -127,6 +128,7 @@ internal sealed partial class FixtureApp : Application
                         await ExerciseGroupsCsvRoundTrip(desktop, window, pickers, root);
                         await ExercisePolicyImport(window, pickers, root);
                         await ExercisePolicySelection(desktop, window, pickers, root);
+                        await ExerciseInventoryPolicyGroup(desktop, window, pickers, root);
                         await ExerciseProjectOpen(desktop, window, pickers, root);
                         await ExerciseProjectCreate(desktop, window, pickers, root);
                         await ExerciseSaveCopy(window, pickers, root);
@@ -1310,6 +1312,80 @@ internal sealed partial class FixtureApp : Application
         void RequireUnchanged(Project expected, string path) =>
             Require(ReferenceEquals(expected, window.Session.Current) && !window.Session.IsDirty &&
                 originalBytes.SequenceEqual(File.ReadAllBytes(path)), "A discarded import changed the project.");
+    }
+
+    private static async Task ExerciseInventoryPolicyGroup(IClassicDesktopStyleApplicationLifetime desktop,
+        MainWindow window, ScriptedPicker pickers, string root)
+    {
+        var path = Path.Combine(root, "inventory-policy-group.dcproject");
+        var setup = new ProjectSession();
+        setup.Create(path, "Inventory policy group");
+        var workflows = new OfflinePolicies(setup);
+        var policy = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Inventory policy",
+            WindowsGroups, WindowsRules);
+        var project = setup.RequireProject();
+        setup.Update(project with
+        {
+            Inventory =
+            [
+                new(Guid.NewGuid(), "A missing serial", "1234", "5678"),
+                new(Guid.NewGuid(), "B pattern serial", "1234", "5678", "SERIAL*"),
+                new(Guid.NewGuid(), "C literal serial", "12ab", "56cd", "Serial-01")
+            ]
+        });
+        setup.Save();
+        pickers.OpenPath = path;
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, $"Opened {Path.GetFileName(path)}"));
+        window.SelectPlatform(Platform.Windows);
+        window.SelectView(1);
+        var before = window.Session.RequireProject();
+
+        var dialog = await OpenGroupDialog();
+        var chooser = dialog.GetVisualDescendants().OfType<ComboBox>().Single();
+        var create = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Create group"));
+        Require(chooser.SelectedIndex == -1 && !create.IsEnabled, "A device was selected by default.");
+        chooser.SelectedIndex = 0;
+        Require(!create.IsEnabled, "A missing serial could create a broader match.");
+        chooser.SelectedIndex = 1;
+        Require(!create.IsEnabled, "A wildcard serial could create a broader match.");
+        chooser.SelectedIndex = 2;
+        Require(create.IsEnabled && Status(dialog, "All conditions must match") &&
+            Status(dialog, "12AB_56CD") && Status(dialog, "Serial-01"), "Match preview is incomplete.");
+        Click(dialog, "Cancel");
+        Require(ReferenceEquals(before, window.Session.Current), "Cancelling changed the project.");
+
+        dialog = await OpenGroupDialog();
+        dialog.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 2;
+        dialog.GetVisualDescendants().OfType<TextBox>()
+            .Single(input => AutomationProperties.GetName(input) == "Policy group name").Text = "Review & test";
+        Click(dialog, "Create group");
+        await WaitFor(() => Status(window, "Policy group created"));
+        var after = window.Session.RequireProject();
+        var edited = after.Policies.Single();
+        var groups = XElement.Parse(edited.Primary).Elements("Group").ToArray();
+        var appended = groups.Last();
+        var descriptors = appended.Element("DescriptorIdList")!;
+        Require(groups.Length == 3 && XNode.DeepEquals(XElement.Parse(WindowsGroups),
+                new XElement("Groups", groups.Take(2))) &&
+            appended.Element("Name")?.Value == "Review & test" && appended.Element("MatchType")?.Value == "MatchAll" &&
+            descriptors.Elements().Count() == 3 && descriptors.Element("PrimaryId")?.Value == "RemovableMediaDevices" &&
+            descriptors.Element("VID_PID")?.Value == "12AB_56CD" && descriptors.Element("SerialNumberId")?.Value == "Serial-01",
+            "The new policy group differs from the confirmed match or changed an existing group.");
+        Require(edited.Secondary == policy.Secondary && after.Inventory == before.Inventory &&
+            OfflinePolicies.Read(edited).Report.CanExport, "Group creation changed rule bytes, inventory, or export validity.");
+        window.Session.Save();
+        var reopened = new ProjectSession();
+        reopened.Open(path);
+        Require(reopened.RequireProject().Policies.Single() == edited, "The group did not persist on reopen.");
+        Console.WriteLine("DESKTOP_UI_OK Windows inventory policy group preview, cancellation, creation, save and reopen.");
+
+        async Task<Window> OpenGroupDialog()
+        {
+            Click(window, "Create group from inventory");
+            await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Create group from inventory"));
+            return desktop.Windows.Single(candidate => candidate.Title == "Create group from inventory");
+        }
     }
 
     private static async Task ExercisePolicySelection(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,

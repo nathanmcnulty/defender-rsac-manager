@@ -206,6 +206,25 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         Refresh(Report.Format!.Value);
     }
 
+    public string AddWindowsInventoryGroup(string name, WindowsInventoryMatch match)
+    {
+        if (windows is null || !Report.CanExport)
+            throw new InvalidOperationException("Select a Windows policy that passes offline checks.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(match);
+        XmlConvert.VerifyXmlChars(name);
+        var id = Guid.NewGuid().ToString("B");
+        windows = windows.Edit((groups, _) => groups.Root!.Add(
+            new XElement("Group", new XAttribute("Id", id), new XElement("Name", name.Trim()),
+                new XElement("MatchType", "MatchAll"),
+                new XElement("DescriptorIdList",
+                    new XElement("PrimaryId", WindowsInventoryMatch.PrimaryId),
+                    new XElement("VID_PID", match.VendorProduct),
+                    new XElement("SerialNumberId", match.SerialNumber)))));
+        Refresh(PolicyFileFormat.WindowsXmlPair);
+        return id;
+    }
+
     public IReadOnlyList<PolicyFile> Export(PolicyFileFormat format, string? profileIdentifier = null,
         string? profileDisplayName = null)
     {

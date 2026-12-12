@@ -141,6 +141,20 @@ new pair using the [native lab procedure](release-gates.md#native-validation).
 See the [export rollback details](../app/DeviceControl.Desktop/README.md#native-ui-regression-harness)
 for how the app handles occupied destinations.
 
+## Create a Windows policy group from inventory
+
+In current-source builds, open a Windows policy that passes offline checks and
+choose **Create group from inventory**. Select one removable-media device and
+confirm the name and criteria. The resulting group requires all three conditions
+to match: removable media, the displayed USB vendor/product pair, and the
+displayed literal serial number. Devices without a usable serial cannot be
+selected for creation.
+
+Save the project to keep the group. If you want a rule to use it, edit that
+rule’s group references deliberately. Later inventory changes do not update the
+policy group. Use the [native lab procedure](release-gates.md#native-validation)
+to verify the device matches in Defender.
+
 ## Review and hand off a policy
 
 Available in current source after Preview 2.

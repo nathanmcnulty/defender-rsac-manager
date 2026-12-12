@@ -66,6 +66,17 @@ internal sealed class OfflinePolicies(ProjectSession session)
         session.Update(project with { Policies = project.Policies.Replace(policy, updated) });
     }
 
+    internal string AddInventoryGroup(ProjectPolicy policy, string name, WindowsInventoryMatch match)
+    {
+        var project = session.RequireProject();
+        var editor = Read(policy);
+        var id = editor.AddWindowsInventoryGroup(name, match);
+        var groups = editor.Export(PolicyFileFormat.WindowsXmlPair)[0];
+        var updated = policy with { Primary = groups.Text };
+        session.Update(project with { Policies = project.Policies.Replace(policy, updated) });
+        return id;
+    }
+
     internal IReadOnlyList<DraftTarget> Targets(Platform? platform)
     {
         if (platform != Platform.Windows || session.Current is not { } project)
