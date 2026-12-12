@@ -5,4 +5,4 @@ Cross-platform editor for Microsoft Defender Removable Storage Access Control po
 
 ## License
 
-Project code is released under [The Unlicense](LICENSE). Bundled Microsoft schemas retain their [original license](core/dotnet/DeviceControl.Formats/Schemas/Microsoft.LICENSE).
+Project code is released under [The Unlicense](LICENSE). Bundled Microsoft schemas retain their [original license](core/dotnet/DeviceControl.Formats/Schemas/Microsoft.LICENSE). The desktop app includes [Source Sans 3](https://github.com/adobe-fonts/source-sans/tree/3.052R) under the [SIL Open Font License](app/DeviceControl.Desktop/Assets/Fonts/SOURCE-SANS-LICENSE.txt).

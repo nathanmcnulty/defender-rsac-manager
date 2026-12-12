@@ -24,6 +24,7 @@ internal sealed class CsvWindow : Window
         Func<PeripheralGroup?> resolveDestination, bool practice = false)
     {
         Title = "Map and preview inventory CSV";
+        Classes.Add("workspace");
         Width = 800;
         Height = 640;
         MinWidth = 620;
@@ -59,7 +60,7 @@ internal sealed class CsvWindow : Window
         destinationLabel.MaxLines = 2;
         destinationLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         ToolTip.SetTip(destinationLabel, destinationLabel.Text);
-        var rows = new ListBox();
+        var rows = new ListBox { Classes = { "workspace-list" } };
         AutomationProperties.SetName(rows, "CSV preview rows");
         if (practice)
         {
@@ -91,6 +92,7 @@ internal sealed class CsvWindow : Window
                 Close(selectedCount);
             });
         });
+        apply.Classes.Add("workspace-primary");
         apply.IsEnabled = false;
         selectReady.Click += (_, _) => ChangeSelection(selectReadyRows: true);
         Action<int> selectionChanged = delta =>
@@ -216,6 +218,7 @@ internal sealed class CsvWindow : Window
         layout.Place(new ScrollViewer { Content = mappingControls, MaxHeight = 230 }, 1);
         layout.Place(rows, 2);
         var cancel = Ui.Button("Cancel", () => Close(0));
+        cancel.Classes.Add("workspace-quiet");
         cancel.IsCancel = true;
         selectionStatus.VerticalAlignment = VerticalAlignment.Center;
         layout.Place(Ui.Actions(apply, cancel, selectionStatus), 3);

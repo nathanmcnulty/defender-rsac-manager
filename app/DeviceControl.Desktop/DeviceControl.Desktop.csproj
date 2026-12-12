@@ -7,6 +7,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <AvaloniaResource Include="Assets/Fonts/*.ttf" />
+    <None Update="Assets/Fonts/SOURCE-SANS-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" TargetPath="SOURCE-SANS-LICENSE.txt" />
     <EmbeddedResource Include="../../docs/examples/preview-groups.xml;../../docs/examples/preview-rules.xml;../../docs/examples/preview-inventory.csv;../../docs/examples/preview-policy-macos.json" LogicalName="OfflineSamples.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>

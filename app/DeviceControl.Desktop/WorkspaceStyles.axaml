@@ -1,0 +1,134 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DeviceControl.Desktop.WorkspaceStyles">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="WorkspaceCanvas" Color="#F7F9FA" />
+          <SolidColorBrush x:Key="WorkspaceSurface" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="WorkspaceRule" Color="#D3DDE1" />
+          <SolidColorBrush x:Key="WorkspaceInk" Color="#172D38" />
+          <SolidColorBrush x:Key="WorkspaceMuted" Color="#4F6771" />
+          <SolidColorBrush x:Key="WorkspaceTint" Color="#E1F1EC" />
+          <SolidColorBrush x:Key="WorkspaceAccent" Color="#166B57" />
+          <SolidColorBrush x:Key="WorkspaceAccentHover" Color="#105643" />
+          <SolidColorBrush x:Key="WorkspaceAccentInk" Color="#FFFFFF" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="WorkspaceCanvas" Color="#16262E" />
+          <SolidColorBrush x:Key="WorkspaceSurface" Color="#1D3038" />
+          <SolidColorBrush x:Key="WorkspaceRule" Color="#3B545F" />
+          <SolidColorBrush x:Key="WorkspaceInk" Color="#ECF4F4" />
+          <SolidColorBrush x:Key="WorkspaceMuted" Color="#B1C6CB" />
+          <SolidColorBrush x:Key="WorkspaceTint" Color="#22423F" />
+          <SolidColorBrush x:Key="WorkspaceAccent" Color="#81DBC1" />
+          <SolidColorBrush x:Key="WorkspaceAccentHover" Color="#A4EAD6" />
+          <SolidColorBrush x:Key="WorkspaceAccentInk" Color="#102F27" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="avares://DeviceControl.Desktop/Assets/Fonts#Source Sans 3" />
+    <Setter Property="FontSize" Value="15" />
+  </Style>
+  <Style Selector="Window.workspace">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceCanvas}" />
+    <Setter Property="Foreground" Value="{DynamicResource WorkspaceInk}" />
+  </Style>
+  <Style Selector="TextBlock.workspace-muted">
+    <Setter Property="Foreground" Value="{DynamicResource WorkspaceMuted}" />
+  </Style>
+  <Style Selector="Border.workspace-rule">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceRule}" />
+  </Style>
+  <Style Selector="Border.workspace-header">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WorkspaceRule}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.workspace-status">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceTint}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="10,5" />
+  </Style>
+  <Style Selector="Grid.workspace-bar">
+    <Setter Property="Background" Value="#172E3B" />
+  </Style>
+  <Style Selector="ListBox.workspace-nav">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="ListBox.workspace-nav ListBoxItem">
+    <Setter Property="Foreground" Value="#C9D9DF" />
+    <Setter Property="Padding" Value="15,4" />
+    <Setter Property="MinHeight" Value="45" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BorderThickness" Value="0,0,0,2" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.workspace-nav ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#263F4B" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+  <Style Selector="ListBox.workspace-nav ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#263F4B" />
+    <Setter Property="BorderBrush" Value="#81DBC1" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+  <Style Selector="Window Button">
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="10,5" />
+  </Style>
+  <Style Selector="Button.workspace-quiet">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.workspace-secondary">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WorkspaceRule}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Button.workspace-primary">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceAccent}" />
+    <Setter Property="Foreground" Value="{DynamicResource WorkspaceAccentInk}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.workspace-primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceAccentHover}" />
+    <Setter Property="Foreground" Value="{DynamicResource WorkspaceAccentInk}" />
+  </Style>
+  <Style Selector="Window.workspace TextBox">
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Background" Value="{DynamicResource WorkspaceSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WorkspaceRule}" />
+  </Style>
+  <Style Selector="Window.workspace ComboBox">
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Background" Value="{DynamicResource WorkspaceSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WorkspaceRule}" />
+  </Style>
+  <Style Selector="ListBox.workspace-list">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="ListBox.workspace-list ListBoxItem">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Padding" Value="9,6" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="BorderThickness" Value="2,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.workspace-list ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WorkspaceTint}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WorkspaceAccent}" />
+    <Setter Property="Foreground" Value="{DynamicResource WorkspaceInk}" />
+  </Style>
+</Styles>

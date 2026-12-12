@@ -46,7 +46,11 @@ internal static class Program
 
 internal sealed class App : Application
 {
-    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        Styles.Add(new WorkspaceStyles());
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
