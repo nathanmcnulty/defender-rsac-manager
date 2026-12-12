@@ -65,6 +65,20 @@ class PreparePreviewTests(unittest.TestCase):
         self.assertEqual(list(self.output.iterdir()), [sentinel])
         self.assertEqual(sentinel.read_bytes(), b"existing evidence")
 
+    def test_failed_asset_move_removes_partial_draft(self):
+        rename = Path.rename
+
+        def fail_assets(source, target):
+            if target == self.output / "assets":
+                self.assertTrue((self.output / "release-notes.md").is_file())
+                raise OSError("Asset move failed")
+            return rename(source, target)
+
+        with patch.object(Path, "rename", autospec=True, side_effect=fail_assets):
+            self.assertIn("Asset move failed", self.run_invalid())
+        self.assertFalse(self.output.exists())
+        self.assertEqual(list(self.root.glob(".preview-staging-*")), [])
+
     def run_invalid(self):
         diagnostics = StringIO()
         with patch("sys.argv", self.argv), redirect_stderr(diagnostics):
