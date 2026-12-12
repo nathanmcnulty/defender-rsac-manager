@@ -1,0 +1,29 @@
+{
+  "groups": [
+    {
+      "$type": "device",
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Synthetic removable media",
+      "query": {
+        "$type": "all",
+        "clauses": [{ "$type": "primaryId", "value": "removable_media_devices" }]
+      }
+    }
+  ],
+  "rules": [
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "name": "Block media writes",
+      "includeGroups": ["11111111-1111-4111-8111-111111111111"],
+      "entries": [
+        {
+          "$type": "removableMedia",
+          "id": "33333333-3333-4333-8333-333333333333",
+          "enforcement": { "$type": "deny" },
+          "access": ["write"]
+        }
+      ]
+    }
+  ],
+  "settings": { "global": { "defaultEnforcement": "allow" } }
+}

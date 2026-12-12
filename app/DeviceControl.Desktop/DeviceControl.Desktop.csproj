@@ -7,6 +7,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../docs/examples/preview-groups.xml;../../docs/examples/preview-rules.xml;../../docs/examples/preview-inventory.csv;../../docs/examples/preview-policy-macos.json" LogicalName="OfflineSamples.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../DeviceControl.Desktop.FilePublication/DeviceControl.Desktop.FilePublication.csproj" />
     <InternalsVisibleTo Include="DeviceControl.Desktop.UiFixtures" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.9" />

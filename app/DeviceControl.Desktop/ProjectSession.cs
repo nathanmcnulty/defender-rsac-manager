@@ -22,7 +22,7 @@ internal sealed class ProjectSession
         Create(path, RequireProject());
     }
 
-    private void Create(string path, Project project)
+    internal void Create(string path, Project project)
     {
         var next = new ProjectStore(path);
         Install(next, next.Create(project));
