@@ -39,6 +39,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Button import;
     private readonly Button edit;
     private readonly Button export;
+    private readonly Button compare;
     private readonly Button drafts;
     private readonly Button remove;
     private readonly Button intune;
@@ -70,6 +71,7 @@ internal sealed class PoliciesView : UserControl
         intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
         export = Ui.Button("Export files", () => owner.Run(Export));
+        compare = Ui.Button("Compare", () => owner.Run(Compare));
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
         remove = Ui.Button("Remove invalid policy", () => owner.Run(RemoveInvalid));
         items.Classes.Add("workspace-list");
@@ -90,7 +92,7 @@ internal sealed class PoliciesView : UserControl
             return row;
         });
         export.Classes.Add("workspace-primary");
-        foreach (var button in new[] { label, import, edit, drafts, intune, remove })
+        foreach (var button in new[] { label, import, edit, compare, drafts, intune, remove })
             button.Classes.Add("workspace-quiet");
         payload.FontFamily = new FontFamily("monospace");
         payload.FontSize = 13;
@@ -102,7 +104,7 @@ internal sealed class PoliciesView : UserControl
         selectors.Place(label, 0, 1);
         selectors.Place(Ui.Stack(Ui.Text("Import format"), formats), 0, 2);
         layout.Place(selectors, 1);
-        layout.Place(Ui.Actions(export, import, drafts, intune, remove), 2);
+        layout.Place(Ui.Actions(export, compare, import, drafts, intune, remove), 2);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
         formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
@@ -245,6 +247,10 @@ internal sealed class PoliciesView : UserControl
         edit.IsEnabled = selectedDetail?.CanEdit == true;
         edit.IsVisible = selectedDetail is not null;
         export.IsEnabled = editor?.Report.CanExport == true;
+        compare.IsEnabled = export.IsEnabled && ComparisonBaselines().Length > 0;
+        ToolTip.SetTip(compare, compare.IsEnabled
+            ? "Compare this policy with another imported policy."
+            : "Import another policy in the same format to compare.");
         detailHint.IsVisible = selectedDetail is null && items.ItemCount > 0;
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
         remove.IsVisible = Policy is not null && editor?.Report.CanExport != true;
@@ -449,6 +455,20 @@ internal sealed class PoliciesView : UserControl
         owner.RefreshContext();
         owner.Report("Policy item updated in the local project.");
     }
+
+    private OfflinePolicies.PolicyChoice[] ComparisonBaselines()
+    {
+        if (Policy is not { } candidate)
+            return [];
+
+        return workflows.Choices(owner.ActivePlatform)
+            .Where(choice => choice.Policy.Id != candidate.Id && choice.Policy.Format == candidate.Format)
+            .ToArray();
+    }
+
+    private Task Compare() => Choice is { } candidate && editor is { Report.CanExport: true } candidateEditor
+        ? PolicyComparisonWindow.Show(owner, candidate, candidateEditor, ComparisonBaselines())
+        : Task.CompletedTask;
 
     private async Task Export()
     {

@@ -1340,6 +1340,24 @@ internal sealed partial class FixtureApp : Application
         Require(Status(window, $"Second · {SecondWindowsId}"),
             "The inspector did not refresh the named rule reference after editing.");
 
+        var candidateBeforeComparison = window.Session.RequireProject();
+        Click(window, "Compare");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Compare policies"));
+        var comparison = desktop.Windows.Single(candidate => candidate.Title == "Compare policies");
+        var baselines = comparison.GetVisualDescendants().OfType<ComboBox>().Single();
+        var comparisonText = comparison.GetVisualDescendants().OfType<TextBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Policy comparison");
+        Require(baselines.SelectedItem is null && comparisonText.Text?.Contains("Choose an imported policy", StringComparison.Ordinal) == true,
+            "The comparison inferred a baseline before the user made a selection.");
+        baselines.SelectedItem = baselines.Items.Cast<object>().Single(choice => choice.ToString() == labels[^2]);
+        Require(comparisonText.Text?.Contains("Modified · Rule · Synthetic Windows rule", StringComparison.Ordinal) == true &&
+            comparisonText.Text.Contains($"First · {FirstWindowsId}", StringComparison.Ordinal) &&
+            comparisonText.Text.Contains($"Second · {SecondWindowsId}", StringComparison.Ordinal),
+            "The comparison did not show the named group before and after the rule edit.");
+        Click(comparison, "Close");
+        await WaitFor(() => !comparison.IsVisible);
+        Require(window.Session.RequireProject() == candidateBeforeComparison, "Comparing policies modified the project.");
+
         SelectPolicy(invalid);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         var expected = OfflinePolicies.Read(invalid).Report.Diagnostics;
