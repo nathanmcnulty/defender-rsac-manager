@@ -44,6 +44,7 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
     private MacPolicy? mac;
     private MacMobileConfig? profile;
     private PolicyItem[] items = [];
+    private ILookup<Guid?, PolicyItem> groupsById = Array.Empty<PolicyItem>().ToLookup(item => (Guid?)null);
     public PolicyPlatform Platform { get; } = platform is PolicyPlatform.Windows or PolicyPlatform.MacOS
         ? platform : throw new ArgumentOutOfRangeException(nameof(platform));
 
@@ -87,17 +88,34 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
     public PolicyDetail Read(PolicyItem item)
     {
         RequireCurrent(item);
+        return windows is not null ? ReadWindows(WindowsItem(windows.Snapshot(), item), item) : ReadMac(mac!.Snapshot(), item);
+    }
+
+    internal PolicyDetail[] ReadItems()
+    {
         if (windows is not null)
         {
-            var node = WindowsItem(windows.Snapshot(), item);
-            var names = node.Elements("Name").ToArray();
-            return new(item, names.Length == 0 || names.Length == 1 && PlainText(names[0]),
-                ReadXmlRefs(node, item.Kind, "IncludedIdList"),
-                ReadXmlRefs(node, item.Kind, "ExcludedIdList"), node.ToString(),
-                PolicyInspection.Windows(node, item.Kind, GroupLabel));
+            var (groups, rules) = windows.Snapshot();
+            var nodes = groups.Root!.Elements("Group").Concat(rules.Root!.Elements("PolicyRule"));
+            return nodes.Zip(items, ReadWindows).ToArray();
         }
 
-        var json = JsonItems(mac!.Snapshot(), item.Kind)[item.Index];
+        var json = mac!.Snapshot();
+        return items.Select(item => ReadMac(json, item)).ToArray();
+    }
+
+    private PolicyDetail ReadWindows(XElement node, PolicyItem item)
+    {
+        var names = node.Elements("Name").ToArray();
+        return new(item, names.Length == 0 || names.Length == 1 && PlainText(names[0]),
+            ReadXmlRefs(node, item.Kind, "IncludedIdList"),
+            ReadXmlRefs(node, item.Kind, "ExcludedIdList"), node.ToString(),
+            PolicyInspection.Windows(node, item.Kind, GroupLabel));
+    }
+
+    private PolicyDetail ReadMac(JsonObject snapshot, PolicyItem item)
+    {
+        var json = JsonItems(snapshot, item.Kind)[item.Index];
         var obj = json as JsonObject;
         return new(item, obj is not null && (!obj.ContainsKey("name") || JsonString(obj["name"]) is not null),
             ReadJsonRefs(obj, item.Kind, "includeGroups"), ReadJsonRefs(obj, item.Kind, "excludeGroups"),
@@ -108,8 +126,7 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
     {
         if (!Guid.TryParse(id, out var reference))
             return $"Invalid group ID · {id}";
-        var matches = items.Where(item => item.Kind == PolicyItemKind.Group &&
-            Guid.TryParse(item.Id, out var groupId) && groupId == reference).Take(2).ToArray();
+        var matches = groupsById[reference].Take(2).ToArray();
         return matches.Length switch
         {
             0 => $"Unresolved group · {id}",
@@ -211,6 +228,8 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
             items = JsonRows(json, PolicyItemKind.Group).Concat(JsonRows(json, PolicyItemKind.Rule)).ToArray();
         }
 
+        groupsById = items.Where(item => item.Kind == PolicyItemKind.Group)
+            .ToLookup(item => Guid.TryParse(item.Id, out var id) ? (Guid?)id : null);
         Report = new(Platform, format, items.Count(item => item.Kind == PolicyItemKind.Group),
             items.Count(item => item.Kind == PolicyItemKind.Rule), Array.AsReadOnly(diagnostics.ToArray()));
         ReportChanged?.Invoke(this, EventArgs.Empty);
