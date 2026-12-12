@@ -46,7 +46,9 @@ The selected Windows archive has verified timestamped Authenticode signatures.
 The native CSV picker, mapping, selective application, save, and reopen passed
 on the signed app. The project bytes stayed identical during reopen. Both native
 policy XML pickers returned the synthetic pair, and the edited group name was
-verified on disk. Signed Preview 2 replacement and removal preserved the
+verified on disk and in the handoff exported through the native folder picker.
+The exported files matched the SHA-256 manifest. Signed Preview 2
+replacement and removal preserved the
 external project and lock. Microsoft Defender's native XML parser accepted
 both synthetic Linux-handoff XML files and found no group dependency loop.
 The exact macOS archive also completed
@@ -55,8 +57,8 @@ Silicon. Apple's property-list parser accepted the synthetic created and
 edited profiles. The edited profile retained unrelated
 settings in the independent comparison.
 
-The Windows handoff-folder picker and interactive native macOS workflows remain open for this
-candidate, along with macOS Developer ID signing and notarization and
+Interactive native macOS workflows remain open for this candidate, along
+with macOS Developer ID signing and notarization and
 enforcement validation on disposable endpoints. These fixture, parser,
 and lifecycle results use synthetic offline inputs.
 
