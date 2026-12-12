@@ -162,13 +162,20 @@ Available in current source after Preview 2.
 1. Select a group or rule in **Policies** to review matching conditions,
    named group references, and configured operations. Scroll to **Source**
    for the XML or JSON and any additional conditions.
-2. Use **Edit selected item** to add or remove included and excluded groups
+2. Before editing, select a policy that passes offline checks and choose
+   **Create working copy**. Accept or edit the suggested label, then select
+   **Create copy**. The new policy is selected immediately. Its Windows XML
+   pair, macOS JSON, or macOS configuration profile starts with the same
+   contents as the original. Reviewed Hunting drafts stay with the original.
+   Select **Cancel** to leave the project as it was. Save the project to keep
+   the copy. This action is entirely local.
+3. Use **Edit selected item** to add or remove included and excluded groups
    by name. The advanced ID fields remain available for direct edits.
-3. To compare revisions, import a baseline of the same format and select the
-   candidate. Choose **Compare**, then select the baseline explicitly. Inspect
+4. With the working copy selected, choose **Compare** and select the original
+   as the baseline. You can also import a baseline in the same format. Inspect
    the differences before choosing **Export compared handoff**. For an export
    without a baseline, choose **Export handoff** from the Policies view.
-4. Choose a parent folder. The app creates a new handoff folder with the
+5. Choose a parent folder. The app creates a new handoff folder with the
    policy files, `Review.md`, and `manifest.json`. Follow the native
    validation steps in the report. If the app reports an incomplete handoff,
    start a fresh export.

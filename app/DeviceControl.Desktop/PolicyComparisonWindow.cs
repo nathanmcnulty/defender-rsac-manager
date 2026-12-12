@@ -42,7 +42,7 @@ internal static class PolicyComparisonWindow
         var export = Ui.Button("Export compared handoff", () => dialog.Close(selected));
         export.IsEnabled = false;
         layout.Place(Ui.Actions(export, close), 2);
-        report.Text = "Choose an imported policy as the baseline for this comparison.";
+        report.Text = "Choose a project policy as the baseline for this comparison.";
         choices.SelectionChanged += (_, _) =>
         {
             selected = null;

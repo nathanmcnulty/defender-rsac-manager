@@ -1,0 +1,137 @@
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.VisualTree;
+using DeviceControl.Desktop;
+using DeviceControl.Desktop.Policies;
+using DeviceControl.Formats.MacOS;
+using DeviceControl.Projects;
+
+internal sealed partial class FixtureApp
+{
+    private static async Task ExercisePolicyWorkingCopy(IClassicDesktopStyleApplicationLifetime desktop,
+        MainWindow window, ScriptedPicker pickers, string root)
+    {
+        var path = Path.Combine(root, "policy-working-copy.dcproject");
+        var setup = new ProjectSession();
+        setup.Create(path, "Policy working copies");
+        var workflows = new OfflinePolicies(setup);
+        var windows = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Windows original",
+            "<!-- Group source -->\r\n" + WindowsGroups, WindowsRules + "\r\n");
+        var invalid = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Invalid original",
+            WindowsGroups, WindowsRules.Replace("<AccessMask>18", "<AccessMask>0"));
+        var macJson = workflows.Import(Platform.MacOS, PolicyFileFormat.MacJson, "macOS JSON original",
+            MacJson + "\r\n", null);
+        var profile = MacMobileConfig.Create(MacPolicy.Import(MacJson), "example.synthetic.copy", "macOS profile");
+        var macProfile = workflows.Import(Platform.MacOS, PolicyFileFormat.MacMobileConfig, "macOS profile original",
+            profile.Export() + "\r\n", null);
+        var draft = new ProjectDenyDraft(windows.Id, "{33333333-3333-4333-8333-333333333333}", "Synthetic Windows rule",
+            "Write", "SerialNumber", "123", null, "Fixture", 1, 0, 0)
+        {
+            Provenance = new(OfflinePolicies.PolicyDigest(windows), new string('A', 64))
+        };
+        setup.Update(setup.RequireProject() with { DenyDrafts = [draft] });
+        setup.Save();
+        var originalFile = File.ReadAllBytes(path);
+
+        pickers.OpenPath = path;
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, $"Opened {Path.GetFileName(path)}"));
+        window.SelectPlatform(Platform.Windows);
+        window.SelectView(1);
+        var before = window.Session.RequireProject();
+        var view = window.ActiveView!;
+        var chooser = view.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Project policy");
+        var create = view.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, "Create working copy"));
+        SelectPolicy(invalid);
+        Require(!create.IsEnabled, "An invalid policy offered a working copy.");
+        SelectPolicy(windows);
+
+        var dialog = await OpenCopy();
+        LabelInput(dialog).Text = "Discard this label";
+        Click(dialog, "Cancel");
+        await WaitFor(() => !dialog.IsVisible);
+        Require(ReferenceEquals(window.Session.Current, before) && !window.Session.IsDirty &&
+            originalFile.SequenceEqual(File.ReadAllBytes(path)), "Cancelling a working copy changed the project.");
+
+        dialog = await OpenCopy();
+        SelectPolicy(invalid);
+        Click(dialog, "Create copy");
+        await WaitFor(() => Status(window, "project or selected policy changed"));
+        Require(ReferenceEquals(window.Session.Current, before), "A stale policy selection created a working copy.");
+        SelectPolicy(windows);
+
+        dialog = await OpenCopy();
+        window.Session.Open(path);
+        Click(dialog, "Create copy");
+        await WaitFor(() => !dialog.IsVisible && Status(window, "project or selected policy changed"));
+        Require(!window.Session.IsDirty && window.Session.RequireProject().Policies.SequenceEqual(before.Policies),
+            "Reopening the project allowed a stale working-copy dialog to write.");
+        window.RefreshContext();
+
+        var windowsCopy = await Copy(windows);
+        Click(window, "Compare");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Compare policies"));
+        var comparison = desktop.Windows.Single(candidate => candidate.Title == "Compare policies");
+        var baselines = comparison.GetVisualDescendants().OfType<ComboBox>().Single();
+        baselines.SelectedItem = baselines.Items.OfType<OfflinePolicies.PolicyChoice>().Single(choice => choice.Policy == windows);
+        Require(comparison.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text == "The exported policy files match."),
+            "The original was unavailable as a matching comparison baseline.");
+        Click(comparison, "Close");
+
+        var items = view.GetVisualDescendants().OfType<ListBox>().Single();
+        items.SelectedItem = items.Items.Cast<object>().First(item => item.ToString()!.StartsWith("Group · First · ", StringComparison.Ordinal));
+        Click(window, "Edit selected item");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Edit policy item"));
+        var edit = desktop.Windows.Single(candidate => candidate.Title == "Edit policy item");
+        LabelInput(edit).Text = "Edited working group";
+        Click(edit, "Apply");
+        await WaitFor(() => Status(window, "Policy item updated"));
+        var edited = window.Session.RequireProject().Policies.Single(policy => policy.Id == windowsCopy.Id);
+        Require(edited.Primary.Contains("Edited working group", StringComparison.Ordinal) &&
+            window.Session.RequireProject().Policies.Single(policy => policy.Id == windows.Id) == windows,
+            "Editing the working copy changed the original or failed to change the copy.");
+
+        window.SelectPlatform(Platform.MacOS);
+        await Copy(macJson);
+        await Copy(macProfile);
+        window.Session.Save();
+        var reopened = new ProjectStore(path).Load().Project;
+        var current = window.Session.RequireProject();
+        Require(reopened.Policies.SequenceEqual(current.Policies) && reopened.DenyDrafts.SequenceEqual([draft]),
+            "Working copies or the original review association did not survive reopening.");
+        Console.WriteLine("UI_FIXTURE_OK PolicyWorkingCopy Windows XML, macOS JSON and mobileconfig, selection, comparison, edits, cancellation and stale context");
+
+        void SelectPolicy(ProjectPolicy policy) =>
+            chooser.SelectedItem = chooser.Items.OfType<OfflinePolicies.PolicyChoice>().Single(choice => choice.Policy == policy);
+
+        async Task<Window> OpenCopy()
+        {
+            Click(window, "Create working copy");
+            await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Create policy working copy"));
+            return desktop.Windows.Single(candidate => candidate.Title == "Create policy working copy");
+        }
+
+        async Task<ProjectPolicy> Copy(ProjectPolicy source)
+        {
+            SelectPolicy(source);
+            var copyDialog = await OpenCopy();
+            var input = LabelInput(copyDialog);
+            Require(input.Text == $"{source.Name} (working copy)", "The suggested label did not identify the original.");
+            var name = $"Candidate for {source.Name}";
+            input.Text = name;
+            Click(copyDialog, "Create copy");
+            await WaitFor(() => chooser.SelectedItem is OfflinePolicies.PolicyChoice choice && choice.Policy.Name == name);
+            var copy = ((OfflinePolicies.PolicyChoice)chooser.SelectedItem!).Policy;
+            var project = window.Session.RequireProject();
+            Require(copy.Id != source.Id && copy == (source with { Id = copy.Id, Name = name }) &&
+                project.Policies.Single(policy => policy.Id == source.Id) == source &&
+                project.DenyDrafts.SequenceEqual([draft]), "Working copy changed a payload, format, original, or review association.");
+            return copy;
+        }
+
+        static TextBox LabelInput(Window dialog) => dialog.GetVisualDescendants().OfType<TextBox>().Single();
+    }
+}
