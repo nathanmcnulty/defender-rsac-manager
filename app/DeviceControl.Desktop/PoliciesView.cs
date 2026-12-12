@@ -28,7 +28,8 @@ internal sealed class PoliciesView : UserControl
     {
         IsReadOnly = true, IsVisible = false, AcceptsReturn = true, MaxHeight = 150, TextWrapping = TextWrapping.Wrap
     };
-    private readonly TextBlock editReason = Ui.Text(ReadOnlyReason);
+    private readonly TextBlock editReason = Ui.Caption(ReadOnlyReason);
+    private readonly TextBlock detailHint = Ui.Caption("Select a group or rule to inspect its contents.");
     private readonly SelectableTextBlock payload = new() { TextWrapping = TextWrapping.Wrap, Focusable = true };
     private readonly SelectableTextBlock policyId = new() { Focusable = true, FontSize = 13 };
     private readonly Button label;
@@ -66,6 +67,22 @@ internal sealed class PoliciesView : UserControl
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
         remove = Ui.Button("Remove invalid policy", () => owner.Run(RemoveInvalid));
         items.Classes.Add("workspace-list");
+        ScrollViewer.SetHorizontalScrollBarVisibility(items, ScrollBarVisibility.Disabled);
+        items.ItemTemplate = new FuncDataTemplate<ItemChoice>((choice, _) =>
+        {
+            if (choice is null)
+                return new TextBlock();
+            var item = choice.Item;
+            var row = new Grid { ColumnDefinitions = new("48,*"), ColumnSpacing = 6 };
+            row.Place(Ui.Caption(item.Kind.ToString()), 0);
+            var name = Ui.Text(string.IsNullOrEmpty(item.Name) ? "(unnamed)" : item.Name, 15, true);
+            name.TextWrapping = TextWrapping.NoWrap;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            row.Place(name, 0, 1);
+            AutomationProperties.SetName(row, item.DisplayName);
+            ToolTip.SetTip(row, item.DisplayName);
+            return row;
+        });
         export.Classes.Add("workspace-primary");
         foreach (var button in new[] { label, import, edit, drafts, intune, remove })
             button.Classes.Add("workspace-quiet");
@@ -99,7 +116,7 @@ internal sealed class PoliciesView : UserControl
         details.Place(items, 0);
         details.Place(new Border { Classes = { "workspace-rule" } }, 0, 1);
         var itemDetail = new Grid { RowDefinitions = new("Auto,*") };
-        itemDetail.Place(editReason, 0);
+        itemDetail.Place(Ui.Stack(detailHint, editReason), 0);
         itemDetail.Place(new ScrollViewer { Content = payload }, 1);
         details.Place(itemDetail, 0, 2);
         layout.Place(details, 5);
@@ -155,7 +172,8 @@ internal sealed class PoliciesView : UserControl
                 editor = OfflinePolicies.Read(policy);
                 var report = editor.Report;
                 if (report.Diagnostics.Count == 0)
-                    diagnosticStatus.Text = $"{report.Groups} groups · {report.Rules} rules · Valid";
+                    diagnosticStatus.Text = $"{report.Groups} {(report.Groups == 1 ? "group" : "groups")} · " +
+                        $"{report.Rules} {(report.Rules == 1 ? "rule" : "rules")} · Valid";
                 else
                 {
                     diagnosticStatus.Text = $"Policy diagnostics ({report.Diagnostics.Count})";
@@ -188,6 +206,7 @@ internal sealed class PoliciesView : UserControl
         import.IsEnabled = formats.IsEnabled && formats.SelectedItem is PolicyFileFormat;
         edit.IsEnabled = selectedDetail?.CanEdit == true;
         export.IsEnabled = editor?.Report.CanExport == true;
+        detailHint.IsVisible = selectedDetail is null && items.ItemCount > 0;
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
         remove.IsVisible = Policy is not null && editor?.Report.CanExport != true;
         remove.IsEnabled = remove.IsVisible && !drafts.IsEnabled;

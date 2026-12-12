@@ -534,7 +534,7 @@ public partial class HuntingEditor : UserControl
         SourceBox.IsEnabled = TenantBox.IsEnabled = PowerShellBox.IsEnabled = ready;
         DiscoveryButton.IsEnabled = ImpactButton.IsEnabled =
             QueryBox.IsEnabled = IntervalBox.IsEnabled = RunButton.IsEnabled = ready;
-        CancelButton.IsEnabled = !ready && operationCanCancel;
+        CancelButton.IsVisible = CancelButton.IsEnabled = !ready && operationCanCancel;
         ResultPanel.IsVisible = result is not null;
         FilterColumn.IsEnabled = FilterText.IsEnabled = RowsBox.IsEnabled = ready;
         CsvButton.IsEnabled = ready && result is not null && TopLevel.GetTopLevel(this)?.StorageProvider.CanSave == true;

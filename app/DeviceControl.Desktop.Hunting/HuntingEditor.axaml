@@ -19,7 +19,7 @@
           <Button x:Name="RunButton" Classes="workspace-primary" Content="Run query" />
           <Button x:Name="CancelButton" Classes="workspace-quiet" Content="Cancel" />
         </WrapPanel>
-        <Expander x:Name="QueryDetails" Header="Preset query" HorizontalAlignment="Stretch">
+        <Expander x:Name="QueryDetails" Header="Preset query" MaxWidth="760" HorizontalAlignment="Left">
           <StackPanel Spacing="8">
             <StackPanel x:Name="LiveInputs" IsVisible="False" Spacing="6">
               <TextBlock Text="Use a trusted PowerShell 7 executable with Microsoft.Graph.Authentication 2.37.0 or later."
