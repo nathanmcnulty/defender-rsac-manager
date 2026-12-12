@@ -1,0 +1,162 @@
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using DeviceControl.Formats.Windows;
+
+namespace DeviceControl.Desktop.Policies;
+
+public sealed record PolicyInspectionField(string Label, string Value);
+
+internal static class PolicyInspection
+{
+    private static readonly (uint Mask, string Label)[] WindowsOperations =
+    [
+        (1, "Device read"), (2, "Device write"), (4, "Device execute"),
+        (8, "File read"), (16, "File write"), (32, "File execute"), (64, "Print")
+    ];
+
+    public static IReadOnlyList<PolicyInspectionField> Windows(XElement node, PolicyItemKind kind,
+        Func<string, string> groupLabel)
+    {
+        var fields = new List<PolicyInspectionField>();
+        if (kind == PolicyItemKind.Group)
+        {
+            var match = node.Element("MatchType")?.Value ?? (string?)node.Attribute("MatchType");
+            fields.Add(new("Matching", match switch
+            {
+                "MatchAny" => "Any condition",
+                "MatchAll" => "All conditions",
+                "MatchExcludeAny" => "None of these conditions",
+                "MatchExcludeAll" => "Fewer than all conditions",
+                null or "" => "See source",
+                _ => $"Uninterpreted match type · {match}"
+            }));
+            foreach (var condition in node.Elements("DescriptorIdList").Elements())
+                fields.Add(WindowsCondition(condition, groupLabel));
+        }
+        else
+        {
+            AddReferences(fields, "Included groups", node.Elements("IncludedIdList").Elements("GroupId")
+                .Select(group => group.Value), groupLabel);
+            AddReferences(fields, "Excluded groups", node.Elements("ExcludedIdList").Elements("GroupId")
+                .Select(group => group.Value), groupLabel);
+            foreach (var entry in node.Elements("Entry"))
+            {
+                var action = WindowsPolicy.ReadEntryType(entry) switch
+                {
+                    "Allow" => "Allow", "Deny" => "Deny",
+                    "AuditAllowed" => "Audit allowed access", "AuditDenied" => "Audit denied access",
+                    string type => $"Uninterpreted action · {type}",
+                    _ => "Uninterpreted action"
+                };
+                var mask = WindowsPolicy.ReadAccessMask(entry);
+                var operations = mask is uint value ? DecodeWindowsOperations(value) : "Uninterpreted access mask";
+                fields.Add(new(action, operations));
+            }
+        }
+        return fields.AsReadOnly();
+    }
+
+    public static IReadOnlyList<PolicyInspectionField> Mac(JsonObject? node, PolicyItemKind kind,
+        Func<string, string> groupLabel)
+    {
+        var fields = new List<PolicyInspectionField>();
+        if (node is null)
+            return fields.AsReadOnly();
+
+        if (kind == PolicyItemKind.Group)
+        {
+            if (String(node["$type"]) is { } kindName)
+                fields.Add(new("Group type", kindName));
+            if (node["query"] is JsonObject query)
+            {
+                var type = String(query["$type"]);
+                fields.Add(new("Matching", type switch
+                {
+                    "all" => "All conditions", "any" => "Any condition",
+                    null or "" => "See source", _ => $"Uninterpreted match type · {type}"
+                }));
+                if (query["clauses"] is JsonArray clauses)
+                    foreach (var clause in clauses)
+                        fields.Add(new("Condition", MacCondition(clause)));
+            }
+        }
+        else
+        {
+            AddReferences(fields, "Included groups", Strings(node["includeGroups"]), groupLabel);
+            AddReferences(fields, "Excluded groups", Strings(node["excludeGroups"]), groupLabel);
+            if (node["entries"] is JsonArray entries)
+            {
+                foreach (var entry in entries.OfType<JsonObject>())
+                {
+                    var type = entry["enforcement"] is JsonObject enforcement ? String(enforcement["$type"]) : null;
+                    var action = type switch
+                    {
+                        "allow" => "Allow", "deny" => "Deny", "audit" => "Audit",
+                        null or "" => "Uninterpreted action", _ => $"Uninterpreted action · {type}"
+                    };
+                    var operations = string.Join(", ", Strings(entry["access"]));
+                    fields.Add(new(action, operations.Length == 0 ? "See source" : operations));
+                }
+            }
+        }
+        return fields.AsReadOnly();
+    }
+
+    private static PolicyInspectionField WindowsCondition(XElement condition, Func<string, string> groupLabel)
+    {
+        if (condition.HasElements || condition.HasAttributes)
+            return new($"Uninterpreted condition · {condition.Name}", "See source");
+
+        return condition.Name.ToString() switch
+        {
+            "GroupId" => new("Policy group", groupLabel(condition.Value)),
+            "PrimaryId" => new("Primary device type", condition.Value),
+            "SerialNumberId" => new("Serial number", condition.Value),
+            "VID_PID" => new("Vendor and product ID", condition.Value),
+            "DeviceId" => new("Device ID", condition.Value),
+            "InstancePathId" => new("Instance path", condition.Value),
+            "HardwareId" => new("Hardware ID", condition.Value),
+            "FriendlyNameId" => new("Friendly name", condition.Value),
+            _ => new($"Uninterpreted condition · {condition.Name}", condition.Value)
+        };
+    }
+
+    private static string DecodeWindowsOperations(uint mask)
+    {
+        var operations = WindowsOperations.Where(operation => (operation.Mask & mask) != 0)
+            .Select(operation => operation.Label).ToList();
+        var unknown = mask & ~127u;
+        if (unknown != 0)
+            operations.Add($"Uninterpreted bits 0x{unknown:X}");
+        return operations.Count == 0 ? "No operations specified" : string.Join(", ", operations);
+    }
+
+    private static string MacCondition(JsonNode? clause)
+    {
+        if (clause is not JsonObject condition || String(condition["$type"]) is not { } type)
+            return "See source";
+        var label = type switch
+        {
+            "primaryId" => "Primary device type",
+            "serialNumber" => "Serial number",
+            "vendorId" => "Vendor ID",
+            "productId" => "Product ID",
+            _ => $"See source for {type}"
+        };
+        return String(condition["value"]) is { } value ? $"{label} · {value}" : label;
+    }
+
+    private static void AddReferences(List<PolicyInspectionField> fields, string label, IEnumerable<string> ids,
+        Func<string, string> groupLabel)
+    {
+        var values = ids.Select(groupLabel).ToArray();
+        if (values.Length > 0)
+            fields.Add(new(label, string.Join(Environment.NewLine, values)));
+    }
+
+    private static IEnumerable<string> Strings(JsonNode? node) =>
+        node is JsonArray array ? array.Select(String).OfType<string>() : [];
+
+    private static string? String(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+}

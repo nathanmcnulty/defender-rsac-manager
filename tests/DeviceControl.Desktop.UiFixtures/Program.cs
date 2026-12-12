@@ -1319,6 +1319,9 @@ internal sealed partial class FixtureApp : Application
         Click(dialog, "Cancel");
 
         SelectItem("Rule · Synthetic Windows rule · ");
+        Require(Status(window, $"First · {FirstWindowsId}") && Status(window, "Device write, File write") &&
+            Status(window, "Offline checks passed") && Status(window, "Native validation pending"),
+            "The inspector did not resolve group names, decode operations, or label the scope of validation.");
         dialog = await OpenEdit();
         var fields = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
         Require(fields.Length == 2 && fields.All(field => field.Watermark != nameField),
@@ -1334,6 +1337,8 @@ internal sealed partial class FixtureApp : Application
             "Editing a rule reference did not preserve the attributed name or save the reference.");
         Require(items.SelectedItem?.ToString()?.StartsWith("Rule · Synthetic Windows rule · ", StringComparison.Ordinal) == true &&
             edit.IsVisible, "Editing a policy rule lost the item being inspected.");
+        Require(Status(window, $"Second · {SecondWindowsId}"),
+            "The inspector did not refresh the named rule reference after editing.");
 
         SelectPolicy(invalid);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);

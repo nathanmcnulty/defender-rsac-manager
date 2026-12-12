@@ -18,7 +18,8 @@ public sealed record PolicyItem(PolicyItemKind Kind, int Index, string Id, strin
     public string DisplayName => $"{Kind} · {(string.IsNullOrEmpty(Name) ? "(unnamed)" : Name)} · {Id}";
 }
 
-public sealed record PolicyDetail(PolicyItem Item, bool CanRename, string? Include, string? Exclude, string Payload)
+public sealed record PolicyDetail(PolicyItem Item, bool CanRename, string? Include, string? Exclude, string Payload,
+    IReadOnlyList<PolicyInspectionField> Inspection)
 {
     public bool CanEdit => CanRename || Include is not null || Exclude is not null;
 }
@@ -92,14 +93,30 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
             var names = node.Elements("Name").ToArray();
             return new(item, names.Length == 0 || names.Length == 1 && PlainText(names[0]),
                 ReadXmlRefs(node, item.Kind, "IncludedIdList"),
-                ReadXmlRefs(node, item.Kind, "ExcludedIdList"), node.ToString());
+                ReadXmlRefs(node, item.Kind, "ExcludedIdList"), node.ToString(),
+                PolicyInspection.Windows(node, item.Kind, GroupLabel));
         }
 
         var json = JsonItems(mac!.Snapshot(), item.Kind)[item.Index];
         var obj = json as JsonObject;
         return new(item, obj is not null && (!obj.ContainsKey("name") || JsonString(obj["name"]) is not null),
             ReadJsonRefs(obj, item.Kind, "includeGroups"), ReadJsonRefs(obj, item.Kind, "excludeGroups"),
-            json?.ToJsonString(PrettyJson) ?? "null");
+            json?.ToJsonString(PrettyJson) ?? "null", PolicyInspection.Mac(obj, item.Kind, GroupLabel));
+    }
+
+    private string GroupLabel(string id)
+    {
+        if (!Guid.TryParse(id, out var reference))
+            return $"Invalid group ID · {id}";
+        var matches = items.Where(item => item.Kind == PolicyItemKind.Group &&
+            Guid.TryParse(item.Id, out var groupId) && groupId == reference).Take(2).ToArray();
+        return matches.Length switch
+        {
+            0 => $"Unresolved group · {id}",
+            1 when !string.IsNullOrWhiteSpace(matches[0].Name) => $"{matches[0].Name} · {id}",
+            1 => $"Unnamed group · {id}",
+            _ => $"Ambiguous group ID · {id}"
+        };
     }
 
     public void Apply(PolicyItem item, PolicyEdit edit)
