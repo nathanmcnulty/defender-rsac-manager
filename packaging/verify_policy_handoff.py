@@ -81,11 +81,13 @@ def verify(folder, pinned_manifest=None):
 
     for name, digest in sorted(inventory.items()):
         try:
+            actual = hashlib.sha256()
             with regular_file(folder / name) as stream:
-                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    actual.update(block)
         except FileNotFoundError as error:
             raise ValueError(f"{name} is missing from the handoff") from error
-        if actual != digest:
+        if actual.hexdigest() != digest:
             raise ValueError(f"{name} does not match its manifest SHA-256")
 
     return manifest, manifest_digest
