@@ -2376,7 +2376,7 @@ internal sealed partial class FixtureApp : Application
 
         Require(source.SelectedIndex == 0 && !tenant.IsEffectivelyVisible, "Hunting did not default to offline fixtures.");
         Click(window, "Run query");
-        await WaitFor(() => results.IsVisible && status.Text?.Contains("Embedded discovery fixture") == true);
+        await WaitFor(() => results.IsVisible && status.Text?.Contains("Discovery ·") == true);
 
         source.SelectedIndex = 1;
         Require(!results.IsVisible && string.IsNullOrEmpty(status.Text), "Opting in retained fixture rows or ran a query.");
@@ -2394,7 +2394,7 @@ internal sealed partial class FixtureApp : Application
 
         source.SelectedIndex = 0;
         Click(window, "Run query");
-        await WaitFor(() => results.IsVisible && status.Text?.Contains("Embedded discovery fixture") == true);
+        await WaitFor(() => results.IsVisible && status.Text?.Contains("Discovery ·") == true);
         Console.WriteLine("UI_FIXTURE_OK HuntingSource");
     }
 
@@ -2637,7 +2637,7 @@ internal sealed partial class FixtureApp : Application
             PreviewCandidatesAsync = (_, _) => Task.FromResult(new CandidatePreviewResult(ImportStatus.Ready, []))
         };
         var editor = new HuntingEditor(options);
-        var window = new Window { Content = editor, Width = 1040, Height = 800 };
+        var window = new Window { Content = editor, Width = 820, Height = 560 };
         window.Show(owner);
         try
         {
@@ -2658,6 +2658,20 @@ internal sealed partial class FixtureApp : Application
             var rule = Find<ComboBox>("RuleBox");
             var candidateStatus = Find<TextBlock>("CandidateStatus");
             const string preset = "Policy impact preset";
+            var context = Find<TextBlock>("ResultContext");
+            async Task CheckContextAt(Control action)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                action.BringIntoView();
+                await WaitFor(() => context.IsEffectivelyVisible && context.Bounds.Height > 0 &&
+                    context.TranslatePoint(default, editor) is { Y: >= 0 } header &&
+                    action.TranslatePoint(default, editor) is { } point &&
+                    point.Y >= header.Y + context.Bounds.Height &&
+                    point.Y + action.Bounds.Height <= editor.Bounds.Height);
+                Require(context.Text == "Offline sample data · Query interval: Last 7 days (P7D)",
+                    $"Missing sample source or interval at {action.Name}.");
+            }
+
             (string Input, Action Edit, bool Confirm)[] changes =
             [
                 ("KQL", () => query.Text += "\n// changed", false),
@@ -2674,6 +2688,7 @@ internal sealed partial class FixtureApp : Application
                 filterColumn.SelectedItem = "DeviceName";
                 filter.Text = "formula";
                 await WaitFor(() => rows.ItemCount == 1);
+                await CheckContextAt(csv);
                 var draftHint = Find<TextBlock>("DraftHint");
                 var draftReview = Find<TextBox>("DraftReview");
                 Require(draftHint.Text?.Contains("Select a denied result") == true && !draftReview.IsVisible &&
@@ -2700,6 +2715,7 @@ internal sealed partial class FixtureApp : Application
                     draftReview.Text.Contains("Rule Block media", StringComparison.Ordinal) &&
                     draftHint.Text?.Contains("then select Save local draft. The draft stays in this project.") == true,
                     "Draft review lost the policy and rule names or the local-only scope.");
+                await CheckContextAt(confirm);
                 confirm.IsChecked = shouldConfirm;
                 Require(save.IsEnabled == shouldConfirm, "Draft confirmation did not control saving.");
 
@@ -2715,7 +2731,7 @@ internal sealed partial class FixtureApp : Application
                 Require(!csv.IsEnabled && !candidate.IsEnabled && !review.IsEnabled && !save.IsEnabled &&
                     !confirm.IsEnabled && confirm.IsChecked == false && target.ItemCount == 0 && rule.ItemCount == 0,
                     $"{input} retained row actions or a draft.");
-                Require(new[] { "QueryStatus", "CoverageText", "PageText", "ExportStatus", "CandidateStatus", "DraftStatus" }
+                Require(new[] { "QueryStatus", "ResultContext", "CoverageText", "PageText", "ExportStatus", "CandidateStatus", "DraftStatus" }
                     .All(name => string.IsNullOrEmpty(Find<TextBlock>(name).Text)) &&
                     string.IsNullOrEmpty(Find<TextBox>("DraftReview").Text) &&
                     string.IsNullOrEmpty(Find<TextBox>("RowDetails").Text) && saves == 0,
@@ -2761,7 +2777,7 @@ internal sealed partial class FixtureApp : Application
             Click(window, "Run query");
             var token = await transport.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await WaitFor(() => cancel.IsEnabled && !query.IsEnabled && !interval.IsEnabled && !run.IsEnabled &&
-                status.Text == "Running fixture query…");
+                status.Text == "Loading sample data…");
             Require(!token.IsCancellationRequested, "The request was canceled before the query changed.");
 
             query.Text += "\n// changed while the transport was in flight";
@@ -2776,14 +2792,14 @@ internal sealed partial class FixtureApp : Application
                 "A superseded success published rows or result metadata.");
             Require(!csv.IsEnabled && !candidate.IsEnabled && !review.IsEnabled && !confirm.IsEnabled &&
                 !save.IsEnabled, "A superseded success restored a result action.");
-            Require(new[] { "QueryStatus", "CoverageText", "PageText", "ExportStatus", "CandidateStatus", "DraftStatus" }
+            Require(new[] { "QueryStatus", "ResultContext", "CoverageText", "PageText", "ExportStatus", "CandidateStatus", "DraftStatus" }
                 .All(name => string.IsNullOrEmpty(Find<TextBlock>(name).Text)) &&
                 string.IsNullOrEmpty(Find<TextBox>("DraftReview").Text), "A superseded success published late status.");
 
             Click(window, "Discovery preset");
             Click(window, "Run query");
             await WaitFor(() => IsIdle() && results.IsVisible);
-            Require(rows.ItemCount == 1 && status.Text?.Contains("Fresh fixture") == true,
+            Require(rows.ItemCount == 1 && status.Text?.Contains("Discovery ·") == true,
                 "A fresh query did not publish its own result after the superseded request finished.");
             rows.SelectedIndex = 0;
             Require(Find<TextBox>("RowDetails").Text?.Contains("fresh-device") == true,
