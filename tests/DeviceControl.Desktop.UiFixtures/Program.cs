@@ -256,11 +256,13 @@ internal sealed partial class FixtureApp : Application
             var draftsDialog = dialog ?? throw new InvalidOperationException("The reviewed drafts dialog did not open.");
             var list = draftsDialog.GetVisualDescendants().OfType<ListBox>()
                 .Single(control => AutomationProperties.GetName(control) == "Reviewed local drafts");
-            Require(list.ItemCount == 3 &&
+            Require(Status(draftsDialog, $"Policy ID · {session.RequireProject().DenyDrafts[0].PolicyId}") &&
+                Status(draftsDialog, "open Hunting") && Status(draftsDialog, "Review draft") &&
+                list.ItemCount == 3 &&
                 list.Items[0]?.ToString()?.Contains("Stale review") == true &&
                 list.Items[1]?.ToString()?.Contains("Reviewed against current policy") == true &&
                 list.Items[2]?.ToString()?.Contains("Policy revision unavailable") == true &&
-                list.ItemTemplate?.Build(list.Items[0]) is TextBlock { TextWrapping: Avalonia.Media.TextWrapping.Wrap } text &&
+                list.ItemTemplate?.Build(list.Items[0]) is SelectableTextBlock { TextWrapping: Avalonia.Media.TextWrapping.Wrap } text &&
                 text.Text?.Contains("rows without comparable identifiers") == true,
                 "The reopened policy draft did not expose its full wrapped details.");
             Click(draftsDialog, "Close");

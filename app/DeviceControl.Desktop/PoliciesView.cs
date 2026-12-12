@@ -466,14 +466,18 @@ internal sealed class PoliciesView : UserControl
             _ => "Stale review — policy changed"
         };
 
+        var reviews = session.RequireProject().DenyDrafts.Where(draft => draft.PolicyId == choice.Policy.Id).ToArray();
         var list = new ListBox
         {
-            ItemsSource = session.RequireProject().DenyDrafts.Where(draft => draft.PolicyId == choice.Policy.Id)
-                .Select(draft => $"{ReviewStatus(draft)} · {draft.ObservedPolicyName} · {draft.RuleId} · {draft.Operation} · " +
+            ItemsSource = reviews.Select(draft =>
+                    $"{ReviewStatus(draft)} · {draft.ObservedPolicyName} · Rule ID {draft.RuleId} · {draft.Operation} · " +
                     $"{draft.IdentifierKind}: {draft.Identifier} {draft.Product} · " +
                     $"{draft.Source}, row {draft.RowNumber} · {draft.OtherMatches} other matches, " +
                     $"{draft.MissingIdentifiers} rows without comparable identifiers").ToArray(),
-            ItemTemplate = new FuncDataTemplate<string>((draft, _) => Ui.Text(draft ?? ""))
+            ItemTemplate = new FuncDataTemplate<string>((draft, _) => new SelectableTextBlock
+            {
+                Text = draft, TextWrapping = TextWrapping.Wrap, Focusable = true
+            })
         };
         AutomationProperties.SetName(list, "Reviewed local drafts");
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
@@ -484,7 +488,17 @@ internal sealed class PoliciesView : UserControl
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = layout
         };
-        layout.Place(Ui.Text(choice.Label, 18, true), 0);
+        var heading = Ui.Text(choice.Label, 18, true);
+        heading.MaxLines = 2;
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        var header = Ui.Stack(heading, new SelectableTextBlock
+        {
+            Text = $"Policy ID · {choice.Policy.Id}", Focusable = true
+        });
+        if (reviews.Any(draft => draft.Provenance?.PolicySha256 != current))
+            header.Children.Add(Ui.Text("To review the current policy, open Hunting and select the deny event. " +
+                "Choose Load project policies, select this policy, rule and operation, then choose Review draft."));
+        layout.Place(header, 0);
         layout.Place(list, 1);
         var close = Ui.Button("Close", () => dialog.Close());
         close.IsCancel = true;
