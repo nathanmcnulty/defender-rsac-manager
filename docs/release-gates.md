@@ -14,7 +14,7 @@ separate lab qualifications.
 | Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Avalonia selected. Comparable macOS total memory remains open. [Decision and evidence](desktop-framework.md) |
 | Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | Passed for the proposed .NET 10 archives, with manual replacement and removal on Windows. [Historical hosted evidence](#hosted-portable-candidate) |
 | Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Native picker walkthroughs passed on the retained Windows and Linux archives. The macOS walkthrough is pending. |
-| Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Native XML edit and export passed for the retained Windows archive. Defender validation on the disposable lab device remains open. |
+| Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Native XML edit and export passed for the selected Windows archive. Defender accepted the exact exported group and rule files on the qualification host. Policy delivery and observed enforcement on disposable endpoints remain open. |
 | macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | Open |
 | Graph authentication | Test browser authorization code with PKCE and loopback on all three OSes using the authorized tenant and the default Graph PowerShell client, Microsoft Graph Command Line Tools (14d82eec-204b-4c2f-b7e8-296a70dab67e). Check delegated scopes, MFA and Conditional Access. Record successful `form_post` evidence separately from whether Microsoft’s February 23, 2027 service enforcement was in effect. The announced browser response requirement applies to the default client; customer-owned registrations are excluded. If the direct gate fails, verify the process-scoped PowerShell 7 helper with Microsoft.Graph.Authentication 2.37 or later. | Open |
 | Live hunting and exception draft | Execute the Graph v1 hunting presets in the lab, and record a known lab deny event. Require the applicable preset and its exported CSV to contain that event’s device, operation and rule, then convert the same row to a local draft with a target, affected deny rule, operation, specific identifier and wider-match confirmation. | Open |
@@ -59,8 +59,10 @@ existing rule content and inventory. Reopening the recovered file through the
 native picker preserved both the original and recovered file digests.
 
 Signed Preview 2 replacement and removal preserved the external project and
-lock. Microsoft Defender's native XML parser accepted both synthetic
-Linux-handoff XML files and found no group dependency loop.
+lock. Microsoft Defender's native XML parser accepted the synthetic XML pairs
+exported on Windows and Linux and found no group dependency loops. Both files
+from the signed app's Windows handoff matched the manifest before and after
+validation. All referenced group IDs resolved within that handoff.
 The exact macOS archive also completed
 native smoke and project-preserving replacement from Preview 2 on Apple
 Silicon. Apple's property-list parser accepted the synthetic created and
