@@ -2,7 +2,8 @@
 
 The GitHub Actions workflow builds and smoke-tests a self-contained archive on
 each target OS and architecture. It runs for pull requests from branches in the
-canonical repository. Package and evidence uploads require a private repository.
+canonical repository. Private runs upload packages automatically. Public runs
+require an explicit manual opt-in.
 Jobs labeled `fixture` exercise the harness.
 Product evidence requires jobs labeled `product` at a commit containing both
 the Avalonia project and packaging workflow.
