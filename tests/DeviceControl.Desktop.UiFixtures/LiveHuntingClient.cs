@@ -28,6 +28,7 @@ internal sealed partial class FixtureApp
             var cancel = Find<Button>("CancelButton");
             var results = Find<Grid>("ResultPanel");
             var rows = Find<ListBox>("RowsBox");
+            var context = Find<TextBlock>("ResultContext");
             var status = Find<TextBlock>("QueryStatus");
             Find<ComboBox>("SourceBox").SelectedIndex = 1;
             Find<TextBox>("PowerShellBox").Text = executable;
@@ -41,14 +42,14 @@ internal sealed partial class FixtureApp
                 results = new[] { new { DeviceName = "Synthetic" } }
             });
 
-            async Task<CancellationToken> StartAsync()
+            async Task<CancellationToken> StartAsync(string? timespan = "P2D")
             {
                 graph = new PendingHuntingGraph();
                 Click(window, "Run live query");
                 var (request, token) = await graph.Started.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 Require(request == new GraphRequest(Guid.Parse(tenant.Text!), GraphOperation.RunHuntingQuery,
-                    Query: query, Timespan: "P2D"), "Live Hunting changed the tenant, operation, KQL or interval.");
-                Require(!run.IsEnabled && cancel.IsEnabled && !results.IsVisible && rows.ItemCount == 0,
+                    Query: query, Timespan: timespan), "Live Hunting changed the tenant, operation, KQL or interval.");
+                Require(!run.IsEnabled && cancel.IsEnabled && !results.IsVisible && string.IsNullOrEmpty(context.Text) && rows.ItemCount == 0,
                     "Running live Hunting retained rows or left the wrong actions enabled.");
                 return token;
             }
@@ -58,14 +59,14 @@ internal sealed partial class FixtureApp
             Require(canceled.IsCancellationRequested, "Cancel did not reach the live transport.");
             graph.Response.SetResult(response);
             await WaitFor(() => run.IsEnabled);
-            Require(status.Text == "Canceled." && !results.IsVisible, "A late result replaced cancellation.");
+            Require(status.Text == "Canceled." && !results.IsVisible && string.IsNullOrEmpty(context.Text), "A late result replaced cancellation.");
 
             var stale = await StartAsync();
             tenant.Text = SecondId;
             Require(stale.IsCancellationRequested, "Changing the tenant did not cancel the prior query.");
             graph.Response.SetResult(response);
             await WaitFor(() => run.IsEnabled);
-            Require(string.IsNullOrEmpty(status.Text) && !results.IsVisible && rows.ItemCount == 0,
+            Require(string.IsNullOrEmpty(status.Text) && !results.IsVisible && string.IsNullOrEmpty(context.Text) && rows.ItemCount == 0,
                 "The previous tenant's query published stale feedback or rows.");
 
             await StartAsync();
@@ -79,6 +80,20 @@ internal sealed partial class FixtureApp
             await WaitFor(() => run.IsEnabled);
             Require(results.IsVisible && rows.ItemCount == 1 && status.Text?.Contains(SecondId) == true,
                 "Retry did not display the new tenant's live result.");
+            Require(context.Text == "Live Microsoft Graph · Query interval: P2D",
+                "The result header lost the custom duration or disclosed extra source details.");
+
+            const string utc = "2026-01-01T00:00:00.0000000Z/2026-01-02T00:00:00.0000000Z";
+            foreach (var (input, sent) in new[] { ("2026-01-01T01:00+01:00/2026-01-02T01:00+01:00", utc), ("", (string?)null) })
+            {
+                Find<TextBox>("IntervalBox").Text = input;
+                Require(string.IsNullOrEmpty(context.Text), "An interval edit retained the prior result header.");
+                await StartAsync(sent);
+                graph.Response.SetResult(response);
+                await WaitFor(() => run.IsEnabled);
+                Require(context.Text == $"Live Microsoft Graph · Query interval: {sent ?? "Omitted"}",
+                    "The header did not reflect the interval sent to Graph.");
+            }
             Console.WriteLine("UI_FIXTURE_OK LiveHuntingClient");
         }
         finally

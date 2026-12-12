@@ -260,6 +260,7 @@ internal sealed partial class FixtureApp : Application
                 Status(draftsDialog, "open Hunting") && Status(draftsDialog, "Review draft") &&
                 list.ItemCount == 3 &&
                 list.Items[0]?.ToString()?.Contains("Stale review") == true &&
+                list.Items[0]?.ToString()?.Contains("In Hunting, select a matching denied row") == true &&
                 list.Items[1]?.ToString()?.Contains("Reviewed against current policy") == true &&
                 list.Items[2]?.ToString()?.Contains("Policy revision unavailable") == true &&
                 list.ItemTemplate?.Build(list.Items[0]) is SelectableTextBlock { TextWrapping: Avalonia.Media.TextWrapping.Wrap } text &&

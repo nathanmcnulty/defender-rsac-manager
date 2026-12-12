@@ -51,7 +51,7 @@ for the scope of signing, native installers, and cross-version updates.
 4. In **Policies**, import the synthetic Windows pair
    [Groups XML](examples/preview-groups.xml) and
    [PolicyRules XML](examples/preview-rules.xml). In **Hunting**, run the
-   **Policy impact preset** with **Embedded fixtures (offline)** selected.
+   **Policy impact preset** with **Offline sample data** selected.
    Select the denied row, load the project policies, and review a local draft
    against the **Block media** rule for the **Write** operation.
 
@@ -132,7 +132,7 @@ for how the app handles occupied destinations.
 
 ## Use bundled Hunting presets
 
-Hunting opens with **Embedded fixtures (offline)** selected. Use **Discovery
+Hunting opens with **Offline sample data** selected. Use **Discovery
 preset** or **Policy impact preset** to work with synthetic data.
 
 ## Opt in to live Hunting in a lab

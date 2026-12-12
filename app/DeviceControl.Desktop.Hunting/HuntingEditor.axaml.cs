@@ -439,9 +439,10 @@ public partial class HuntingEditor : UserControl
             if (revision != queryRevision)
                 return;
             ResetDraft();
-            DraftStatus.Text = added
+            var outcome = added
                 ? "Draft added. Save the project to keep it. Saving requires project format 3, which older apps cannot open."
                 : "This draft is already in the project.";
+            DraftStatus.Text = $"{outcome} In Policies, select the target policy and choose View reviewed drafts.";
         }, canCancel: false, usesProjectContext: true);
     }
 
