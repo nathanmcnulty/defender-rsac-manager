@@ -38,6 +38,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Button label;
     private readonly Button import;
     private readonly Button edit;
+    private readonly Button addInventoryGroup;
     private readonly Button export;
     private readonly Button handoff;
     private readonly Button compare;
@@ -72,6 +73,8 @@ internal sealed class PoliciesView : UserControl
         import = Ui.Button("Import policy", () => owner.Run(Import));
         intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
+        addInventoryGroup = Ui.Button("Create group from inventory", () => owner.Run(AddInventoryGroup));
+        ToolTip.SetTip(addInventoryGroup, "Add a removable-media group using an inventory device’s USB IDs and serial number.");
         export = Ui.Button("Export files", () => owner.Run(Export));
         handoff = Ui.Button("Export handoff", () => owner.Run(() => ExportHandoff()));
         compare = Ui.Button("Compare", () => owner.Run(Compare));
@@ -116,7 +119,7 @@ internal sealed class PoliciesView : UserControl
         selectors.Place(label, 0, 1);
         selectors.Place(Ui.Stack(Ui.Text("Import format"), formats), 0, 2);
         layout.Place(selectors, 1);
-        layout.Place(Ui.Actions(handoff, compare, export, import, drafts, intune, remove), 2);
+        layout.Place(Ui.Actions(handoff, compare, export, import, addInventoryGroup, drafts, intune, remove), 2);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
         formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
@@ -259,6 +262,8 @@ internal sealed class PoliciesView : UserControl
         import.IsEnabled = formats.IsEnabled && formats.SelectedItem is PolicyFileFormat;
         edit.IsEnabled = selectedDetail?.CanEdit == true;
         edit.IsVisible = selectedDetail is not null;
+        addInventoryGroup.IsVisible = Policy is { Platform: Platform.Windows } &&
+            editor?.Report.CanExport == true && session.Current is { Inventory.IsEmpty: false };
         handoff.IsEnabled = export.IsEnabled = editor?.Report.CanExport == true;
         compare.IsEnabled = export.IsEnabled && ComparisonBaselines().Length > 0;
         ToolTip.SetTip(compare, compare.IsEnabled
@@ -509,6 +514,28 @@ internal sealed class PoliciesView : UserControl
             detail.Include is null ? null : values[index++], detail.Exclude is null ? null : values[index]));
         owner.RefreshContext();
         owner.Report("Policy item updated in the local project.");
+    }
+
+    private async Task AddInventoryGroup()
+    {
+        if (Policy is not { Platform: Platform.Windows } policy || editor?.Report.CanExport != true)
+            return;
+        var project = session.RequireProject();
+        var openInstance = session.OpenInstance;
+        var result = await InventoryPolicyGroupDialog.Show(owner, Choice!.Label, project.Inventory);
+        if (result is null)
+            return;
+        if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Policy != policy)
+        {
+            owner.Report("The project or selected policy changed. Start again with the current policy.");
+            return;
+        }
+
+        var id = workflows.AddInventoryGroup(policy, result.Name, result.Match);
+        owner.RefreshContext();
+        search.Text = "";
+        items.SelectedItem = items.Items.OfType<ItemChoice>().FirstOrDefault(choice => choice.Item.Id == id);
+        owner.Report("Policy group created. Save the project to keep it. Add the group to a rule when you’re ready to use it.");
     }
 
     private static Control NamedGroups(string label, IReadOnlyList<PolicyItem> groups, TextBox input)
