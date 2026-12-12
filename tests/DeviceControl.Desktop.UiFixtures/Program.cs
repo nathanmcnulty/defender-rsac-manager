@@ -1908,7 +1908,7 @@ internal sealed partial class FixtureApp : Application
         var markedDialog = await Preview("Windows", windowsGroup, "3 ready · 1 duplicate · 1 invalid", markedPath);
         Require(Status(markedDialog, "Hunting marker detected") &&
             Status(markedDialog, "The serial may have changed during spreadsheet export") &&
-            Row(markedDialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsEnabled,
+            Row(markedDialog, "Line 2 · Ready · Device: Windows reader · 12AB:00A1 · WIN-01").IsEnabled,
             "Marked Windows CSV did not preserve the valid row or reject the escaped serial.");
         Row(markedDialog, "Line 2 · Ready").IsChecked = true;
         var markedOrigin = Origin(markedDialog);
@@ -1948,7 +1948,7 @@ internal sealed partial class FixtureApp : Application
                 Require(Status(duplicateDialog, "1 ready · 0 duplicate · 0 invalid"),
                     "Unmarked independent inventory rejected unmapped duplicate headers.");
                 await WaitFor(() => duplicateDialog.GetVisualDescendants().OfType<CheckBox>().Any());
-                Row(duplicateDialog, "Line 3 · Ready · Windows reader").IsChecked = true;
+                Row(duplicateDialog, "Line 3 · Ready · Device: Windows reader").IsChecked = true;
                 Require(ApplyButton(duplicateDialog).IsEnabled, "The independent row could not be selected for Apply.");
             }
             await Cancel(duplicateDialog);
@@ -2029,7 +2029,7 @@ internal sealed partial class FixtureApp : Application
         pendingCsv.SetResult(csvPath);
         const string windowsSummary = "2 ready · 1 duplicate · 2 invalid";
         var dialog = await MapPreview("Windows", windowsGroup, windowsSummary);
-        Row(dialog, "Line 2 · Ready · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
+        Row(dialog, "Line 2 · Ready · Device: Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
         Require(Row(dialog, "Line 3 · Duplicate").IsEnabled &&
             Status(dialog, "Reuses line 2"), "The CSV preview did not identify the earlier duplicate row.");
 
@@ -2048,7 +2048,7 @@ internal sealed partial class FixtureApp : Application
         Click(dialog, "Preview rows");
         Require(Status(dialog, windowsSummary) && Status(dialog, $"Destination · Windows / {editedDestinationName}"),
             "A fresh preview did not use the current destination.");
-        await WaitFor(() => dialog.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
+        await ShowRow(dialog, 0);
         Row(dialog, "Line 2 · Ready").IsChecked = true;
         await Apply(dialog, $"Imported 1 selected CSV row into {editedDestinationName}.");
         Console.WriteLine("UI_FIXTURE_OK GroupsCsvSameSessionEdits");
@@ -2059,10 +2059,11 @@ internal sealed partial class FixtureApp : Application
         Origin(dialog).SelectedItem = "Independent inventory";
         Click(dialog, "Preview rows");
         Require(Status(dialog, "2 ready · 2 duplicate · 1 invalid"), "Explicit independent macOS CSV did not preview.");
-        await WaitFor(() => dialog.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
+        await ShowRow(dialog, 0);
         Require(Status(dialog, "Reuses existing inventory"), "The second preview did not identify existing inventory.");
-        Row(dialog, "Line 2 · Duplicate · Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
-        Row(dialog, "Line 5 · Ready · Mác, \"reader\" · 12AB:00A3 · '-M\"AC").IsChecked = true;
+        Row(dialog, "Line 2 · Duplicate · Device: Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
+        await ShowRow(dialog, 3);
+        Row(dialog, "Line 5 · Ready · Device: Mác, \"reader\" · 12AB:00A3 · '-M\"AC").IsChecked = true;
         await Apply(dialog, "Imported 2 selected CSV rows into Mac destination.");
         Require(Status(window, "Unsaved changes") && editedBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
             "Applying selected rows did not leave the file unchanged until Save.");
@@ -2133,12 +2134,26 @@ internal sealed partial class FixtureApp : Application
             var preview = await MapHeaders(platform, group);
             Click(preview, "Preview rows");
             Require(Status(preview, summary), $"Unexpected CSV preview for {platform}.");
-            await WaitFor(() => preview.GetVisualDescendants().OfType<CheckBox>().Count() == 5);
-            Require(!Row(preview, "Line 4 · Invalid").IsEffectivelyEnabled &&
-                preview.GetVisualDescendants().OfType<CheckBox>().All(box => box.IsChecked == false) &&
-                !ApplyButton(preview).IsEnabled,
-                "An invalid or unselected row could be applied.");
+            // A small viewport may realize only a few of the five rows at once.
+            Require(preview.GetVisualDescendants().OfType<ListBox>().Single().ItemCount == 5 &&
+                !ApplyButton(preview).IsEnabled, "Unexpected row count or selection before Apply.");
+            for (var index = 4; index >= 0; index--)
+            {
+                var box = await ShowRow(preview, index);
+                Require(box.IsChecked == false, "A preview row was preselected.");
+                if (index == 2)
+                    Require(!Row(preview, "Line 4 · Invalid").IsEffectivelyEnabled, "An invalid row could be selected.");
+            }
             return preview;
+        }
+
+        static async Task<CheckBox> ShowRow(CsvWindow dialog, int index)
+        {
+            var list = dialog.GetVisualDescendants().OfType<ListBox>().Single();
+            await WaitFor(() => list.GetRealizedContainers().Any());
+            list.ScrollIntoView(index);
+            await WaitFor(() => list.ContainerFromIndex(index) is not null);
+            return list.ContainerFromIndex(index)!.GetVisualDescendants().OfType<CheckBox>().Single();
         }
 
         async Task<CsvWindow> MapHeaders(string platform, PeripheralGroup group)
@@ -2170,6 +2185,8 @@ internal sealed partial class FixtureApp : Application
             File.WriteAllLines(bulkPath, new[] { "asset_serial,product_code,asset_label,vendor_code" }
                 .Concat(Enumerable.Range(2, rowCount).Select(line => line switch
                 {
+                    2 => "BULK-2,00a1,Selected,12ab",
+                    3 => "BULK-3,00a1,Unselected,12ab",
                     801 => "BULK-2,00a1,Duplicate reader,12ab",
                     802 => "BULK-802,00a1,Invalid reader,invalid",
                     _ => $"BULK-{line},00a1,Reader {line},12ab"
@@ -2191,6 +2208,13 @@ internal sealed partial class FixtureApp : Application
             var selectReady = bulk.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Select ready rows"));
             var clear = bulk.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Clear selection"));
             await WaitFor(() => list.ContainerFromIndex(0) is not null);
+            if (bulk.Screens.ScreenFromWindow(bulk) is { } screen)
+            {
+                var area = screen.WorkingArea.Size.ToSize(screen.Scaling);
+                Require(bulk.Bounds.Width <= area.Width && bulk.Bounds.Height <= area.Height &&
+                    list.Bounds.Height >= list.ContainerFromIndex(0)!.Bounds.Height,
+                    "The CSV dialog exceeded the working area or clipped the entire first row.");
+            }
             Require(AutomationProperties.GetName(list) == "CSV preview rows" && list.ItemCount == rowCount &&
                 bulk.GetVisualDescendants().OfType<CheckBox>().Count() < rowCount &&
                 Status(bulk, "1198 ready · 1 duplicate · 1 invalid") && Status(bulk, "0 rows selected") &&
@@ -2198,10 +2222,19 @@ internal sealed partial class FixtureApp : Application
                 selectReady.IsEnabled && !clear.IsEnabled && !ApplyButton(bulk).IsEnabled,
                 "Bulk preview did not start with virtualized rows and an empty selection.");
 
+            var first = Row(bulk, "Line 2 · Ready · Device: Selected ·");
+            var second = Row(bulk, "Line 3 · Ready · Device: Unselected ·");
+            var container = (ListBoxItem)list.ContainerFromIndex(1)!;
+            Require(container.Focus(NavigationMethod.Tab), "The second CSV row could not receive focus.");
+            container.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Space });
+            Require(first.IsChecked == false && second.IsChecked == true && Status(bulk, "1 row selected") &&
+                AutomationProperties.GetName(second)?.Contains("Device: Unselected", StringComparison.Ordinal) == true,
+                "Space did not select exactly the focused device or changed its accessible name.");
+
             Click(bulk, "Select ready rows");
             Require(Status(bulk, "1198 rows selected") && Row(bulk, "Line 2 · Ready").IsChecked == true &&
                 clear.IsEnabled && ApplyButton(bulk).IsEnabled, "Bulk selection did not include all ready rows.");
-            await ScrollTo(800);
+            await ShowRow(bulk, 800);
             var duplicate = Row(bulk, "Line 801 · Duplicate");
             var invalid = Row(bulk, "Line 802 · Invalid");
             Require(duplicate.IsChecked == false && duplicate.IsEffectivelyEnabled &&
@@ -2217,14 +2250,14 @@ internal sealed partial class FixtureApp : Application
             Require(duplicate.IsChecked == true && Status(bulk, "1199 rows selected"),
                 "Bulk selection changed a manually selected duplicate.");
 
-            await ScrollTo(rowCount - 1);
+            await ShowRow(bulk, rowCount - 1);
             Require(Row(bulk, "Line 1201 · Ready").IsChecked == true, "An offscreen ready row lost its selection.");
             Require(clear.Focus(NavigationMethod.Tab), "Clear selection could not receive keyboard focus.");
             Click(bulk, "Clear selection");
             Require(Row(bulk, "Line 1201 · Ready").IsChecked == false && Status(bulk, "0 rows selected") &&
                 !clear.IsEnabled && !ApplyButton(bulk).IsEnabled && bulk.FocusManager?.GetFocusedElement() == selectReady,
                 "Clearing did not update visible rows, selection controls, and keyboard focus.");
-            await ScrollTo(799);
+            await ShowRow(bulk, 799);
             Require(Row(bulk, "Line 801 · Duplicate").IsChecked == false, "Clearing did not deselect the offscreen duplicate.");
 
             Click(bulk, "Select ready rows");
@@ -2236,12 +2269,6 @@ internal sealed partial class FixtureApp : Application
             Require(ReferenceEquals(projectBefore, window.Session.Current) && !window.Session.IsDirty,
                 "Previewing and selecting rows changed the project before Apply.");
             Console.WriteLine("UI_FIXTURE_OK GroupsCsvBulkSelection");
-
-            async Task ScrollTo(int index)
-            {
-                list.ScrollIntoView(index);
-                await WaitFor(() => list.ContainerFromIndex(index) is not null);
-            }
         }
 
         static ComboBox Picker(CsvWindow dialog, string name) => dialog.GetVisualDescendants().OfType<ComboBox>()
