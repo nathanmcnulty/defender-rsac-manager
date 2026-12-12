@@ -21,7 +21,7 @@ internal sealed class CsvWindow : Window
     private readonly TextBlock status = Ui.Text("");
 
     internal CsvWindow(Window owner, ProjectSession session, PeripheralGroup group, string source, string csv,
-        Func<PeripheralGroup?> resolveDestination)
+        Func<PeripheralGroup?> resolveDestination, bool practice = false)
     {
         Title = "Map and preview inventory CSV";
         Width = 800;
@@ -40,13 +40,13 @@ internal sealed class CsvWindow : Window
         }
         var headers = CsvImport.ReadHeaders(new StringReader(csv));
         var marked = headers.Any(HuntingResults.IsCsvSourceHeader);
-        var originHelp = marked
+        var originHelp = practice ? "Built-in synthetic inventory for this practice group." : marked
             ? "Hunting marker detected. This file will be treated as a Hunting export regardless of the origin selected."
             : "Leave Unclassified if the source is unknown. Choose Independent inventory only if you know the file came from an inventory source outside Hunting.";
         var origin = new ComboBox
         {
             ItemsSource = new[] { "Unclassified", "Independent inventory" },
-            SelectedIndex = 0,
+            SelectedIndex = practice ? 1 : 0,
             HorizontalAlignment = HorizontalAlignment.Left
         };
         AutomationProperties.SetName(origin, "CSV origin");
@@ -61,7 +61,14 @@ internal sealed class CsvWindow : Window
         ToolTip.SetTip(destinationLabel, destinationLabel.Text);
         var rows = new ListBox();
         AutomationProperties.SetName(rows, "CSV preview rows");
-        status.Text = MappingPrompt;
+        if (practice)
+        {
+            name.SelectedItem = "Name";
+            vendor.SelectedItem = "Vendor";
+            product.SelectedItem = "Product";
+            serial.SelectedItem = "Serial";
+        }
+        status.Text = practice ? "Preview the rows to review them before applying." : MappingPrompt;
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var selectionStatus = Ui.Text("0 rows selected");
         AutomationProperties.SetLiveSetting(selectionStatus, AutomationLiveSetting.Polite);
@@ -213,7 +220,7 @@ internal sealed class CsvWindow : Window
         selectionStatus.VerticalAlignment = VerticalAlignment.Center;
         layout.Place(Ui.Actions(apply, cancel, selectionStatus), 3);
         Content = layout;
-        Opened += (_, _) => name.Focus(NavigationMethod.Tab);
+        Opened += (_, _) => (practice ? (Control)previewButton : name).Focus(NavigationMethod.Tab);
 
         PeripheralGroup RequireDestination()
         {

@@ -26,6 +26,7 @@ internal sealed class GroupsView : UserControl
     private readonly Button editDevice;
     private readonly Button deleteDevice;
     private readonly Button import;
+    private readonly Button practiceCsv;
     private bool refreshing;
 
     private PeripheralGroup? Group => groupList.SelectedItem as PeripheralGroup;
@@ -36,7 +37,8 @@ internal sealed class GroupsView : UserControl
         this.owner = owner;
         this.session = session;
         groupList.ItemTemplate = new FuncDataTemplate<PeripheralGroup>((group, _) =>
-            Ui.Text(group is null ? "" : $"{group.Name}  ·  {group.MemberIds.Length} devices"));
+            Ui.Text(group is null ? "" : $"{group.Name}  ·  {group.MemberIds.Length} " +
+                (group.MemberIds.Length == 1 ? "device" : "devices")));
         deviceList.ItemTemplate = new FuncDataTemplate<Peripheral>((device, _) =>
             device is null ? new TextBlock() : Ui.Stack(
                 Ui.Text(device.Name, 14, true),
@@ -54,12 +56,14 @@ internal sealed class GroupsView : UserControl
         editDevice = ActionButton("_Edit device", () => EditDevice(Device));
         deleteDevice = ActionButton("Delete device", DeleteDevice);
         membership = ActionButton("Add to group", ToggleMembership);
-        import = ActionButton("Import _CSV", ImportCsv);
+        import = ActionButton("Import _CSV", () => ImportCsv(owner.ReadInventoryCsv));
+        practiceCsv = ActionButton("Try practice CSV", () => ImportCsv(
+            () => Task.FromResult<(string Source, string Text)?>(SampleProject.ReadInventory()), practice: true));
 
         var groups = Column(Ui.Text("Groups", 20, true), groupSearch,
             Ui.Actions(create, rename, deleteGroup), groupInfo, groupList);
         var inventory = Column(Ui.Text("Shared inventory", 20, true), deviceSearch,
-            Ui.Actions(addDevice, editDevice, deleteDevice, import), inventoryInfo, deviceList, Ui.Stack(detail, membership));
+            Ui.Actions(addDevice, editDevice, deleteDevice, import, practiceCsv), inventoryInfo, deviceList, Ui.Stack(detail, membership));
         var layout = new Grid { ColumnDefinitions = new("2*,3*"), ColumnSpacing = 22 };
         layout.Place(groups, 0);
         layout.Place(inventory, 0, 1);
@@ -95,6 +99,13 @@ internal sealed class GroupsView : UserControl
     private Button ActionButton(string label, Func<Task> operation) => Ui.Button(label, () => owner.Run(operation));
 
     internal bool FocusSearch() => deviceSearch.Focus(NavigationMethod.Tab);
+
+    internal void SelectPracticeGroup(Guid groupId)
+    {
+        groupSearch.Clear();
+        deviceSearch.Clear();
+        Refresh(groupId);
+    }
 
     internal void Refresh(Guid? groupId = null, Guid? deviceId = null)
     {
@@ -138,6 +149,7 @@ internal sealed class GroupsView : UserControl
         deviceSearch.IsEnabled = addDevice.IsEnabled = project is not null;
         groupSearch.IsEnabled = create.IsEnabled = project is not null && owner.ActivePlatform is not null;
         rename.IsEnabled = deleteGroup.IsEnabled = import.IsEnabled = Group is not null;
+        practiceCsv.IsVisible = SampleProject.IsPracticeGroup(Group);
         editDevice.IsEnabled = deleteDevice.IsEnabled = Device is not null;
         membership.IsEnabled = Group is not null && Device is not null;
         membership.Content = Group?.MemberIds.Contains(Device?.Id ?? Guid.Empty) == true
@@ -249,19 +261,19 @@ internal sealed class GroupsView : UserControl
         return Task.CompletedTask;
     }
 
-    private async Task ImportCsv()
+    private async Task ImportCsv(Func<Task<(string Source, string Text)?>> read, bool practice = false)
     {
-        if (Group is not { } group || session.Current is null)
+        if (Group is not { } group || session.Current is null || (practice && !SampleProject.IsPracticeGroup(group)))
             return;
         var openInstance = session.OpenInstance;
-        if (await owner.ReadInventoryCsv() is not { } csv)
+        if (await read() is not { } csv)
             return;
         if (ResolveDestination() is not { } destination)
         {
             owner.Report(CsvWindow.ContextChanged);
             return;
         }
-        var count = await new CsvWindow(owner, session, destination, csv.Source, csv.Text, ResolveDestination)
+        var count = await new CsvWindow(owner, session, destination, csv.Source, csv.Text, ResolveDestination, practice)
             .ShowDialog<int>(owner);
         if (count > 0)
         {

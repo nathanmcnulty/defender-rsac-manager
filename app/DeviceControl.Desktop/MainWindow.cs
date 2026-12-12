@@ -34,6 +34,9 @@ internal sealed class MainWindow : Window
     private readonly Button save;
     private readonly Button saveCopy;
     private readonly Button close;
+    private readonly Control welcome;
+    private readonly Control projectActions;
+    private readonly Control platformPicker;
     private readonly GroupsView groups;
     private readonly PoliciesView policies;
     private readonly HuntingEditor hunting;
@@ -88,15 +91,17 @@ internal sealed class MainWindow : Window
             PreviewCandidatesAsync = PreviewCandidate
         });
         groups = new GroupsView(this, session);
+        welcome = BuildWelcome();
         save = Ui.Button("_Save", Save);
         saveCopy = Ui.Button("Save a copy", () => Run(SaveCopy));
         close = Ui.Button("_Close project", () => Run(CloseProject));
-        var projectActions = Ui.Actions(
+        projectActions = Ui.Actions(
             Ui.Button("_New project", () => Run(NewProject)),
             Ui.Button("_Open project", () => Run(OpenProject)),
             save, saveCopy, close);
-        var platformPicker = Ui.Stack(Ui.Text("Active platform", 13, true), platform);
-        platformPicker.HorizontalAlignment = HorizontalAlignment.Right;
+        var platformControls = Ui.Stack(Ui.Text("Active platform", 13, true), platform);
+        platformControls.HorizontalAlignment = HorizontalAlignment.Right;
+        platformPicker = platformControls;
         AutomationProperties.SetName(platform, "Active platform");
         AutomationProperties.SetName(navigation, "Workspace navigation");
         AutomationProperties.SetLiveSetting(projectGuidance, AutomationLiveSetting.Polite);
@@ -142,6 +147,48 @@ internal sealed class MainWindow : Window
         RefreshContext();
     }
 
+    private Control BuildWelcome()
+    {
+        var sample = Ui.Button("Try the offline sample", () => Run(CreateSample));
+        sample.Classes.Add("accent");
+        var cards = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 16 };
+        cards.Place(WelcomeCard(
+            "Learn with a sample",
+            "Practice CSV import, policy editing, and offline Hunting with synthetic data. Save the sample as a new local project.",
+            sample), 0);
+        cards.Place(WelcomeCard(
+            "Work on your own project",
+            "Create a blank project for your inventory and policies, or continue from a saved project file.",
+            Ui.Button("_New project", () => Run(NewProject)),
+            Ui.Button("_Open project", () => Run(OpenProject))), 0, 1);
+        var content = Ui.Stack(Ui.Text("Get started", 24, true), cards);
+        content.MaxWidth = 840;
+        content.HorizontalAlignment = HorizontalAlignment.Left;
+        content.Margin = new Thickness(0, 16);
+        return new ScrollViewer
+        {
+            Content = content,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        };
+
+        static Border WelcomeCard(string title, string summary, params Button[] actions)
+        {
+            var layout = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 10 };
+            layout.Place(Ui.Text(title, 18, true), 0);
+            layout.Place(Ui.Text(summary), 1);
+            layout.Place(Ui.Actions(actions), 2);
+            var card = new Border
+            {
+                Padding = new Thickness(18),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                Child = layout
+            };
+            card.Bind(Border.BorderBrushProperty, card.GetResourceObservable("SystemControlForegroundBaseLowBrush"));
+            return card;
+        }
+    }
+
     internal void SelectView(int index)
     {
         navigation.SelectedIndex = index;
@@ -154,8 +201,11 @@ internal sealed class MainWindow : Window
         {
             1 => policies,
             2 => hunting,
-            _ => groups
+            _ => session.Current is null ? welcome : groups
         };
+        var showingWelcome = ReferenceEquals(body.Content, welcome);
+        projectLabel.IsVisible = projectActions.IsVisible = platformPicker.IsVisible = !showingWelcome;
+        UpdateProjectGuidance();
     }
 
     internal void RefreshContext(bool resetHunting = true)
@@ -165,11 +215,11 @@ internal sealed class MainWindow : Window
             : "No project open";
         if (!session.IsDirty || conflictInstance != session.OpenInstance)
             conflictInstance = null;
-        UpdateProjectGuidance();
         ToolTip.SetTip(projectLabel, session.Path);
         save.IsEnabled = session.IsDirty;
         saveCopy.IsEnabled = session.Current is not null;
         close.IsEnabled = session.Current is not null;
+        ShowView();
         groups.Refresh();
         policies.Refresh();
         if (resetHunting)
@@ -178,11 +228,13 @@ internal sealed class MainWindow : Window
 
     private void UpdateProjectGuidance()
     {
-        projectGuidance.Text = conflictInstance is not null
-            ? "Project file changed or removed. Choose Save a copy to keep your edits."
-            : session.Current is null
-                ? "Select New project to start or Open project to continue."
-                : ActivePlatform is null ? "Choose Windows or macOS in Active platform to manage groups." : "";
+        projectGuidance.Text = (conflictInstance, session.Current, ActivePlatform, navigation.SelectedIndex) switch
+        {
+            (not null, _, _, _) => "Project file changed or removed. Choose Save a copy to keep your edits.",
+            (_, null, _, not 0) => "Select New project to start or Open project to continue.",
+            (_, not null, null, _) => "Choose Windows or macOS in Active platform to manage groups.",
+            _ => ""
+        };
         projectGuidance.IsVisible = projectGuidance.Text.Length > 0;
     }
 
@@ -240,14 +292,38 @@ internal sealed class MainWindow : Window
         Report($"Created {Path.GetFileName(path)}. Project is saved in format {session.FormatVersion}.");
     }
 
-    private async Task<string?> PickNewProjectPath(bool copy = false)
+    private async Task CreateSample()
+    {
+        var openInstance = session.OpenInstance;
+        var path = await PickNewProjectPath(suggestedName: $"{SampleProject.Name}.dcproject");
+        if (path is null)
+            return;
+        if (!IsVisible || openInstance != session.OpenInstance || session.Current is not null)
+        {
+            Report("Project changed. Start the sample again.");
+            return;
+        }
+
+        var project = SampleProject.Create();
+        session.Create(path, project);
+        SelectPlatform(Platform.Windows);
+        SelectView(0);
+        RefreshContext();
+        groups.SelectPracticeGroup(project.Groups.Single(group => group.Platform == Platform.Windows).Id);
+        Report("Sample saved. Try the practice CSV, edit a policy, or run an offline Hunting preset.");
+    }
+
+    private async Task<string?> PickNewProjectPath(bool copy = false, string? suggestedName = null)
     {
         if (pickNewProjectPath is not null)
             return await pickNewProjectPath();
+        var title = copy ? "Save a copy to a new project file" : suggestedName is null
+            ? "Save new local project"
+            : "Save the offline sample";
         using var file = await StorageProvider.SaveFilePickerAsync(new()
         {
-            Title = copy ? "Save a copy to a new project file" : "Save new local project",
-            SuggestedFileName = copy ? $"{Path.GetFileNameWithoutExtension(session.Path)} copy" : "Project",
+            Title = title,
+            SuggestedFileName = copy ? $"{Path.GetFileNameWithoutExtension(session.Path)} copy" : suggestedName ?? "Project",
             DefaultExtension = "dcproject",
             FileTypeChoices = [ProjectFile]
         });

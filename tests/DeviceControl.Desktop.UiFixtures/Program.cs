@@ -91,6 +91,7 @@ internal sealed partial class FixtureApp : Application
                         break;
                     case "--first-run":
                         await ExerciseFirstRun(desktop, window, pickers, root);
+                        await ExerciseSampleProject(desktop, window, pickers, root);
                         break;
                     case "--project-create":
                         await ExerciseProjectCreate(desktop, window, pickers, root);
@@ -114,6 +115,7 @@ internal sealed partial class FixtureApp : Application
                         await ExerciseHuntingCsvPublication();
                         await ExerciseKeyboardWorkflow(desktop, window, root);
                         await ExerciseFirstRun(desktop, window, pickers, root);
+                        await ExerciseSampleProject(desktop, window, pickers, root);
                         await Exercise(desktop, window, pickers, root);
                         await ExerciseGroupsCsvRoundTrip(desktop, window, pickers, root);
                         await ExercisePolicyImport(window, pickers, root);
@@ -1512,9 +1514,104 @@ internal sealed partial class FixtureApp : Application
         }
     }
 
+    private static async Task ExerciseSampleProject(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
+        ScriptedPicker pickers, string root)
+    {
+        window.SelectView(0);
+        await Idle();
+        var path = Path.Combine(root, "offline-sample.dcproject");
+        var occupied = Path.Combine(root, "occupied-sample.dcproject");
+        File.WriteAllText(occupied, "keep these bytes");
+        pickers.NewProjectSelection = () => Task.FromResult<string?>(null);
+        Click(window, "Try the offline sample");
+        Require(window.Session.Current is null && !File.Exists(path), "Cancelling created or opened a sample.");
+
+        pickers.NewProjectSelection = () => Task.FromResult<string?>(occupied);
+        Click(window, "Try the offline sample");
+        Require(window.Session.Current is null && File.ReadAllText(occupied) == "keep these bytes",
+            "Creating a sample changed an occupied destination.");
+
+        pickers.NewProjectSelection = () => Task.FromResult<string?>(path);
+        Click(window, "Try the offline sample");
+        await Idle();
+        var sample = new ProjectStore(path).Load().Project;
+        Require(window.ActivePlatform == Platform.Windows && sample.Name == "Offline sample" &&
+            sample.Groups.Length == 2 && sample.Inventory.Length == 1 && sample.Policies.Length == 2 &&
+            !window.Session.IsDirty, "The sample did not open with both platforms, policies and saved inventory.");
+        var policies = new OfflinePolicies(window.Session);
+        var target = policies.Targets(Platform.Windows).Single();
+        var rule = target.Rules.Single();
+        var results = await HuntingQueries.Fixtures().RunAsync(HuntingPresets.PolicyImpact, CancellationToken.None);
+        var denied = results.Rows.Single(row => row.Value("RemovableStoragePolicyVerdict") == "Deny");
+        var draft = DenyDraftPreview.Create(results, denied.RowNumber, target.Target, rule, DeniedOperation.Write);
+        Require(draft.Rule.ObservedPolicyName == denied.Value("RemovableStoragePolicy"),
+            "The sample policy did not match the built-in denied event.");
+
+        window.SelectView(1);
+        await Idle();
+        var groupsXml = Path.Combine(root, "SampleGroups.xml");
+        var rulesXml = Path.Combine(root, "SampleRules.xml");
+        pickers.Destinations.Enqueue(groupsXml);
+        pickers.Destinations.Enqueue(rulesXml);
+        Click(window, "Export files");
+        await WaitFor(() => Status(window, "Local policy files exported."));
+        var editor = new PolicyEditorService(PolicyPlatform.Windows);
+        editor.Import(PolicyFileFormat.WindowsXmlPair, File.ReadAllText(groupsXml), File.ReadAllText(rulesXml));
+        Require(editor.Report.CanExport && editor.WindowsDenyRules.Single().Name == "Block media",
+            "The sample Windows export lost the practice deny rule or group references.");
+
+        window.SelectPlatform(Platform.MacOS);
+        var macJson = Path.Combine(root, "SampleMac.json");
+        pickers.Destinations.Enqueue(macJson);
+        Click(window, "Export files");
+        await WaitFor(() => File.Exists(macJson) && Status(window, "Local policy files exported."));
+        var macPolicy = MacPolicy.Import(File.ReadAllText(macJson));
+        Require(macPolicy.Snapshot()["rules"]!.AsArray().Count == 1, "The sample macOS export lost its rule.");
+
+        window.SelectPlatform(Platform.Windows);
+        window.SelectView(0);
+        await Idle();
+        var groups = window.GetVisualDescendants().OfType<ListBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Groups on the active platform");
+        groups.SelectedIndex = 0;
+        Click(window, "Try practice CSV");
+        var csv = desktop.Windows.OfType<CsvWindow>().Single();
+        Click(csv, "Preview rows");
+        Require(Status(csv, "1 ready · 1 duplicate · 1 invalid"), "The built-in CSV did not exercise all three statuses.");
+        Click(csv, "Select ready rows");
+        Click(csv, "Apply selected");
+        await WaitFor(() => window.Session.IsDirty);
+        Click(window, "_Save");
+        var saved = new ProjectStore(path).Load().Project;
+        Require(saved.Inventory.Length == 2 &&
+            saved.Groups.Single(group => group.Platform == Platform.Windows).MemberIds.Length == 2 &&
+            saved.Groups.Single(group => group.Platform == Platform.MacOS).MemberIds.Length == 1,
+            "The practice import was not persisted to the selected platform group only.");
+
+        Click(window, "_Close project");
+        await Idle();
+        var late = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var latePath = Path.Combine(root, "late-sample.dcproject");
+        pickers.NewProjectSelection = () => late.Task;
+        Click(window, "Try the offline sample");
+        pickers.OpenPath = path;
+        Click(window, "_Open project");
+        Require(window.Session.Current?.Id == saved.Id, "The sample did not reopen as a standard project.");
+        late.SetResult(latePath);
+        await WaitFor(() => Status(window, "Project changed. Start the sample again."));
+        Require(window.Session.Current?.Id == saved.Id && !File.Exists(latePath),
+            "A late sample destination replaced an already-open project.");
+        Click(window, "_Close project");
+        window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Active platform").SelectedIndex = -1;
+        Console.WriteLine("UI_FIXTURE_OK OfflineSampleProject");
+    }
+
     private static async Task ExerciseFirstRun(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
         ScriptedPicker pickers, string root)
     {
+        window.SelectView(0);
+        await Idle();
         var path = Path.Combine(root, "first-run.dcproject");
         var pickerRequests = 0;
         pickers.NewProjectSelection = () =>
@@ -1522,10 +1619,12 @@ internal sealed partial class FixtureApp : Application
             pickerRequests++;
             return Task.FromResult<string?>(path);
         };
-        Require(Status(window, "Select New project to start or Open project to continue.") &&
-            !Action("_Add group").IsEnabled && !Action("_Add device").IsEnabled, "The first screen does not guide project setup.");
+        Require(VisibleText(window, "Get started") && Action("Try the offline sample").IsEnabled,
+            "The first screen does not guide project setup.");
 
-        Require(!Action("_Close project").IsEnabled, "Close project was enabled with no open project.");
+        Require(!window.GetVisualDescendants().OfType<Button>().Any(button =>
+            button.IsEffectivelyVisible && Equals(button.Content, "_Close project")),
+            "Project editing actions were visible on the welcome screen.");
         Click(window, "_New project");
         var dialog = Dialog("New local project");
         var name = dialog.GetVisualDescendants().OfType<TextBox>().Single();
@@ -1544,6 +1643,7 @@ internal sealed partial class FixtureApp : Application
         await WaitFor(() => !VisibleText(dialog, "Enter a project name."));
         Click(dialog, "Choose save location");
         await WaitFor(() => window.Session.Path == path);
+        await Idle();
         Require(pickerRequests == 1 && window.ActivePlatform is null && !Action("_Add group").IsEnabled &&
             Action("_Add device").IsEnabled && Status(window, "Choose Windows or macOS in Active platform") &&
             Status(window, "Created first-run.dcproject."), "Creating a project did not guide explicit platform selection.");
@@ -1607,7 +1707,7 @@ internal sealed partial class FixtureApp : Application
             AutomationProperties.GetLiveSetting(status) == AutomationLiveSetting.Polite,
             "The project status is not available to copy or announce.");
         Click(window, "_Close project");
-        Require(Status(window, "Select New project to start or Open project to continue."), "Closing lost the project guidance.");
+        await WaitFor(() => VisibleText(window, "Get started"));
         window.GetVisualDescendants().OfType<ComboBox>()
             .Single(box => AutomationProperties.GetName(box) == "Active platform").SelectedIndex = -1;
         Console.WriteLine("UI_FIXTURE_OK FirstRunGroups");
@@ -2891,7 +2991,8 @@ internal sealed partial class FixtureApp : Application
 
     private static void Click(Window window, string name)
     {
-        var button = window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, name));
+        var button = window.GetVisualDescendants().OfType<Button>()
+            .Single(button => button.IsEffectivelyVisible && Equals(button.Content, name));
         Require(button.IsEffectivelyEnabled, $"Button '{name}' is disabled.");
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
