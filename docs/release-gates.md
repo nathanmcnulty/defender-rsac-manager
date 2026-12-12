@@ -47,10 +47,15 @@ The native CSV picker, mapping, selective application, save, and reopen passed
 on the signed app. The project bytes stayed identical during reopen. Both native
 policy XML pickers returned the synthetic pair, and the edited group name was
 verified on disk and in the handoff exported through the native folder picker.
-The exported files matched the SHA-256 manifest. Signed Preview 2
-replacement and removal preserved the
-external project and lock. Microsoft Defender's native XML parser accepted
-both synthetic Linux-handoff XML files and found no group dependency loop.
+The exported files matched the SHA-256 manifest. A deliberately conflicting
+external project revision survived a failed save and cancellation of the
+native Save a copy dialog. Retrying saved the local policy edit and kept the
+existing rule content and inventory. Reopening the recovered file through the
+native picker preserved both the original and recovered file digests.
+
+Signed Preview 2 replacement and removal preserved the external project and
+lock. Microsoft Defender's native XML parser accepted both synthetic
+Linux-handoff XML files and found no group dependency loop.
 The exact macOS archive also completed
 native smoke and project-preserving replacement from Preview 2 on Apple
 Silicon. Apple's property-list parser accepted the synthetic created and
