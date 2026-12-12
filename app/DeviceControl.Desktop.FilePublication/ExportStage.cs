@@ -1,6 +1,3 @@
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-
 namespace DeviceControl.Desktop;
 
 internal sealed class ExportStage(string parent, string prefix) : IDisposable
@@ -25,10 +22,7 @@ internal sealed class ExportStage(string parent, string prefix) : IDisposable
         {
             // Create the directory exclusively with 0700 from the start, on the
             // destination filesystem. Same-user changes are still possible.
-            const uint ownerOnly = 0x1C0;
-            if (Mkdir(name, ownerOnly) != 0)
-                throw new IOException($"Could not create staging directory '{name}'. " +
-                    new Win32Exception(Marshal.GetLastPInvokeError()).Message);
+            ExportDirectory.CreateExclusive(name);
             privateDirectory = name;
             path = System.IO.Path.Combine(name, "stage.tmp");
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -66,7 +60,4 @@ internal sealed class ExportStage(string parent, string prefix) : IDisposable
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
-
-    [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
-    private static extern int Mkdir([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode);
 }

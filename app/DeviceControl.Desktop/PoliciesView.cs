@@ -39,6 +39,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Button import;
     private readonly Button edit;
     private readonly Button export;
+    private readonly Button handoff;
     private readonly Button compare;
     private readonly Button drafts;
     private readonly Button remove;
@@ -71,6 +72,7 @@ internal sealed class PoliciesView : UserControl
         intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
         export = Ui.Button("Export files", () => owner.Run(Export));
+        handoff = Ui.Button("Export handoff", () => owner.Run(() => ExportHandoff()));
         compare = Ui.Button("Compare", () => owner.Run(Compare));
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
         remove = Ui.Button("Remove invalid policy", () => owner.Run(RemoveInvalid));
@@ -91,8 +93,8 @@ internal sealed class PoliciesView : UserControl
             ToolTip.SetTip(row, item.DisplayName);
             return row;
         });
-        export.Classes.Add("workspace-primary");
-        foreach (var button in new[] { label, import, edit, compare, drafts, intune, remove })
+        handoff.Classes.Add("workspace-primary");
+        foreach (var button in new[] { label, import, edit, export, compare, drafts, intune, remove })
             button.Classes.Add("workspace-quiet");
         payload.FontFamily = new FontFamily("monospace");
         payload.FontSize = 13;
@@ -104,7 +106,7 @@ internal sealed class PoliciesView : UserControl
         selectors.Place(label, 0, 1);
         selectors.Place(Ui.Stack(Ui.Text("Import format"), formats), 0, 2);
         layout.Place(selectors, 1);
-        layout.Place(Ui.Actions(export, compare, import, drafts, intune, remove), 2);
+        layout.Place(Ui.Actions(handoff, compare, export, import, drafts, intune, remove), 2);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
         formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
@@ -246,7 +248,7 @@ internal sealed class PoliciesView : UserControl
         import.IsEnabled = formats.IsEnabled && formats.SelectedItem is PolicyFileFormat;
         edit.IsEnabled = selectedDetail?.CanEdit == true;
         edit.IsVisible = selectedDetail is not null;
-        export.IsEnabled = editor?.Report.CanExport == true;
+        handoff.IsEnabled = export.IsEnabled = editor?.Report.CanExport == true;
         compare.IsEnabled = export.IsEnabled && ComparisonBaselines().Length > 0;
         ToolTip.SetTip(compare, compare.IsEnabled
             ? "Compare this policy with another imported policy."
@@ -517,9 +519,48 @@ internal sealed class PoliciesView : UserControl
             .ToArray();
     }
 
-    private Task Compare() => Choice is { } candidate && editor is { Report.CanExport: true } candidateEditor
-        ? PolicyComparisonWindow.Show(owner, candidate, candidateEditor, ComparisonBaselines())
-        : Task.CompletedTask;
+    private async Task Compare()
+    {
+        if (Choice is not { } candidate || editor is not { Report.CanExport: true } candidateEditor)
+            return;
+
+        var project = session.RequireProject();
+        var openInstance = session.OpenInstance;
+        var choice = await PolicyComparisonWindow.Show(owner, candidate, candidateEditor, ComparisonBaselines());
+        if (choice is null)
+            return;
+        if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Policy != candidate.Policy)
+        {
+            owner.Report("The project or selected policy changed. Compare the policies again.");
+            return;
+        }
+
+        await ExportHandoff(choice);
+    }
+
+    private async Task ExportHandoff(PolicyComparisonWindow.HandoffChoice? comparison = null)
+    {
+        if (Policy is not { } policy || editor is not { Report.CanExport: true } currentEditor)
+            return;
+        var project = session.RequireProject();
+        var openInstance = session.OpenInstance;
+        var parent = await owner.PickHandoffParent();
+        if (parent is null)
+        {
+            owner.Report("Handoff canceled. No files were written.");
+            return;
+        }
+        if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Policy != policy)
+        {
+            owner.Report("The project or selected policy changed. Start the handoff again.");
+            return;
+        }
+
+        var baselineDigest = comparison is null ? null : OfflinePolicies.PolicyDigest(comparison.Baseline.Policy);
+        var folder = await Task.Run(() =>
+            new PolicyHandoff(policyExport).Publish(parent, policy, currentEditor, comparison?.Comparison, baselineDigest));
+        owner.Report($"Verified policy handoff saved to '{folder}'.");
+    }
 
     private async Task Export()
     {

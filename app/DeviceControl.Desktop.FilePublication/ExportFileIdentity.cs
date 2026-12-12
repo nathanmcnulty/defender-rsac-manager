@@ -24,22 +24,22 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
         throw new IOException($"Filesystem identity is unsupported for '{path}'.");
     }
 
-    private static SafeFileHandle OpenWindows(string path)
+    private static SafeFileHandle OpenWindows(string path, bool readContents = false)
     {
-        const uint readAttributes = 0x80, shareReadWriteDelete = 7, openExisting = 3;
+        const uint readAttributes = 0x80, genericRead = 0x80000000, shareReadWriteDelete = 7, openExisting = 3;
         const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
-        return CreateFile(path, readAttributes, shareReadWriteDelete, IntPtr.Zero, openExisting,
+        return CreateFile(path, readContents ? genericRead : readAttributes, shareReadWriteDelete, IntPtr.Zero, openExisting,
             backupSemantics | openReparsePoint, IntPtr.Zero);
     }
 
-    internal static ExportFilePin? Pin(string path)
+    internal static ExportFilePin? Pin(string path, bool readContents = false)
     {
         SafeFileHandle? handle = null;
         try
         {
             if (OperatingSystem.IsWindows())
             {
-                handle = OpenWindows(path);
+                handle = OpenWindows(path, readContents);
                 if (handle.IsInvalid)
                 {
                     var error = Marshal.GetLastPInvokeError();
@@ -50,12 +50,14 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
             }
             else
             {
-                // Linux O_PATH and Darwin O_EVTONLY avoid opening for data I/O.
-                // Neither follows the final symlink. Read(handle, ...) checks the file type.
+                // Readable handles use O_NONBLOCK so a competing FIFO cannot block verification.
+                // Identity-only handles use Linux O_PATH or Darwin O_EVTONLY.
+                const int linuxNoFollow = 0x20000, linuxCloseOnExec = 0x80000, linuxNonblock = 0x800, linuxPath = 0x200000;
+                const int macNoFollow = 0x100, macCloseOnExec = 0x1000000, macNonblock = 0x4, macEventOnly = 0x8000;
                 var descriptor = OperatingSystem.IsLinux()
-                    ? OpenLinux(path, 0x200000 | 0x20000 | 0x80000) // O_PATH | O_NOFOLLOW | O_CLOEXEC
+                    ? OpenLinux(path, linuxNoFollow | linuxCloseOnExec | (readContents ? linuxNonblock : linuxPath))
                     : OperatingSystem.IsMacOS()
-                        ? OpenMacOS(path, 0x8000 | 0x100 | 0x1000000) // O_EVTONLY | O_NOFOLLOW | O_CLOEXEC
+                        ? OpenMacOS(path, macNoFollow | macCloseOnExec | (readContents ? macNonblock : macEventOnly))
                         : throw new IOException($"Filesystem identity is unsupported for '{path}'.");
                 if (descriptor < 0)
                 {
@@ -268,6 +270,8 @@ internal readonly record struct ExportFileIdentity(ulong Volume, ulong FileLow, 
 internal sealed class ExportFilePin(SafeFileHandle handle, ExportFileIdentity identity) : IDisposable
 {
     internal ExportFileIdentity Identity { get; } = identity;
+
+    internal FileStream OpenRead() => new(handle, FileAccess.Read);
 
     public void Dispose() => handle.Dispose();
 }

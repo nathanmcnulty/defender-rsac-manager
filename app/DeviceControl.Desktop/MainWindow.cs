@@ -45,6 +45,7 @@ internal sealed class MainWindow : Window
     private readonly Func<Task<string?>>? pickOpenPath;
     private readonly Func<Task<string?>>? pickNewProjectPath;
     private readonly Func<FilePickerSaveOptions, Task<string?>>? pickExportPath;
+    private readonly Func<Task<string?>>? pickHandoffParent;
     private bool closeConfirmationPending;
     private bool confirmedClose;
 
@@ -63,11 +64,12 @@ internal sealed class MainWindow : Window
     internal MainWindow(Func<Task<string?>>? pickOpenPath = null,
         Func<FilePickerSaveOptions, Task<string?>>? pickExportPath = null, PolicyExport? policyExport = null,
         Func<Task<Stream?>>? openIntuneFixture = null, Func<string, Task<string?>>? pickPolicyPath = null,
-        Func<Task<string?>>? pickNewProjectPath = null)
+        Func<Task<string?>>? pickNewProjectPath = null, Func<Task<string?>>? pickHandoffParent = null)
     {
         this.pickOpenPath = pickOpenPath;
         this.pickNewProjectPath = pickNewProjectPath;
         this.pickExportPath = pickExportPath;
+        this.pickHandoffParent = pickHandoffParent;
         Title = "Device Control Manager";
         Width = 1160;
         Height = 770;
@@ -428,6 +430,20 @@ internal sealed class MainWindow : Window
         using var file = await StorageProvider.SaveFilePickerAsync(options);
         return file is null ? null : file.TryGetLocalPath()
             ?? throw new IOException("Choose local filesystem destinations for policy export.");
+    }
+
+    internal async Task<string?> PickHandoffParent()
+    {
+        if (pickHandoffParent is not null)
+            return await pickHandoffParent();
+        var folders = await StorageProvider.OpenFolderPickerAsync(new()
+        {
+            Title = "Choose where to create the policy handoff folder",
+            AllowMultiple = false
+        });
+        using var folder = folders.FirstOrDefault();
+        return folder is null ? null : folder.TryGetLocalPath()
+            ?? throw new IOException("Choose a local folder for the policy handoff.");
     }
 
     private async Task CloseProject()
