@@ -30,6 +30,9 @@ internal sealed class PoliciesView : UserControl
     };
     private readonly TextBlock editReason = Ui.Caption(ReadOnlyReason);
     private readonly TextBlock detailHint = Ui.Caption("Select a group or rule to inspect its contents.");
+    private readonly StackPanel inspection = new() { Spacing = 8 };
+    private readonly TextBlock sourceHeading = Ui.Text("Source", 14, true);
+    private readonly TextBlock sourceNote = Ui.Caption("Review the source for additional settings and conditions.");
     private readonly SelectableTextBlock payload = new() { TextWrapping = TextWrapping.Wrap, Focusable = true };
     private readonly SelectableTextBlock policyId = new() { Focusable = true, FontSize = 13 };
     private readonly Button label;
@@ -122,7 +125,8 @@ internal sealed class PoliciesView : UserControl
         var itemActions = Ui.Stack(detailHint, editReason, edit);
         itemActions.Spacing = 4;
         itemDetail.Place(itemActions, 0);
-        itemDetail.Place(new ScrollViewer { Content = payload }, 1);
+        var inspectionScroll = new ScrollViewer { Content = Ui.Stack(inspection, sourceHeading, sourceNote, payload) };
+        itemDetail.Place(inspectionScroll, 1);
         details.Place(itemDetail, 0, 2);
         layout.Place(details, 5);
         Content = layout;
@@ -138,12 +142,21 @@ internal sealed class PoliciesView : UserControl
             selectedDetail = Item is { } item ? editor?.Read(item) : null;
             payload.Text = selectedDetail is { } detail
                 ? $"{detail.Item.Kind} ID · {detail.Item.Id}{Environment.NewLine}{detail.Payload}" : "";
+            inspection.Children.Clear();
+            if (selectedDetail is { } inspected)
+            {
+                foreach (var field in inspected.Inspection)
+                    inspection.Children.Add(Ui.Stack(Ui.Text(field.Label, 14, true),
+                        new SelectableTextBlock { Text = field.Value, TextWrapping = TextWrapping.Wrap }));
+            }
+            sourceHeading.IsVisible = sourceNote.IsVisible = selectedDetail is not null;
+            inspectionScroll.Offset = default;
             editReason.IsVisible = selectedDetail is { CanEdit: false };
             AutomationProperties.SetHelpText(edit, editReason.IsVisible ? ReadOnlyReason : null);
             UpdateButtons();
         };
         search.TextChanged += (_, _) => ShowItems();
-        editReason.IsVisible = false;
+        sourceHeading.IsVisible = sourceNote.IsVisible = editReason.IsVisible = false;
     }
 
     internal bool FocusSearch() => search.Focus(NavigationMethod.Tab);
@@ -194,10 +207,10 @@ internal sealed class PoliciesView : UserControl
                 var report = editor.Report;
                 if (report.Diagnostics.Count == 0)
                     diagnosticStatus.Text = $"{report.Groups} {(report.Groups == 1 ? "group" : "groups")} · " +
-                        $"{report.Rules} {(report.Rules == 1 ? "rule" : "rules")} · Valid";
+                        $"{report.Rules} {(report.Rules == 1 ? "rule" : "rules")} · Offline checks passed · Native validation pending";
                 else
                 {
-                    diagnosticStatus.Text = $"Policy diagnostics ({report.Diagnostics.Count})";
+                    diagnosticStatus.Text = $"Export blocked · {report.Diagnostics.Count} offline checks need attention";
                     diagnostics.Text = string.Join(Environment.NewLine,
                         report.Diagnostics.Select(issue => $"{issue.Location} · {issue.Message}"));
                     diagnostics.IsVisible = true;
