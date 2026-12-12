@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 
 namespace DeviceControl.Desktop;
 
@@ -118,9 +119,21 @@ internal static class Ui
             if (field.Multiline)
                 input.MinHeight = 64;
             if (field.Assist is { } assist)
+            {
                 body.Children.Add(assist(input));
-            body.Children.Add(Text(field.RequiredMessage is null ? field.Label : $"{field.Label} (required)"));
-            body.Children.Add(input);
+                body.Children.Add(new Expander
+                {
+                    Header = $"Advanced · {field.Label}",
+                    Content = input,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch
+                });
+            }
+            else
+            {
+                body.Children.Add(Text(field.RequiredMessage is null ? field.Label : $"{field.Label} (required)"));
+                body.Children.Add(input);
+            }
             if (field.RequiredMessage is not { } requiredMessage)
                 continue;
             var error = Text(requiredMessage);
@@ -156,7 +169,13 @@ internal static class Ui
         });
         apply.IsDefault = true;
         panel.Children.Add(Actions(apply, cancel));
-        dialog.Opened += (_, _) => inputs[0].Focus(NavigationMethod.Tab);
+        dialog.Opened += (_, _) =>
+        {
+            if (fields[0].Assist is null)
+                inputs[0].Focus(NavigationMethod.Tab);
+            else
+                body.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault()?.Focus(NavigationMethod.Tab);
+        };
         return dialog.ShowDialog<string[]?>(owner);
     }
 

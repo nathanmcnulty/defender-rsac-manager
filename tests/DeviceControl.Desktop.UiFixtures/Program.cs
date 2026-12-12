@@ -1129,8 +1129,13 @@ internal sealed partial class FixtureApp : Application
             Click(window, "Edit selected item");
             Window? dialog = null;
             await WaitFor(() => (dialog = desktop.Windows.SingleOrDefault(candidate => candidate.Title == "Edit policy item")) is not null);
-            var references = dialog!.GetVisualDescendants().OfType<TextBox>()
-                .Single(box => box.Watermark == "Included group IDs (comma or newline separated)");
+            const string includedIds = "Included group IDs (comma or newline separated)";
+            var opened = dialog ?? throw new InvalidOperationException("The policy editor did not open.");
+            var advanced = opened.GetVisualDescendants().OfType<Expander>()
+                .Single(section => Equals(section.Header, $"Advanced · {includedIds}"));
+            advanced.IsExpanded = true;
+            await WaitFor(() => opened.GetVisualDescendants().OfType<TextBox>().Any(box => box.Watermark == includedIds));
+            var references = opened.GetVisualDescendants().OfType<TextBox>().Single(box => box.Watermark == includedIds);
             Require(references.AcceptsReturn, "The reference field does not accept newlines.");
             references.Focus();
             references.SelectAll();
@@ -1387,6 +1392,12 @@ internal sealed partial class FixtureApp : Application
             Status(window, "Offline checks passed") && Status(window, "Native validation pending"),
             "The inspector did not resolve group names, decode operations, or label the scope of validation.");
         dialog = await OpenEdit();
+        await WaitFor(() => dialog.GetVisualDescendants().OfType<Expander>().Count() == 2);
+        var advanced = dialog.GetVisualDescendants().OfType<Expander>().ToArray();
+        Require(advanced.All(section => !section.IsExpanded) && Status(dialog, "First"),
+            "The current named membership was hidden or advanced IDs were expanded by default.");
+        foreach (var section in advanced)
+            section.IsExpanded = true;
         await WaitFor(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(field => field.Watermark == refsField));
         var fields = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
         Require(fields.All(field => field.Watermark != nameField) &&

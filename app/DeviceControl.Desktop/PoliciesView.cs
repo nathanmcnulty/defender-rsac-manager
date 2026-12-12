@@ -511,9 +511,23 @@ internal sealed class PoliciesView : UserControl
 
     private static Control NamedGroups(string label, IReadOnlyList<PolicyItem> groups, TextBox input)
     {
-        var chooser = new ComboBox { ItemsSource = groups, PlaceholderText = "Choose a policy group" };
+        var chooser = new ComboBox
+        {
+            ItemsSource = groups, PlaceholderText = "Choose a policy group",
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch
+        };
         chooser.ItemTemplate = new FuncDataTemplate<PolicyItem>((group, _) =>
-            Ui.Text($"{(string.IsNullOrWhiteSpace(group?.Name) ? "(unnamed)" : group.Name)} · {group?.Id}"));
+        {
+            if (group is null)
+                return new TextBlock();
+            var name = Ui.Text($"{DisplayName(group)} · {group.Id}");
+            name.TextWrapping = TextWrapping.NoWrap;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTip.SetTip(name, name.Text);
+            return name;
+        });
+        var membership = Ui.Caption("");
+        AutomationProperties.SetLiveSetting(membership, AutomationLiveSetting.Polite);
         AutomationProperties.SetName(chooser, label);
         var change = Ui.Button("Add group", Toggle);
         AutomationProperties.SetName(change, $"Change {label.ToLowerInvariant()} membership");
@@ -524,14 +538,21 @@ internal sealed class PoliciesView : UserControl
         chooser.SelectionChanged += (_, _) => Update();
         input.TextChanged += (_, _) => Update();
         Update();
-        return Ui.Stack(Ui.Text(label, 14, true), actions);
+        return Ui.Stack(Ui.Text(label, 14, true), membership, actions);
 
         void Update()
         {
             var group = chooser.SelectedItem as PolicyItem;
+            var references = PolicyEditorService.ParseGroupReferences(input.Text ?? "");
             change.IsEnabled = group is not null;
-            change.Content = group is not null && PolicyEditorService.ParseGroupReferences(input.Text ?? "")
-                .Any(reference => SameGroup(reference, group)) ? "Remove group" : "Add group";
+            change.Content = group is not null && references.Any(reference => SameGroup(reference, group))
+                ? "Remove group" : "Add group";
+            var names = references.Select(reference =>
+            {
+                var matches = groups.Where(candidate => SameGroup(reference, candidate)).Take(2).ToArray();
+                return matches.Length == 1 ? DisplayName(matches[0]) : "Unresolved group";
+            });
+            membership.Text = references.Length == 0 ? "No groups selected." : string.Join(", ", names);
         }
 
         void Toggle()
@@ -543,6 +564,9 @@ internal sealed class PoliciesView : UserControl
                 ? references.Where(reference => !SameGroup(reference, group))
                 : references.Append(group.Id));
         }
+
+        static string DisplayName(PolicyItem group) =>
+            string.IsNullOrWhiteSpace(group.Name) ? "(unnamed)" : group.Name;
 
         static bool SameGroup(string reference, PolicyItem group) =>
             Guid.TryParse(reference, out var id) && id == Guid.Parse(group.Id);
