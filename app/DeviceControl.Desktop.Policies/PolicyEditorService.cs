@@ -85,6 +85,28 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         return items.Where(item => item.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase)).ToArray();
     }
 
+    public PolicyItem? DiagnosticItem(PolicyDiagnostic diagnostic)
+    {
+        if (Platform == PolicyPlatform.Windows)
+        {
+            var matches = items.Where(item => diagnostic.Location.StartsWith(item.Kind == PolicyItemKind.Group
+                ? $"Groups.xml/Group[{item.Id}]"
+                : $"PolicyRules.xml/PolicyRule[{item.Id}]", StringComparison.Ordinal)).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0] : null;
+        }
+
+        var parts = diagnostic.Location.Split('/', 4);
+        if (parts.Length < 3 || parts[0] != "$" || !int.TryParse(parts[2], out var index))
+            return null;
+        PolicyItemKind? kind = parts[1] switch
+        {
+            "groups" => PolicyItemKind.Group,
+            "rules" => PolicyItemKind.Rule,
+            _ => null
+        };
+        return items.FirstOrDefault(item => item.Kind == kind && item.Index == index);
+    }
+
     public PolicyDetail Read(PolicyItem item)
     {
         RequireCurrent(item);

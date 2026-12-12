@@ -72,7 +72,10 @@
           <TextBox Grid.Row="9" x:Name="DraftReview" IsVisible="False" MinHeight="100" MaxHeight="200" IsReadOnly="True"
                    AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="Draft review details" />
           <CheckBox Grid.Row="10" x:Name="ConfirmBox" Content="I reviewed the target, rule, operation, and wider match scope." />
-          <Button Grid.Row="11" x:Name="SaveDraftButton" Content="Save local draft" />
+          <WrapPanel Grid.Row="11" ItemSpacing="8" LineSpacing="8">
+            <Button x:Name="SaveDraftButton" Content="Save local draft" />
+            <Button x:Name="OpenDraftTargetButton" Content="Open target policy" IsVisible="False" />
+          </WrapPanel>
           <TextBlock Grid.Row="12" x:Name="DraftStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
           <WrapPanel Grid.Row="13" ItemSpacing="8" LineSpacing="8">
             <ComboBox x:Name="PlatformBox" PlaceholderText="Candidate platform" AutomationProperties.Name="Candidate platform" />

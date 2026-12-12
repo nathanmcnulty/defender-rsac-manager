@@ -4,7 +4,7 @@ using DeviceControl.Formats.Windows;
 
 namespace DeviceControl.Desktop.Policies;
 
-public sealed record PolicyInspectionField(string Label, string Value);
+public sealed record PolicyInspectionField(string Label, string Value, bool IsWarning = false);
 
 internal static class PolicyInspection
 {
@@ -51,6 +51,11 @@ internal static class PolicyInspection
                 var mask = WindowsPolicy.ReadAccessMask(entry);
                 var operations = mask is uint value ? DecodeWindowsOperations(value) : "Uninterpreted access mask";
                 fields.Add(new(action, operations));
+                if (mask is null || (mask.Value & ~127u) != 0 ||
+                    entry.Elements().Any(element => element.Name.LocalName is not ("Type" or "Options" or "AccessMask")))
+                {
+                    fields.Add(new("Review entry source", "Additional access bits or entry conditions need manual review.", IsWarning: true));
+                }
             }
         }
         return fields.AsReadOnly();
@@ -77,7 +82,7 @@ internal static class PolicyInspection
                 }));
                 if (query["clauses"] is JsonArray clauses)
                     foreach (var clause in clauses)
-                        fields.Add(new("Condition", MacCondition(clause)));
+                        fields.Add(MacCondition(clause));
             }
         }
         else
@@ -105,7 +110,7 @@ internal static class PolicyInspection
     private static PolicyInspectionField WindowsCondition(XElement condition, Func<string, string> groupLabel)
     {
         if (condition.HasElements || condition.HasAttributes)
-            return new($"Uninterpreted condition · {condition.Name}", "See source");
+            return new($"Uninterpreted condition · {condition.Name}", "See source", IsWarning: true);
 
         return condition.Name.ToString() switch
         {
@@ -117,7 +122,7 @@ internal static class PolicyInspection
             "InstancePathId" => new("Instance path", condition.Value),
             "HardwareId" => new("Hardware ID", condition.Value),
             "FriendlyNameId" => new("Friendly name", condition.Value),
-            _ => new($"Uninterpreted condition · {condition.Name}", condition.Value)
+            _ => new($"Uninterpreted condition · {condition.Name}", condition.Value, IsWarning: true)
         };
     }
 
@@ -131,19 +136,21 @@ internal static class PolicyInspection
         return operations.Count == 0 ? "No operations specified" : string.Join(", ", operations);
     }
 
-    private static string MacCondition(JsonNode? clause)
+    private static PolicyInspectionField MacCondition(JsonNode? clause)
     {
         if (clause is not JsonObject condition || String(condition["$type"]) is not { } type)
-            return "See source";
+            return new("Uninterpreted condition", "See source", IsWarning: true);
         var label = type switch
         {
             "primaryId" => "Primary device type",
             "serialNumber" => "Serial number",
             "vendorId" => "Vendor ID",
             "productId" => "Product ID",
-            _ => $"See source for {type}"
+            _ => null
         };
-        return String(condition["value"]) is { } value ? $"{label} · {value}" : label;
+        return label is not null && String(condition["value"]) is { } value
+            ? new(label, value)
+            : new($"Uninterpreted condition · {type}", "See source", IsWarning: true);
     }
 
     private static void AddReferences(List<PolicyInspectionField> fields, string label, IEnumerable<string> ids,

@@ -43,6 +43,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Button compare;
     private readonly Button drafts;
     private readonly Button remove;
+    private readonly Button jumpToIssue;
     private readonly Button intune;
     private readonly Func<Task<Stream?>> openIntuneFixture;
     private readonly Func<string, Task<string?>>? pickPolicyPath;
@@ -76,6 +77,15 @@ internal sealed class PoliciesView : UserControl
         compare = Ui.Button("Compare", () => owner.Run(Compare));
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
         remove = Ui.Button("Remove invalid policy", () => owner.Run(RemoveInvalid));
+        jumpToIssue = Ui.Button("Inspect affected item", JumpToIssue);
+        jumpToIssue.Classes.Add("workspace-quiet");
+        jumpToIssue.IsVisible = false;
+        ToolTip.SetTip(jumpToIssue, "Place the caret in a diagnostic line to inspect that group or rule.");
+        diagnostics.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBox.CaretIndexProperty)
+                UpdateDiagnosticNavigation();
+        };
         items.Classes.Add("workspace-list");
         ScrollViewer.SetHorizontalScrollBarVisibility(items, ScrollBarVisibility.Disabled);
         items.ItemTemplate = new FuncDataTemplate<ItemChoice>((choice, _) =>
@@ -120,7 +130,7 @@ internal sealed class PoliciesView : UserControl
         ScrollViewer.SetVerticalScrollBarVisibility(diagnostics, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(policyId, "Local policy ID");
         AutomationProperties.SetName(payload, "Policy item ID and contents");
-        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus), diagnostics), 3);
+        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus, jumpToIssue), diagnostics), 3);
         layout.Place(search, 4);
         var details = new Grid { ColumnDefinitions = new("2*,1,3*"), ColumnSpacing = 14 };
         details.Place(items, 0);
@@ -150,7 +160,7 @@ internal sealed class PoliciesView : UserControl
             if (selectedDetail is { } inspected)
             {
                 foreach (var field in inspected.Inspection)
-                    inspection.Children.Add(Ui.Stack(Ui.Text(field.Label, 14, true),
+                    inspection.Children.Add(Ui.Stack(Ui.Text(field.IsWarning ? $"Review · {field.Label}" : field.Label, 14, true),
                         new SelectableTextBlock { Text = field.Value, TextWrapping = TextWrapping.Wrap }));
             }
             sourceHeading.IsVisible = sourceNote.IsVisible = selectedDetail is not null;
@@ -217,6 +227,7 @@ internal sealed class PoliciesView : UserControl
                     diagnosticStatus.Text = $"Export blocked · {report.Diagnostics.Count} offline checks need attention";
                     diagnostics.Text = string.Join(Environment.NewLine,
                         report.Diagnostics.Select(issue => $"{issue.Location} · {issue.Message}"));
+                    diagnostics.CaretIndex = 0;
                     diagnostics.IsVisible = true;
                 }
             }
@@ -254,10 +265,38 @@ internal sealed class PoliciesView : UserControl
             ? "Compare this policy with another imported policy."
             : "Import another policy in the same format to compare.");
         detailHint.IsVisible = selectedDetail is null && items.ItemCount > 0;
+        UpdateDiagnosticNavigation();
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
         remove.IsVisible = Policy is not null && editor?.Report.CanExport != true;
         remove.IsEnabled = remove.IsVisible && !drafts.IsEnabled;
         intune.IsEnabled = !previewInProgress && owner.ActivePlatform is not null;
+    }
+
+    private PolicyItem? ActiveDiagnosticItem()
+    {
+        if (editor is not { } current || diagnostics.Text is not { } text || !diagnostics.IsVisible)
+            return null;
+        var line = text.AsSpan(0, Math.Min(diagnostics.CaretIndex, text.Length)).Count('\n');
+        return line < current.Report.Diagnostics.Count
+            ? current.DiagnosticItem(current.Report.Diagnostics[line])
+            : null;
+    }
+
+    private void UpdateDiagnosticNavigation()
+    {
+        jumpToIssue.IsVisible = diagnostics.IsVisible;
+        jumpToIssue.IsEnabled = ActiveDiagnosticItem() is not null;
+    }
+
+    private void JumpToIssue()
+    {
+        if (ActiveDiagnosticItem() is not { } item)
+            return;
+        search.Text = "";
+        ShowItems(item);
+        if (items.SelectedItem is { } row)
+            items.ScrollIntoView(row);
+        items.Focus(NavigationMethod.Tab);
     }
 
     private string EmptyPolicyGuidance() =>
@@ -634,7 +673,7 @@ internal sealed class PoliciesView : UserControl
         }
     }
 
-    private async Task ViewDrafts()
+    internal async Task ViewDrafts()
     {
         if (Choice is not { } choice)
             return;
@@ -675,6 +714,7 @@ internal sealed class PoliciesView : UserControl
         {
             Text = $"Policy ID · {choice.Policy.Id}", Focusable = true
         });
+        header.Children.Add(Ui.Caption("These reviews record evidence. Policy changes are made separately."));
         if (reviews.Any(draft => draft.Provenance?.PolicySha256 != current))
             header.Children.Add(Ui.Text("To review the current policy, open Hunting and select the deny event. " +
                 "Choose Load project policies, select this policy, rule and operation, then choose Review draft."));

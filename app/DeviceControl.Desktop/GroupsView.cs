@@ -13,7 +13,7 @@ internal sealed class GroupsView : UserControl
 {
     private readonly MainWindow owner;
     private readonly ProjectSession session;
-    private readonly TextBox groupSearch = Ui.Input("Search groups");
+    private readonly TextBox groupSearch = Ui.Input("Search inventory groups");
     private readonly TextBox deviceSearch = Ui.Input("Search name, VID:PID, or serial");
     private readonly ListBox groupList = new();
     private readonly ListBox deviceList = new();
@@ -100,7 +100,7 @@ internal sealed class GroupsView : UserControl
             button.Classes.Add("workspace-quiet");
         var groupTools = Ui.Actions(create, rename, deleteGroup);
         groupTools.ItemSpacing = 2;
-        var groups = Column(Heading("Groups", groupTools), groupSearch, groupInfo, groupList);
+        var groups = Column(Heading("Inventory groups", groupTools), groupSearch, groupInfo, groupList);
 
         var deviceTools = Ui.Actions(practiceCsv, import, addDevice);
         deviceTools.ItemSpacing = 3;
@@ -191,7 +191,7 @@ internal sealed class GroupsView : UserControl
                     $"No groups for {MainWindow.PlatformLabel(platform.Value)} yet. Select Add group to create one.",
                 _ when groups.Length == 0 => "No groups match your search. Clear or change the search.",
                 _ when Group is null => "Select a group to manage its devices or import a CSV.",
-                _ => ""
+                _ => "Membership changes only this project's inventory."
             };
             groupInfo.IsVisible = groupInfo.Text.Length > 0;
             UpdateActions();

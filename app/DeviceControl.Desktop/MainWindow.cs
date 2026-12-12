@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using DeviceControl.Hunting;
 using DeviceControl.Projects;
 
 namespace DeviceControl.Desktop;
@@ -92,6 +93,7 @@ internal sealed class MainWindow : Window
                     RefreshContext(resetHunting: false);
                 return Task.FromResult(added);
             },
+            OpenDraftTarget = target => Run(() => OpenDraftTarget(target)),
             PreviewCandidatesAsync = PreviewCandidate
         });
         groups = new GroupsView(this, session);
@@ -234,6 +236,23 @@ internal sealed class MainWindow : Window
     {
         navigation.SelectedIndex = index;
         ShowView();
+    }
+
+    private async Task OpenDraftTarget(LocalPolicyTarget target)
+    {
+        if (session.Current is not { } project || project.Id.ToString() != target.ProjectId ||
+            !Guid.TryParse(target.PolicyId, out var policyId) ||
+            !project.Policies.Any(policy => policy.Id == policyId && policy.Platform == Platform.Windows) ||
+            !project.DenyDrafts.Any(draft => draft.PolicyId == policyId))
+        {
+            Report("This review's target policy is no longer in the open project.");
+            return;
+        }
+
+        SelectPlatform(Platform.Windows);
+        SelectView(1);
+        policies.Refresh(policyId);
+        await policies.ViewDrafts();
     }
 
     private void ShowView()
