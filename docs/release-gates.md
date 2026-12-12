@@ -2,7 +2,7 @@
 
 Close a gate by recording the tested commit, platform and version, observable outcome, and private evidence link. Use disposable lab targets for live checks. Record interrupted or unavailable runs with the reason and leave their gates open.
 
-The first public preview covers the portable offline app. Before publishing,
+The public preview covers the portable offline app. Before publishing,
 identify the exact source commit and archive digests, verify the portable
 lifecycle and native picker workflows for the selected archives, and record
 the signing status and known limitations in the release notes. Live Graph
@@ -21,9 +21,22 @@ separate lab qualifications.
 | Windows Intune | Import native Windows profiles and reusable groups. Preview then create and update disposable, unassigned resources and verify read-back. Check both clone-for-profile and in-place behavior. | Open |
 | macOS Intune | Import a custom macOS configuration. Preview then create and update a disposable, unassigned configuration and verify read-back, including unrelated settings and scope tags. | Open |
 | Intune failure recovery | Verify shared-use warnings, stale-edit rejection, snapshots, stopping on partial failure, and reconciliation after uncertain create. Interrupt one multi-write run, reconcile which writes landed, exercise the documented recovery, and check resulting resources and references by read-back. Keep live write targets disposable. Read back assignments and require an empty collection before each live update and after each live creation, update, or recovery. Run Windows and macOS assigned-profile fixture updates with nonempty known assignments and assert identical before and after assignments. | Open |
-| Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | Pending native macOS picker verification and final release review. [Administrator guide](admin-guide.md) |
+| Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | Preview 2 published. Native picker and lab qualifications for stable release remain separate. [Preview 2 evidence](#published-preview-2) |
 
-## .NET 10 preview evidence
+## Published Preview 2
+
+[Preview 2](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2)
+ships archives built from `30bb3beab2a8e4afa12ab6e05c99e396eeff71cf`.
+The Windows archive is timestamp-signed. The macOS archive is unsigned and
+unnotarized. Hosted native smoke, same-archive replacement and portable removal
+passed for all three packages. Linux also passed a native replacement from
+Preview 1 and the pinned .NET 8 baseline. Published checksums matched the
+independently verified archives.
+
+- [Portable build and lifecycle run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/48964538803)
+- [Windows signing and lifecycle run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/48965035472)
+
+## Historical .NET 10 candidate evidence
 
 The proposed offline binaries were built from
 `2f9d251fd50ef9ddd17b5767324450bc2c440412` with SDK 10.0.405.

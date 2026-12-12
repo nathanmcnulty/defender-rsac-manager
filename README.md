@@ -1,7 +1,41 @@
-# defender-rsac-manager
-Cross-platform editor for Microsoft Defender Removable Storage Access Control policies
+# Device Control Manager
 
-[Preview quickstart](docs/admin-guide.md) · [Offline desktop workflows and packaged smoke](app/DeviceControl.Desktop/README.md) · [Framework decision](docs/desktop-framework.md) · [Release gates](docs/release-gates.md)
+Review and edit Microsoft Defender removable-storage policies on Windows, macOS,
+and Linux. Keep an inventory, inspect policy groups and rules, and export policy
+files for validation and handoff.
+
+## Download Preview 2
+
+| Desktop | Download | Package trust |
+| --- | --- | --- |
+| Windows x64 | [ZIP][windows] | App and first-party assemblies signed with timestamped Authenticode |
+| macOS arm64 | [ZIP][macos] | Unsigned and unnotarized. macOS may block the downloaded app. |
+| Linux x64 | [tar.gz][linux] | Portable archive with published checksums |
+
+Download [SHA256SUMS][checksums] from the same [release][release], then follow the
+[verification and launch steps](docs/admin-guide.md#verify-and-install-a-portable-package).
+
+[windows]: https://github.com/nathanmcnulty/defender-rsac-manager/releases/download/v0.1.0-preview.2/DeviceControl.Desktop-win-x64.zip
+[macos]: https://github.com/nathanmcnulty/defender-rsac-manager/releases/download/v0.1.0-preview.2/DeviceControl.Desktop-osx-arm64.zip
+[linux]: https://github.com/nathanmcnulty/defender-rsac-manager/releases/download/v0.1.0-preview.2/DeviceControl.Desktop-linux-x64.tar.gz
+[checksums]: https://github.com/nathanmcnulty/defender-rsac-manager/releases/download/v0.1.0-preview.2/SHA256SUMS
+[release]: https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2
+
+## Try it offline
+
+Choose **Try the offline sample** to practice importing inventory, editing a
+policy, and reviewing a Hunting result with synthetic data. The preview covers
+local policy workflows and file export. Live Graph, Intune deployment, and
+endpoint enforcement have separate [qualification requirements](docs/release-gates.md).
+
+[Five-minute walkthrough](docs/admin-guide.md#try-the-offline-workflow) ·
+[Roadmap](docs/roadmap.md) ·
+[Report an issue](https://github.com/nathanmcnulty/defender-rsac-manager/issues/new/choose)
+
+![The Preview 2 Groups workspace with a Windows practice group and two synthetic devices](docs/screenshots/preview-2-inventory.png)
+
+[Policy inspector](docs/screenshots/preview-2-policies.png) ·
+[Offline Hunting](docs/screenshots/preview-2-hunting.png)
 
 ## License
 
