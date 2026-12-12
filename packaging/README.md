@@ -107,8 +107,8 @@ replacement and removal.
 Use **Sign Windows desktop candidate** in GitHub Actions and dispatch from
 `main` as `nathanmcnulty`. The workflow and verifier come from the exact
 dispatch commit. The product checkout is pinned separately to
-`30bb3beab2a8e4afa12ab6e05c99e396eeff71cf`, the source of the desktop
-redesign candidate. To sign another source commit, review a change
+the `APPROVED_SOURCE_SHA` recorded in the workflow. The pin for the current
+offline handoff candidate is `4e5a91f8b9570dee7f437684cbda5c0b8ee256d4`. To sign another source commit, review a change
 to `APPROVED_SOURCE_SHA` and land it on canonical `main` before dispatching.
 
 The signing job uses the `artifact-signing` GitHub environment. Restrict its
