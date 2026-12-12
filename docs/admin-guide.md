@@ -141,6 +141,29 @@ new pair using the [native lab procedure](release-gates.md#native-validation).
 See the [export rollback details](../app/DeviceControl.Desktop/README.md#native-ui-regression-harness)
 for how the app handles occupied destinations.
 
+## Review and hand off a policy
+
+Available in current source after Preview 2.
+
+1. Select a group or rule in **Policies** to review matching conditions,
+   named group references, and configured operations. Scroll to **Source**
+   for the XML or JSON and any additional conditions.
+2. Use **Edit selected item** to add or remove included and excluded groups
+   by name. The advanced ID fields remain available for direct edits.
+3. To compare revisions, import a baseline of the same format and select the
+   candidate. Choose **Compare**, then select the baseline explicitly. Inspect
+   the differences before choosing **Export compared handoff**. For an export
+   without a baseline, choose **Export handoff** from the Policies view.
+4. Choose a parent folder. The app creates a new handoff folder with the
+   policy files, `Review.md`, and `manifest.json`. Match the SHA-256 of
+   each file to the manifest and follow the native validation steps in the
+   report. If the app reports an incomplete handoff, start a fresh export.
+
+**Offline checks passed** describes the checks the app can run locally.
+Validate the files and confirm endpoint behavior separately before relying
+on the policy. Review what the policy payload itself contains before sharing
+the handoff.
+
 ## Preview an Intune fixture offline
 
 1. In **Policies**, select the active platform to match the fixture, then choose

@@ -10,7 +10,9 @@ namespace DeviceControl.Desktop;
 
 internal static class PolicyComparisonWindow
 {
-    internal static Task Show(Window owner, OfflinePolicies.PolicyChoice candidate,
+    internal sealed record HandoffChoice(OfflinePolicies.PolicyChoice Baseline, PolicyComparison Comparison);
+
+    internal static Task<HandoffChoice?> Show(Window owner, OfflinePolicies.PolicyChoice candidate,
         PolicyEditorService candidateEditor, IReadOnlyList<OfflinePolicies.PolicyChoice> baselines)
     {
         var choices = new ComboBox { ItemsSource = baselines, PlaceholderText = "Choose a baseline policy" };
@@ -34,18 +36,25 @@ internal static class PolicyComparisonWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = layout
         };
+        HandoffChoice? selected = null;
         var close = Ui.Button("Close", () => dialog.Close());
         close.IsCancel = true;
-        layout.Place(Ui.Actions(close), 2);
+        var export = Ui.Button("Export compared handoff", () => dialog.Close(selected));
+        export.IsEnabled = false;
+        layout.Place(Ui.Actions(export, close), 2);
         report.Text = "Choose an imported policy as the baseline for this comparison.";
         choices.SelectionChanged += (_, _) =>
         {
+            selected = null;
+            export.IsEnabled = false;
             if (choices.SelectedItem is not OfflinePolicies.PolicyChoice baseline)
                 return;
             try
             {
                 var comparison = PolicyComparison.Compare(OfflinePolicies.Read(baseline.Policy), candidateEditor);
                 report.Text = Format(comparison);
+                selected = new(baseline, comparison);
+                export.IsEnabled = true;
             }
             catch (Exception exception)
             {
@@ -53,7 +62,7 @@ internal static class PolicyComparisonWindow
             }
         };
         dialog.Opened += (_, _) => choices.Focus(NavigationMethod.Tab);
-        return dialog.ShowDialog(owner);
+        return dialog.ShowDialog<HandoffChoice?>(owner);
     }
 
     private static string Format(PolicyComparison comparison)

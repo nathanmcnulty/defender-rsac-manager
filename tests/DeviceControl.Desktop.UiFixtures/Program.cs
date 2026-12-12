@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia.Input;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Avalonia;
@@ -59,6 +60,7 @@ internal sealed partial class FixtureApp : Application
         if (args is ["--policy-export"])
         {
             ExercisePolicyExportArtifactRetention();
+            ExercisePolicyHandoff();
             return 0;
         }
         if (args is ["--hunting-csv-publication"])
@@ -80,7 +82,7 @@ internal sealed partial class FixtureApp : Application
         var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
         var pickers = new ScriptedPicker();
         var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move, pickers.MoveBackup),
-            pickers.OpenIntune, pickers.OpenPolicy, pickers.NewProjectPath);
+            pickers.OpenIntune, pickers.OpenPolicy, pickers.NewProjectPath, () => Task.FromResult(pickers.HandoffParent));
         desktop.MainWindow = window;
         window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
         {
@@ -116,6 +118,7 @@ internal sealed partial class FixtureApp : Application
                         break;
                     default:
                         ExercisePolicyExportArtifactRetention();
+                        ExercisePolicyHandoff();
                         await ExerciseHuntingCsvPublication();
                         await ExerciseKeyboardWorkflow(desktop, window, root);
                         await ExerciseFirstRun(desktop, window, pickers, root);
@@ -308,6 +311,67 @@ internal sealed partial class FixtureApp : Application
         var directory = Directory.CreateTempSubdirectory(prefix).FullName;
         // The publisher reports resolved paths. The system temp directory may be an alias on macOS.
         return Path.GetDirectoryName(ExportDestinationPath.Resolve(Path.Combine(directory, "fixture")))!;
+    }
+
+    private static void ExercisePolicyHandoff()
+    {
+        var root = CreateFixtureDirectory("device-control-policy-handoff-");
+        try
+        {
+            var baseline = new ProjectPolicy(Guid.NewGuid(), "Local tenant label should not be exported", Platform.Windows,
+                PolicyFileFormat.WindowsXmlPair.ToString(), WindowsGroups, WindowsRules);
+            var policy = baseline with { Secondary = WindowsRules.Replace(FirstWindowsId, SecondWindowsId) };
+            var editor = OfflinePolicies.Read(policy);
+            var comparison = PolicyComparison.Compare(OfflinePolicies.Read(baseline), editor);
+            var seen = new List<string>();
+            var handoff = new PolicyHandoff(new PolicyExport((source, target) =>
+            {
+                seen.Add(Path.GetFileName(target));
+                ExportFileMove.ToVacantPath(source, target);
+            }));
+            var folder = handoff.Publish(root, policy, editor, comparison, OfflinePolicies.PolicyDigest(baseline));
+            Require(seen.SequenceEqual(new[] { "Groups.xml", "PolicyRules.xml", PolicyHandoff.ReportName, PolicyHandoff.ManifestName }),
+                "The handoff published its manifest before the verified payloads.");
+            var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, PolicyHandoff.ManifestName)))!;
+            Require((string?)manifest["policyRevision"] == OfflinePolicies.PolicyDigest(policy) &&
+                (string?)manifest["baselineRevision"] == OfflinePolicies.PolicyDigest(baseline) &&
+                (string?)manifest["platform"] == "Windows" && !string.IsNullOrWhiteSpace((string?)manifest["appVersion"]),
+                "The handoff omitted the platform, version or review revisions.");
+            foreach (var file in manifest["files"]!.AsArray())
+            {
+                var bytes = File.ReadAllBytes(Path.Combine(folder, (string)file!["name"]!));
+                Require(string.Equals((string?)file["sha256"], Convert.ToHexString(SHA256.HashData(bytes)),
+                    StringComparison.OrdinalIgnoreCase), "A manifest checksum did not match the final file bytes.");
+            }
+            var report = File.ReadAllText(Path.Combine(folder, PolicyHandoff.ReportName));
+            Require(report.Contains("Included or excluded group references changed.", StringComparison.Ordinal) &&
+                report.Contains("MpCmdRun.exe", StringComparison.Ordinal) && !report.Contains(baseline.Name, StringComparison.Ordinal),
+                "The report lost useful review guidance or included a project label.");
+
+            var corrupted = new PolicyHandoff(new PolicyExport((source, target) =>
+            {
+                if (Path.GetFileName(target) == "PolicyRules.xml")
+                    File.AppendAllText(source, "tampered");
+                ExportFileMove.ToVacantPath(source, target);
+            }));
+            var error = ExpectExportFailure(() => corrupted.Publish(root, policy, editor));
+            var incomplete = Directory.GetDirectories(root).Single(path => path != folder);
+            Require(error.Message.Contains("Checksum verification failed", StringComparison.Ordinal) &&
+                !File.Exists(Path.Combine(incomplete, PolicyHandoff.ManifestName)),
+                "A handoff with corrupted output received a completion manifest.");
+
+            var mac = new ProjectPolicy(Guid.NewGuid(), "Mac fixture", Platform.MacOS, PolicyFileFormat.MacJson.ToString(),
+                MacJson, null);
+            var macFolder = new PolicyHandoff(new PolicyExport()).Publish(root, mac, OfflinePolicies.Read(mac));
+            Require(File.Exists(Path.Combine(macFolder, "DeviceControl.json")) &&
+                File.ReadAllText(Path.Combine(macFolder, PolicyHandoff.ReportName)).Contains("mdatp device-control policy validate",
+                    StringComparison.Ordinal), "The macOS handoff did not contain its JSON and native validation instructions.");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+        Console.WriteLine("UI_FIXTURE_OK PolicyHandoff");
     }
 
     private static string FindStage(string root, string prefix) =>
@@ -1370,9 +1434,22 @@ internal sealed partial class FixtureApp : Application
             comparisonText.Text.Contains($"First · {FirstWindowsId}", StringComparison.Ordinal) &&
             comparisonText.Text.Contains($"Second · {SecondWindowsId}", StringComparison.Ordinal),
             "The comparison did not show the named group before and after the rule edit.");
-        Click(comparison, "Close");
-        await WaitFor(() => !comparison.IsVisible);
-        Require(window.Session.RequireProject() == candidateBeforeComparison, "Comparing policies modified the project.");
+        pickers.HandoffParent = root;
+        try
+        {
+            Click(comparison, "Export compared handoff");
+            await WaitFor(() => !comparison.IsVisible && Status(window, "Verified policy handoff"));
+        }
+        finally { pickers.HandoffParent = null; }
+        var comparisonFolder = Directory.GetDirectories(root, "Policy-handoff-*").Single();
+        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(comparisonFolder, PolicyHandoff.ManifestName)))!;
+        Require((string?)manifest["baselineRevision"] == OfflinePolicies.PolicyDigest(duplicate),
+            "Exporting from the comparison lost the selected baseline.");
+        Click(window, "Export handoff");
+        await WaitFor(() => Status(window, "Handoff canceled"));
+        Require(Directory.GetDirectories(root, "Policy-handoff-*").Length == 1 &&
+            window.Session.RequireProject() == candidateBeforeComparison,
+            "Comparing policies or canceling a handoff modified the project or wrote another handoff.");
 
         SelectPolicy(invalid);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
@@ -3133,6 +3210,7 @@ internal sealed partial class FixtureApp : Application
 
     private sealed class ScriptedPicker
     {
+        internal string? HandoffParent { get; set; }
         private TaskCompletionSource<string?>? nextOpen;
         internal Func<string, Task<string?>>? PolicySelection { get; set; }
         internal Task<string?> OpenPolicy(string title) =>
