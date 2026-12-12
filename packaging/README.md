@@ -107,10 +107,9 @@ replacement and removal.
 Use **Sign Windows desktop candidate** in GitHub Actions and dispatch from
 `main` as `nathanmcnulty`. The workflow and verifier come from the exact
 dispatch commit. The product checkout is pinned separately to
-`b155ab3e7662fdb46f23108b0be998ac994a8ab3`, the merge commit whose tree matches
-the tested unsigned candidate built from `2f9d251`. To sign another source
-commit, review a change to `APPROVED_SOURCE_SHA` and land it on canonical
-`main` before dispatching.
+`2771cc2523f29b63f89f58e7eacf2ee50c0e5b6a`, the source of the public
+`v0.1.0-preview.1` archives. To sign another source commit, review a change
+to `APPROVED_SOURCE_SHA` and land it on canonical `main` before dispatching.
 
 The signing job uses the `artifact-signing` GitHub environment. Restrict its
 deployment branch to `main` so other refs cannot use the environment-based
@@ -147,12 +146,14 @@ explicitly listed first-party assemblies, and verifies embedded Authenticode,
 the publisher subject, the profile EKU and the timestamp. It regenerates the
 file inventory and SHA256 receipt from the signed candidate and exercises
 fresh extraction, same-archive replacement and portable removal. Intermediate
-files stay on the runner. The signed archive and receipts are retained only
-for private repository runs. The unsigned portable workflow remains available
-for the first preview.
+files stay on the runner. Private runs retain the verified signed candidate.
+On the public repository, explicitly select **Upload the verified signed
+archive and receipts as a workflow artifact** to retain the ZIP, manifest
+and checksums. The workflow never creates a GitHub Release.
 
-The first authorized dispatch from `main` will verify live Azure signing and
-the signed candidate on Windows.
+Live Azure signing and the signed portable lifecycle first passed in
+[run 48670084174](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/48670084174)
+against the previous source pin.
 
 ## Prepare a portable preview draft
 
