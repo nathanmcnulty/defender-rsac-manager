@@ -15,6 +15,19 @@ xvfb-run -a python3 packaging/desktop.py linux-x64 /absolute/empty/output \
   --kind product --source-sha "$(git rev-parse HEAD)"
 ```
 
+On Apple silicon, this example sets `CFBundleShortVersionString` and
+`CFBundleVersion` in `Contents/Info.plist`.
+
+```sh
+python3 packaging/desktop.py osx-arm64 /absolute/empty/output \
+  --kind product --source-sha "$(git rev-parse HEAD)" \
+  --macos-version 0.1.0 --macos-build 2
+```
+
+Supply both options together. Use three dot-separated numbers for the version
+and a positive integer without leading zeros for the build. Omit both options
+to keep the legacy values `1.0.0` and `1`.
+
 Use `win-x64` or `osx-arm64` on those hosts with a desktop available. Use
 `--kind fixture` to exercise the packaging automation by itself. Product
 launches pass only `--smoke` and set an absolute external
@@ -139,3 +152,28 @@ for the first preview.
 
 The first authorized dispatch from `main` will verify live Azure signing and
 the signed candidate on Windows.
+
+## Prepare a portable preview draft
+
+Start with three selected portable archives and independently recorded SHA-256
+pins for their exact bytes. Use the flat `SHA256SUMS` format with one line for
+each archive's basename. Provide the binary build commit from the receipts and
+draft notes that describe the selected signing and test evidence.
+
+```bash
+python3 packaging/prepare_preview.py \
+  --linux-x64 linux/DeviceControl.Desktop-linux-x64.tar.gz \
+  --osx-arm64 macos/DeviceControl.Desktop-osx-arm64.zip \
+  --win-x64 windows/DeviceControl.Desktop-win-x64.zip \
+  --pins verified-SHA256SUMS \
+  --source-sha "$BINARY_BUILD_COMMIT" \
+  --tag v0.1.0-preview.1 \
+  --notes review/release-notes.md \
+  --output preview-draft
+```
+
+The command copies and hashes each selected archive before creating the draft
+directory. The `assets/` subdirectory contains the archives, combined
+`SHA256SUMS`, and inventory. The release notes are alongside it. Run signing
+and native smoke as separate steps for the selected candidate. Review the
+notes against the exact receipts before publication.

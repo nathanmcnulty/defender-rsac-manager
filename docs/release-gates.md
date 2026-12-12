@@ -1,24 +1,47 @@
-# Private v1 release gates
+# Release gates
 
 Close a gate by recording the tested commit, platform and version, observable outcome, and private evidence link. Use disposable lab targets for live checks. Record interrupted or unavailable runs with the reason and leave their gates open.
+
+The first public preview covers the portable offline app. Before publishing,
+identify the exact source commit and archive digests, verify the portable
+lifecycle and native picker workflows for the selected archives, and record
+the signing status and known limitations in the release notes. Live Graph
+and Hunting, Intune writes and recovery, and Defender enforcement remain
+separate lab qualifications.
 
 | Gate | Evidence required | Status |
 | --- | --- | --- |
 | Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Avalonia selected. Comparable macOS total memory remains open. [Decision and evidence](desktop-framework.md) |
-| Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives same-archive replacement and portable removal. Record the runner or host and archive checksum. | Passed for the pinned candidate on hosted runners. [Evidence](#hosted-portable-candidate) |
-| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Open |
-| Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Open |
+| Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | Passed for the proposed .NET 10 archives, with manual replacement and removal on Windows. [Historical hosted evidence](#hosted-portable-candidate) |
+| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Native picker walkthroughs passed on the retained Windows and Linux archives. The macOS walkthrough is pending. |
+| Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Native XML edit and export passed for the retained Windows archive. Defender validation on the disposable lab device remains open. |
 | macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | Open |
 | Graph authentication | Test browser authorization code with PKCE and loopback on all three OSes using the authorized tenant and the default Graph PowerShell client, Microsoft Graph Command Line Tools (14d82eec-204b-4c2f-b7e8-296a70dab67e). Check delegated scopes, MFA and Conditional Access. Record successful `form_post` evidence separately from whether Microsoft’s February 23, 2027 service enforcement was in effect. The announced browser response requirement applies to the default client; customer-owned registrations are excluded. If the direct gate fails, verify the process-scoped PowerShell 7 helper with Microsoft.Graph.Authentication 2.37 or later. | Open |
 | Live hunting and exception draft | Execute the Graph v1 hunting presets in the lab, and record a known lab deny event. Require the applicable preset and its exported CSV to contain that event’s device, operation and rule, then convert the same row to a local draft with a target, affected deny rule, operation, specific identifier and wider-match confirmation. | Open |
 | Windows Intune | Import native Windows profiles and reusable groups. Preview then create and update disposable, unassigned resources and verify read-back. Check both clone-for-profile and in-place behavior. | Open |
 | macOS Intune | Import a custom macOS configuration. Preview then create and update a disposable, unassigned configuration and verify read-back, including unrelated settings and scope tags. | Open |
 | Intune failure recovery | Verify shared-use warnings, stale-edit rejection, snapshots, stopping on partial failure, and reconciliation after uncertain create. Interrupt one multi-write run, reconcile which writes landed, exercise the documented recovery, and check resulting resources and references by read-back. Keep live write targets disposable. Read back assignments and require an empty collection before each live update and after each live creation, update, or recovery. Run Windows and macOS assigned-profile fixture updates with nonempty known assignments and assert identical before and after assignments. | Open |
-| Private release | Verify repository visibility, main commit, private artifact links and checksums, and publish the admin guide with the release. | Open. Private repository and candidate archives verified. [Admin guide](admin-guide.md) merged in [#14](https://github.com/nathanmcnulty/defender-rsac-manager/pull/14). Final release commit and artifact selection, checksum confirmation, and publication remain pending. |
+| Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | Pending native macOS picker verification and final release review. [Administrator guide](admin-guide.md) |
+
+## .NET 10 preview evidence
+
+The proposed offline binaries were built from
+`2f9d251fd50ef9ddd17b5767324450bc2c440412` with SDK 10.0.405.
+All eight offline fixture suites passed on Windows, macOS, and Linux for the
+candidate pull request. Those archives use project format 2. The administrator
+guide marks format 3 draft provenance, Save a copy, and invalid-policy removal
+as features of current source builds until matching binaries are selected and
+qualified. [Candidate CI](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/48655833501)
+
+The retained archives passed native smoke and the pinned .NET 8 upgrade. On
+Windows, the stock lifecycle harness timed out. A manual swap on the logged-in
+desktop verified both payloads and preserved the external project and lock
+through replacement and removal. The macOS native smoke and upgrade ran after
+the display was reactivated. Its native picker walkthrough remains pending.
 
 ## Hosted portable candidate
 
-**Observed.** [Private desktop packages run 46632867778](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778),
+**Historical .NET 8 evidence.** [Private desktop packages run 46632867778](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778),
 attempt 1, succeeded on December 1, 2026. All three product jobs built
 `224e33873d778e04578096cb3fa6e1a98db04522` in self-contained Release
 configuration with .NET SDK 8.0.428. Each downloaded inner archive matched
@@ -55,10 +78,11 @@ data. Same-archive replacement and directory removal cover the private portable
 candidate. Native installer and uninstaller behavior, signing, cross-version
 upgrades, and archive-byte reproducibility remain unverified separate claims.
 
-The Local projects and CSV gate still needs a manual pass through the packaged
-UI. Create or open a project, exercise the mapping and row review dialogs,
-apply selected devices to Windows and macOS groups, and save, close, and reopen
-to check membership, references, and unrelated data. When exercising the
+The Local projects and CSV gate requires a manual pass through the packaged UI
+for the selected archives. Create or open a project, exercise the mapping and
+row review dialogs, apply selected devices to Windows and macOS groups, and
+save, close, and reopen to check membership, references, and unrelated data.
+When exercising the
 [administrator workflows](admin-guide.md#create-edit-and-reopen-a-project),
 also verify the policy file pickers and exports and the Hunting preset, CSV
 export, and draft confirmation controls. The smoke markers show automated

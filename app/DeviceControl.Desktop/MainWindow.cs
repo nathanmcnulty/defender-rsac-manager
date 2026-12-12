@@ -17,6 +17,7 @@ internal sealed class MainWindow : Window
     private readonly ProjectSession session = new();
     private readonly ContentControl body = new();
     private readonly TextBlock projectLabel = Ui.Text("No project open", 17, true);
+    private long? conflictInstance;
     private readonly TextBlock projectGuidance = Ui.Text("");
     private readonly SelectableTextBlock status = new()
     {
@@ -31,6 +32,7 @@ internal sealed class MainWindow : Window
     };
     private readonly ComboBox platform = new() { ItemsSource = new[] { "Windows", "macOS" }, PlaceholderText = "Select platform" };
     private readonly Button save;
+    private readonly Button saveCopy;
     private readonly Button close;
     private readonly GroupsView groups;
     private readonly PoliciesView policies;
@@ -78,19 +80,21 @@ internal sealed class MainWindow : Window
             SaveDraftAsync = (draft, token) =>
             {
                 token.ThrowIfCancellationRequested();
-                offlinePolicies.SaveDraft(draft, ActivePlatform);
-                RefreshContext(resetHunting: false);
-                return Task.CompletedTask;
+                var added = offlinePolicies.SaveDraft(draft, ActivePlatform);
+                if (added)
+                    RefreshContext(resetHunting: false);
+                return Task.FromResult(added);
             },
             PreviewCandidatesAsync = PreviewCandidate
         });
         groups = new GroupsView(this, session);
         save = Ui.Button("_Save", Save);
+        saveCopy = Ui.Button("Save a copy", () => Run(SaveCopy));
         close = Ui.Button("_Close project", () => Run(CloseProject));
         var projectActions = Ui.Actions(
             Ui.Button("_New project", () => Run(NewProject)),
             Ui.Button("_Open project", () => Run(OpenProject)),
-            save, close);
+            save, saveCopy, close);
         var platformPicker = Ui.Stack(Ui.Text("Active platform", 13, true), platform);
         platformPicker.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetName(platform, "Active platform");
@@ -121,6 +125,12 @@ internal sealed class MainWindow : Window
         };
         Closing += (_, args) =>
         {
+            if (hunting.IsPublishingCsv)
+            {
+                args.Cancel = true;
+                Report("Wait for the hunting CSV export to finish, then close the window again.");
+                return;
+            }
             if (confirmedClose || (!closeConfirmationPending && !session.IsDirty))
                 return;
             args.Cancel = true;
@@ -153,17 +163,27 @@ internal sealed class MainWindow : Window
         projectLabel.Text = session.Current is { } project
             ? $"{project.Name}{(session.IsDirty ? " · Unsaved changes" : "")}"
             : "No project open";
-        projectGuidance.Text = session.Current is null
-            ? "Select New project to start or Open project to continue."
-            : ActivePlatform is null ? "Choose Windows or macOS in Active platform to manage groups." : "";
-        projectGuidance.IsVisible = projectGuidance.Text.Length > 0;
+        if (!session.IsDirty || conflictInstance != session.OpenInstance)
+            conflictInstance = null;
+        UpdateProjectGuidance();
         ToolTip.SetTip(projectLabel, session.Path);
         save.IsEnabled = session.IsDirty;
+        saveCopy.IsEnabled = session.Current is not null;
         close.IsEnabled = session.Current is not null;
         groups.Refresh();
         policies.Refresh();
         if (resetHunting)
             hunting.ResetProjectContext();
+    }
+
+    private void UpdateProjectGuidance()
+    {
+        projectGuidance.Text = conflictInstance is not null
+            ? "Project file changed or removed. Choose Save a copy to keep your edits."
+            : session.Current is null
+                ? "Select New project to start or Open project to continue."
+                : ActivePlatform is null ? "Choose Windows or macOS in Active platform to manage groups." : "";
+        projectGuidance.IsVisible = projectGuidance.Text.Length > 0;
     }
 
     internal void Report(string message)
@@ -209,7 +229,7 @@ internal sealed class MainWindow : Window
             [new("Project name", null, RequiredMessage: "Enter a project name.")], "Choose save location");
         if (input is null)
             return;
-        var path = await (pickNewProjectPath ?? PickNewProjectPath)();
+        var path = await PickNewProjectPath();
         if (path is null)
             return;
         if (!await ValidateDiscard(openInstance, approvedChanges, "Project changed. Start the new project again."))
@@ -217,15 +237,17 @@ internal sealed class MainWindow : Window
 
         session.Create(path, input[0]);
         RefreshContext();
-        Report($"Created {Path.GetFileName(path)}. Project is saved in format {ProjectStore.CurrentVersion}.");
+        Report($"Created {Path.GetFileName(path)}. Project is saved in format {session.FormatVersion}.");
     }
 
-    private async Task<string?> PickNewProjectPath()
+    private async Task<string?> PickNewProjectPath(bool copy = false)
     {
+        if (pickNewProjectPath is not null)
+            return await pickNewProjectPath();
         using var file = await StorageProvider.SaveFilePickerAsync(new()
         {
-            Title = "Save new local project",
-            SuggestedFileName = "Project",
+            Title = copy ? "Save a copy to a new project file" : "Save new local project",
+            SuggestedFileName = copy ? $"{Path.GetFileNameWithoutExtension(session.Path)} copy" : "Project",
             DefaultExtension = "dcproject",
             FileTypeChoices = [ProjectFile]
         });
@@ -247,7 +269,7 @@ internal sealed class MainWindow : Window
 
         session.Open(path);
         RefreshContext();
-        var upgrade = session.FormatVersion < ProjectStore.CurrentVersion ? " · Upgrades on next save" : "";
+        var upgrade = session.FormatVersion == 1 ? " · Upgrades on next save" : "";
         Report($"Opened {Path.GetFileName(path)} · Project format {session.FormatVersion}{upgrade}");
     }
 
@@ -358,11 +380,37 @@ internal sealed class MainWindow : Window
         return new(row.Status, row.Issues);
     }
 
+    private async Task SaveCopy()
+    {
+        var openInstance = session.OpenInstance;
+        var project = session.RequireProject();
+        var path = await PickNewProjectPath(copy: true);
+        if (path is null)
+            return;
+        if (!IsVisible || session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project))
+        {
+            Report("Project changed. Start Save a copy again.");
+            return;
+        }
+
+        session.SaveCopy(path);
+        RefreshContext();
+        Report($"Saved copy. Now editing {session.Path}");
+    }
+
     private void Save() => Run(() =>
     {
         if (session.IsDirty)
         {
-            session.Save();
+            try { session.Save(); }
+            catch (ProjectConflictException)
+            {
+                conflictInstance = session.OpenInstance;
+                UpdateProjectGuidance();
+                status.IsVisible = false;
+                saveCopy.Focus(NavigationMethod.Tab);
+                return Task.CompletedTask;
+            }
             RefreshContext();
             Report($"Saved {Path.GetFileName(session.Path)}");
         }

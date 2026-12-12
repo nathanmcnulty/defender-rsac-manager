@@ -18,8 +18,10 @@ public sealed record CandidatePreviewResult(ImportStatus Status, IReadOnlyList<V
 
 public sealed class HuntingEditorOptions
 {
+    internal Func<Guid, string, string, GraphHuntingClient> CreateLiveClient { get; init; } =
+        LiveHuntingTransport.CreateClient;
     public Func<string, Task<bool>>? ConfirmCsvOverwriteAsync { get; init; }
     public Func<IReadOnlyList<DraftTarget>>? GetDraftTargets { get; init; }
-    public Func<LocalDenyDraft, CancellationToken, Task>? SaveDraftAsync { get; init; }
+    public Func<LocalDenyDraft, CancellationToken, Task<bool>>? SaveDraftAsync { get; init; }
     public Func<CandidatePreviewRequest, CancellationToken, Task<CandidatePreviewResult>>? PreviewCandidatesAsync { get; init; }
 }

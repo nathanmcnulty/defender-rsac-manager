@@ -26,6 +26,8 @@ public partial class HuntingEditor : UserControl
     private HuntingRow? SelectedRow => (RowsBox.SelectedItem as RowItem)?.Row;
     private bool IsLive => SourceBox.SelectedIndex == 1;
 
+    public bool IsPublishingCsv { get; private set; }
+
     public HuntingEditor() : this(null) { }
 
     public HuntingEditor(HuntingEditorOptions? options) : this(options, null) { }
@@ -172,7 +174,7 @@ public partial class HuntingEditor : UserControl
                 return;
             }
 
-            client = new(new LiveHuntingTransport(tenant, new PowerShellGraphTransport(executable, helper)));
+            client = options.CreateLiveClient(tenant, executable, helper);
         }
         else
         {
@@ -327,7 +329,7 @@ public partial class HuntingEditor : UserControl
                 if (revision != queryRevision)
                     return;
 
-                var backup = await Task.Run(() => destination.Publish(writer => current.WriteCsv(writer, filters), token), token);
+                var backup = await PublishCsvAsync(destination, writer => current.WriteCsv(writer, filters), token);
                 if (revision == queryRevision)
                     ExportStatus.Text = backup is null
                         ? "Filtered rows exported."
@@ -339,6 +341,21 @@ public partial class HuntingEditor : UserControl
                 return;
             }
         }, canCancel: false);
+    }
+
+    internal async Task<string?> PublishCsvAsync(HuntingCsvDestination destination, Action<TextWriter> serialize,
+        CancellationToken token, Action<string, string>? publish = null)
+    {
+        // Navigation can request cancellation, but the worker must finish publication or recovery once backup begins.
+        IsPublishingCsv = true;
+        try
+        {
+            return await Task.Run(() => destination.Publish(serialize, token, publish: publish), token);
+        }
+        finally
+        {
+            IsPublishingCsv = false;
+        }
     }
 
     private void LoadTargets()
@@ -417,12 +434,15 @@ public partial class HuntingEditor : UserControl
         var revision = queryRevision;
         await PerformAsync(DraftStatus, "The local draft could not be saved.", async token =>
         {
-            await save(preview.Confirm(true), token);
+            var added = await save(preview.Confirm(true), token);
             token.ThrowIfCancellationRequested();
             if (revision != queryRevision)
                 return;
             ResetDraft();
-            DraftStatus.Text = "Draft added. Save the project to keep it.";
+            var outcome = added
+                ? "Draft added. Save the project to keep it. Saving requires project format 3, which older apps cannot open."
+                : "This draft is already in the project.";
+            DraftStatus.Text = $"{outcome} In Policies, select the target policy and choose View reviewed drafts.";
         }, canCancel: false, usesProjectContext: true);
     }
 

@@ -116,7 +116,8 @@ public static class ProjectValidation
                     string.IsNullOrWhiteSpace(draft.RuleId) || string.IsNullOrWhiteSpace(draft.ObservedPolicyName) ||
                     string.IsNullOrWhiteSpace(draft.Operation) || string.IsNullOrWhiteSpace(draft.IdentifierKind) ||
                     string.IsNullOrWhiteSpace(draft.Identifier) || string.IsNullOrWhiteSpace(draft.Source) ||
-                    draft.RowNumber <= 0 || draft.OtherMatches < 0 || draft.MissingIdentifiers < 0)
+                    draft.RowNumber <= 0 || draft.OtherMatches < 0 || draft.MissingIdentifiers < 0 ||
+                    draft.Provenance is { } proof && (!IsDigest(proof.PolicySha256) || !IsDigest(proof.EvidenceSha256)))
                     issues.Add(new("denyDrafts", "A draft requires an existing policy and complete review evidence."));
             }
         }
@@ -126,6 +127,8 @@ public static class ProjectValidation
 
     internal static string Identity(Peripheral device) =>
         $"{device.VendorId}:{device.ProductId}:{device.SerialNumber?.Trim()}";
+
+    private static bool IsDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitUpper);
 
     private static bool IsUsbId(string? value) => value is { Length: 4 } && value.All(char.IsAsciiHexDigit);
 }

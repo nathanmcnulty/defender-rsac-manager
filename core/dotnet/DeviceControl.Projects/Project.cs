@@ -14,9 +14,15 @@ public sealed record PeripheralGroup(
 public sealed record ProjectPolicy(Guid Id, string Name, [property: JsonRequired] Platform Platform,
     string Format, string Primary, string? Secondary);
 
+public sealed record DraftProvenance(string PolicySha256, string EvidenceSha256);
+
 public sealed record ProjectDenyDraft(Guid PolicyId, string RuleId, string ObservedPolicyName,
     string Operation, string IdentifierKind, string Identifier, string? Product,
-    string Source, int RowNumber, int OtherMatches, int MissingIdentifiers);
+    string Source, int RowNumber, int OtherMatches, int MissingIdentifiers)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DraftProvenance? Provenance { get; init; }
+}
 
 public sealed record Project(
     Guid Id, string Name, ImmutableArray<Peripheral> Inventory, ImmutableArray<PeripheralGroup> Groups)

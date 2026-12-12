@@ -12,10 +12,20 @@ internal sealed class ProjectSession
     internal int? FormatVersion => snapshot?.FormatVersion;
     internal bool IsDirty => Current is not null && !ReferenceEquals(Current, snapshot?.Project);
 
-    internal void Create(string path, string name)
+    internal void Create(string path, string name) => Create(path, Project.Create(name.Trim()));
+
+    internal void SaveCopy(string path)
+    {
+        if (string.Equals(System.IO.Path.GetFullPath(path), Path,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new IOException("Choose a different file for the project copy.");
+        Create(path, RequireProject());
+    }
+
+    private void Create(string path, Project project)
     {
         var next = new ProjectStore(path);
-        Install(next, next.Create(Project.Create(name.Trim())));
+        Install(next, next.Create(project));
         OpenInstance++;
     }
 

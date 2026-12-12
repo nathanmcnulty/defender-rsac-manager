@@ -162,7 +162,7 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Theory]
-    [InlineData("\"version\": 2", "\"version\": 3", typeof(NotSupportedException))]
+    [InlineData("\"version\": 2", "\"version\": 4", typeof(NotSupportedException))]
     [InlineData("\"version\": 2", "\"version\": 2, \"version\": 2", typeof(JsonException))]
     [InlineData("\"platform\": \"windows\"", "\"platform\": \"windows\", \"future\": true", typeof(JsonException))]
     [InlineData("\"platform\": \"windows\",", "", typeof(JsonException))]
@@ -229,6 +229,36 @@ public sealed class ProjectTests : IDisposable
         var saved = store.Save(loaded, loaded.Project with { Name = "Upgraded project" });
         Assert.Equal(2, saved.FormatVersion);
         Assert.Contains("\"version\": 2", File.ReadAllText(store.Path));
+    }
+
+    [Fact]
+    public void OnlyReviewedEvidenceRequiresVersionThreeAndLegacyDraftsStayUnattributed()
+    {
+        var store = MakeStore();
+        var policy = new ProjectPolicy(Guid.NewGuid(), "Policy", Platform.Windows, "Xml", "payload", null);
+        var legacy = new ProjectDenyDraft(policy.Id, "rule", "Block", "Write", "SerialNumber", "123",
+            null, "fixture", 1, 0, 0);
+        var original = store.Create(MakeProject() with { Policies = [policy], DenyDrafts = [legacy] });
+        Assert.Equal(2, original.FormatVersion);
+        var bytes = File.ReadAllBytes(store.Path);
+        Assert.DoesNotContain("provenance", Encoding.UTF8.GetString(bytes));
+        var reopened = store.Load();
+        Assert.Equal(bytes, File.ReadAllBytes(store.Path));
+        Assert.Equal(legacy, Assert.Single(reopened.Project.DenyDrafts));
+        var reviewed = legacy with { Provenance = new(new string('A', 64), new string('B', 64)) };
+        var saved = store.Save(reopened, reopened.Project with { DenyDrafts = [legacy, reviewed] });
+        Assert.Equal(3, saved.FormatVersion);
+        Assert.Equal(new[] { legacy, reviewed }, store.Load().Project.DenyDrafts.AsEnumerable());
+
+        var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(store.Path))!;
+        var draft = document["project"]!["denyDrafts"]![1]!;
+        draft["provenance"]!["policySha256"] = "invalid";
+        File.WriteAllText(store.Path, document.ToJsonString());
+        Assert.Throws<ProjectValidationException>(() => store.Load());
+        document["version"] = 2;
+        draft["provenance"] = null;
+        File.WriteAllText(store.Path, document.ToJsonString());
+        Assert.Throws<JsonException>(() => store.Load());
     }
 
     [Fact]
@@ -317,6 +347,30 @@ public sealed class ProjectTests : IDisposable
 
         Assert.Throws<IOException>(() => UnixProjectFile.PreserveOwnership(staging.SafeFileHandle, differentOwner));
         Assert.Equal(before, UnixProjectFile.Stat(staging.SafeFileHandle));
+    }
+
+    [Fact]
+    public void UnixProjectPublicationPreservesADestinationCreatedAfterStaging()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            return;
+
+        var staging = Path.Combine(directory, "staged");
+        var destination = Path.Combine(directory, "new.dcproject");
+        File.WriteAllText(staging, "staged project");
+        Assert.False(File.Exists(destination));
+
+        using (var competingWriter = new FileStream(destination, FileMode.CreateNew))
+            competingWriter.Write("competing project"u8);
+
+        Assert.Throws<IOException>(() => UnixProjectFile.PublishNew(staging, destination));
+        Assert.Equal("competing project", File.ReadAllText(destination));
+        Assert.Equal("staged project", File.ReadAllText(staging));
+
+        File.Delete(destination);
+        UnixProjectFile.PublishNew(staging, destination);
+        Assert.False(File.Exists(staging));
+        Assert.Equal("staged project", File.ReadAllText(destination));
     }
 
     [Fact]
