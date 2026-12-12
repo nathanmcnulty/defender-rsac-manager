@@ -161,6 +161,46 @@ Live Azure signing and the signed portable lifecycle first passed in
 [run 48670084174](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/48670084174)
 against the previous source pin.
 
+## macOS Developer ID candidate
+
+Run on an Apple Silicon Mac with macOS 14 or later, Python 3.11 or later,
+Apple developer tools that provide `notarytool` and `stapler`, and a desktop
+session that can run native smoke. Import the **Developer ID Application**
+identity and private key into the signing Mac's Keychain. Set up a local
+`notarytool` Keychain profile for the same Apple Developer team using
+[Apple's notarization instructions](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+Use the certificate fingerprint from `security find-identity -v -p codesigning`
+and the Team ID. The command takes neither an Apple password nor a private key.
+
+Start from the unsigned macOS artifact produced by the bundle-layout packager.
+Pin its exact build source and ZIP SHA-256. Keep the work directory private
+because it contains the staged app and Apple submission logs.
+
+```sh
+python3 packaging/macos_candidate.py stage \
+  --unsigned "$unsigned_artifact" --work "$signing_work" \
+  --source-sha "$source_sha" --unsigned-sha256 "$macos_archive_sha256" \
+  --identity "$developer_id_fingerprint" --team-id "$apple_team_id"
+
+python3 packaging/macos_candidate.py finish \
+  --work "$signing_work" --output "$notarized_candidate" \
+  --notary-profile "$notary_keychain_profile"
+```
+
+`stage` signs the native binaries and app with a secure timestamp, hardened
+runtime, and the apphost's JIT entitlement. `finish` submits that exact ZIP to
+Apple, staples the accepted ticket, and verifies a fresh extraction of the
+final ZIP before running portable replacement and removal. Use the final
+`manifest.json`, archive, and checksum to prepare the release draft.
+
+If a wait or stapling attempt fails after Apple has returned an ID, rerun
+`finish` with the same work directory to resume that submission. If upload
+fails before an ID is recorded, inspect the private work directory and check
+the existing submission in Apple's service before starting another signing
+attempt. Keep Apple's log private and review its findings before publishing.
+Test the actual quarantined download on a separate clean Mac and record
+native picker and recovery results against the final archive digest.
+
 ## Prepare a portable preview draft
 
 Start with three selected portable archives and independently recorded SHA-256
