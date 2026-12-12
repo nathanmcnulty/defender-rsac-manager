@@ -2,6 +2,11 @@ name: Sign Windows desktop candidate
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_candidate:
+        description: Upload the verified signed archive and receipts as a workflow artifact
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -27,7 +32,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      APPROVED_SOURCE_SHA: b155ab3e7662fdb46f23108b0be998ac994a8ab3
+      APPROVED_SOURCE_SHA: 2771cc2523f29b63f89f58e7eacf2ee50c0e5b6a
       AZURE_CORE_OUTPUT: none
       PYTHONDONTWRITEBYTECODE: '1'
       RSAC_SIGNING_CLIENT_ID: ${{ vars.RSAC_SIGNING_CLIENT_ID }}
@@ -156,8 +161,8 @@ jobs:
           python workflow/packaging/windows_candidate.py repack
           if ($LASTEXITCODE -ne 0) { throw 'Signed candidate failed portable lifecycle verification.' }
 
-      - name: Retain the verified candidate in a private repository
-        if: github.event.repository.private == true
+      - name: Retain the verified signed candidate
+        if: github.event.repository.private == true || inputs.upload_candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-product-win-x64-signed-${{ env.APPROVED_SOURCE_SHA }}-attempt-${{ github.run_attempt }}
