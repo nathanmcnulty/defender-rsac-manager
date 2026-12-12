@@ -96,7 +96,7 @@ def main():
     require_signing_changes(before, signed)
     output = root / "signed-candidate"
     output.mkdir()
-    archive, entry, inventory = archive_payload(stage / APP, stage, output, APP, RID)
+    archive, entry, inventory, _ = archive_payload(stage / APP, stage, output, APP, RID)
     if inventory != signed or entry != ENTRY:
         raise RuntimeError("Staged signed payload changed before repackaging")
     digest = sha256(archive)

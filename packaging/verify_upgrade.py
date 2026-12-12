@@ -1,20 +1,23 @@
 """Verify an offline replacement using pinned desktop builds."""
 import argparse
 from contextlib import redirect_stdout
+import hashlib
 import json
 from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import sys
 import tempfile
+from zipfile import ZipFile
 
-from desktop import PLATFORMS, PRODUCT, sha256, tree_fingerprint, verify_lifecycle
+from desktop import PLATFORMS, PRODUCT, sha256, tree_fingerprint, verify_bundle_links, verify_lifecycle
 
 PINS = Path(__file__).with_name("upgrade-pins.json")
 
 
-def verify_artifact(directory, pin, rid, staging, *, full_payload=False):
+def verify_artifact(directory, pin, rid, staging, *, full_payload=False, include_links=False):
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     app = PRODUCT.stem
     extension = ".tar.gz" if rid == "linux-x64" else ".zip"
@@ -48,39 +51,62 @@ def verify_artifact(directory, pin, rid, staging, *, full_payload=False):
         raise RuntimeError(f"{archive}: archive digest or size mismatch")
     payload = (manifest["installed_payload_file_sha256"] if full_payload
                else manifest["reproducibility"]["payload_file_sha256"])
-    return snapshot, digest, entry, payload
+    links = manifest.get("installed_payload_symlinks", {})
+    if not isinstance(links, dict) or (links and not (full_payload and rid == "osx-arm64")):
+        raise RuntimeError(f"{directory}: unexpected installed payload symlinks")
+    result = (snapshot, digest, entry, payload)
+    return (*result, links) if include_links else result
 
 
-def inspect_payload(snapshot, rid, entry, expected, *, full_payload):
-    # Inspect only the already digest-verified snapshot, with host-independent
-    # extraction. Native lifecycle verification checks the actual install again.
-    with tempfile.TemporaryDirectory(dir=snapshot.parent) as workspace:
-        root = Path(workspace)
-        options = {"filter": "data"} if rid == "linux-x64" else {}
-        shutil.unpack_archive(snapshot, root, **options)
-        inventory = tree_fingerprint(root)
-        if entry.as_posix() not in inventory:
-            raise RuntimeError(f"{snapshot.name}: archive is missing its entrypoint")
-        if rid == "osx-arm64" and (entry.parents[1] / "Info.plist").as_posix() not in inventory:
-            raise RuntimeError(f"{snapshot.name}: archive is missing Info.plist")
-        actual = inventory if full_payload else tree_fingerprint(root / entry.parent)
-        if actual != expected:
-            scope = "candidate extraction-root" if full_payload else "historical executable-root"
-            raise RuntimeError(f"{snapshot.name}: archive differs from {scope} inventory")
-        return inventory
+def inspect_payload(snapshot, rid, entry, expected, *, full_payload, links=None):
+    # Inspect ZIP links as archive entries so verify-only works without macOS or
+    # permission to create symlinks. Native lifecycle verifies ditto's output.
+    if rid == "osx-arm64":
+        inventory = {}
+        actual_links = {}
+        with ZipFile(snapshot) as package:
+            for item in package.infolist():
+                if item.filename in inventory or item.filename in actual_links:
+                    raise RuntimeError(f"{snapshot.name}: duplicate ZIP entry {item.filename}")
+                with package.open(item) as stream:
+                    if stat.S_ISLNK(item.external_attr >> 16):
+                        actual_links[item.filename] = stream.read(4096).decode("utf-8")
+                    elif not item.is_dir():
+                        inventory[item.filename] = hashlib.file_digest(stream, "sha256").hexdigest()
+        verify_bundle_links(actual_links, links or {}, inventory)
+    else:
+        with tempfile.TemporaryDirectory(dir=snapshot.parent) as workspace:
+            root = Path(workspace)
+            options = {"filter": "data"} if rid == "linux-x64" else {}
+            shutil.unpack_archive(snapshot, root, **options)
+            inventory = tree_fingerprint(root)
+    if entry.as_posix() not in inventory:
+        raise RuntimeError(f"{snapshot.name}: archive is missing its entrypoint")
+    if rid == "osx-arm64" and (entry.parents[1] / "Info.plist").as_posix() not in inventory:
+        raise RuntimeError(f"{snapshot.name}: archive is missing Info.plist")
+    prefix = entry.parent.as_posix() + "/"
+    actual = inventory if full_payload else {
+        name.removeprefix(prefix): digest for name, digest in inventory.items()
+        if name.startswith(prefix)
+    }
+    if actual != expected:
+        scope = "candidate extraction-root" if full_payload else "historical executable-root"
+        raise RuntimeError(f"{snapshot.name}: archive differs from {scope} inventory")
+    return inventory
 
 
 def verify_candidate(args, baseline_pin, candidate_pin, temp):
     baseline, digest, entry, legacy_payload = verify_artifact(
         args.earlier.resolve(), baseline_pin, args.rid, temp / "baseline-archive"
     )
-    candidate, candidate_digest, candidate_entry, candidate_payload = verify_artifact(
-        args.later.resolve(), candidate_pin, args.rid, temp / "candidate-archive", full_payload=True
+    candidate, candidate_digest, candidate_entry, candidate_payload, links = verify_artifact(
+        args.later.resolve(), candidate_pin, args.rid, temp / "candidate-archive",
+        full_payload=True, include_links=True,
     )
     if entry != candidate_entry:
         raise RuntimeError("Replacement uses a different archive entrypoint")
     baseline_payload = inspect_payload(baseline, args.rid, entry, legacy_payload, full_payload=False)
-    inspect_payload(candidate, args.rid, entry, candidate_payload, full_payload=True)
+    inspect_payload(candidate, args.rid, entry, candidate_payload, full_payload=True, links=links)
 
     receipt = {
         "rid": args.rid,
@@ -97,6 +123,7 @@ def verify_candidate(args, baseline_pin, candidate_pin, temp):
                 baseline, digest, temp, args.rid, entry, True, baseline_payload,
                 replacement=(candidate, candidate_digest, candidate_payload),
                 full_payload=True, extraction_stdout=2, stage_before_smoke=True,
+                replacement_links=links if links else None,
             )
     return receipt
 

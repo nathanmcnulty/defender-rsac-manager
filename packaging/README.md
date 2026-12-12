@@ -41,8 +41,14 @@ digests from two publishes with fresh intermediates at the same build path.
 This checks payload file repeatability on the same runner. The separate
 `installed_payload_file_sha256` inventory records the packaged files relative
 to the extraction directory, including files such as the macOS bundle's
-`Contents/Info.plist`. The harness checks that inventory on fresh extraction
-and again on the staged copy before replacing the app directory. Removal
+`Contents/Info.plist`. macOS packages record relative link paths and targets in
+`installed_payload_symlinks`. The bundle places managed files in
+`Contents/Resources` and native binaries in `Contents/MacOS`. The links preserve
+the self-contained runtime's search paths and must point to a regular file of
+the same name in the other directory.
+
+The harness checks the inventory on fresh extraction and again on the staged
+copy before replacing the app directory. Removal
 deletes that directory and checks that the external project survives. Archive byte reproducibility,
 cross-version upgrades, signing, and OS-native installer and uninstaller
 behavior require separate evidence.

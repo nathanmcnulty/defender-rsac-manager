@@ -5,18 +5,19 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 from textwrap import dedent
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 import desktop
 from desktop import (PRODUCT, PRODUCT_CHECKS, archive_payload, check_smoke, parse_args,
                      sha256, tree_fingerprint, verify_lifecycle)
-from verify_upgrade import main, verify_artifact
+from verify_upgrade import inspect_payload, main, verify_artifact
 
 RID = "win-x64"
 ENTRY = Path("DeviceControl.Desktop", "DeviceControl.Desktop.exe")
@@ -38,16 +39,84 @@ class MacBundleTests(unittest.TestCase):
                 root = Path(directory)
                 publish = root / PRODUCT.stem
                 publish.mkdir()
-                (publish / PRODUCT.stem).touch()
-                _, entry, files = archive_payload(
+                (publish / PRODUCT.stem).write_bytes(bytes.fromhex("cffaedfe"))
+                _, entry, files, links = archive_payload(
                     publish, root, root, PRODUCT.stem, args.rid,
                     macos_version=args.macos_version, macos_build=args.macos_build,
                 )
+                self.assertEqual(links, {})
                 plist = entry.parents[1] / "Info.plist"
                 metadata = plistlib.loads((root / plist).read_bytes())
                 self.assertEqual(metadata["CFBundleShortVersionString"], version)
                 self.assertEqual(metadata["CFBundleVersion"], build)
                 self.assertEqual(files[plist.as_posix()], sha256(root / plist))
+
+    @unittest.skipIf(sys.platform == "win32", "The packager creates links on macOS")
+    def test_macos_layout_keeps_exact_aliases_in_both_directions(self):
+        with tempfile.TemporaryDirectory() as directory, patch("desktop.run"):
+            root = Path(directory)
+            publish = root / PRODUCT.stem
+            publish.mkdir()
+            (publish / PRODUCT.stem).write_bytes(bytes.fromhex("cffaedfe"))
+            (publish / "runtime.dylib").write_bytes(bytes.fromhex("cffaedfe"))
+            (publish / "managed.dll").write_bytes(b"MZ")
+            _, entry, files, links = archive_payload(publish, root, root, PRODUCT.stem, "osx-arm64")
+            bundle = entry.parents[1]
+            managed_alias = bundle / "MacOS/managed.dll"
+            native_alias = bundle / "Resources/runtime.dylib"
+            self.assertEqual(links, {
+                managed_alias.as_posix(): "../Resources/managed.dll",
+                native_alias.as_posix(): "../MacOS/runtime.dylib",
+            })
+            self.assertEqual((root / managed_alias).read_bytes(), b"MZ")
+            self.assertEqual((root / native_alias).read_bytes(), bytes.fromhex("cffaedfe"))
+            self.assertNotIn(managed_alias.as_posix(), files)
+            self.assertNotIn(native_alias.as_posix(), files)
+            self.assertEqual(tree_fingerprint(root, links=links), files)
+            with self.assertRaisesRegex(RuntimeError, "Unexpected symlink"):
+                tree_fingerprint(root)
+            (root / managed_alias).unlink()
+            (root / managed_alias).symlink_to("../../outside.dll")
+            with self.assertRaisesRegex(RuntimeError, "differ from the recorded inventory"):
+                tree_fingerprint(root, links=links)
+
+    def test_macos_zip_link_targets_validate_without_native_extraction(self):
+        entry = Path("App.app/Contents/MacOS/App")
+        native = entry.parent / "runtime.dylib"
+        resource_alias = entry.parents[1] / "Resources/runtime.dylib"
+        plist = entry.parents[1] / "Info.plist"
+        expected_link = "../MacOS/runtime.dylib"
+        for target, manifest_link, error in (
+            (expected_link, expected_link, None),
+            ("../MacOS/Other.dylib", expected_link, "differ from the recorded inventory"),
+            ("../../outside.dylib", "../../outside.dylib", "Invalid macOS bundle symlink"),
+            ("../MacOS/Other.dylib", "../MacOS/Other.dylib", "Invalid macOS bundle symlink"),
+            (expected_link, None, "differ from the recorded inventory"),
+        ):
+            with self.subTest(target=target, manifest_link=manifest_link), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name in (entry, native, plist):
+                    file = root / name
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_bytes(b"sample")
+                inventory = tree_fingerprint(root)
+                archive = root / "candidate.zip"
+                with ZipFile(archive, "w") as package:
+                    for name in inventory:
+                        package.write(root / name, name)
+                    alias = ZipInfo(resource_alias.as_posix())
+                    alias.create_system = 3
+                    alias.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    package.writestr(alias, target)
+                links = {resource_alias.as_posix(): manifest_link} if manifest_link else {}
+                if error:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        inspect_payload(archive, "osx-arm64", entry, inventory, full_payload=True, links=links)
+                else:
+                    self.assertEqual(
+                        inspect_payload(archive, "osx-arm64", entry, inventory, full_payload=True, links=links),
+                        inventory,
+                    )
 
     def test_invalid_options_fail_during_argument_parsing(self):
         version = ["--macos-version", "0.1.0"]
@@ -472,7 +541,7 @@ class UpgradeTests(unittest.TestCase):
             run = desktop.run
             stub = '''
             import sys
-            from zipfile import ZipFile
+            from zipfile import ZipFile, ZipInfo
 
             tool = sys.argv[1]
             if tool == "ditto":
