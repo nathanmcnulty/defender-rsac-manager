@@ -87,8 +87,8 @@ public partial class HuntingEditor : UserControl
                 {
                     if (draft is not null)
                     {
-                        DraftReview.BringIntoView();
                         DraftReview.Focus(NavigationMethod.Tab);
+                        SaveDraftButton.BringIntoView();
                     }
                 }, DispatcherPriority.Loaded);
         };
