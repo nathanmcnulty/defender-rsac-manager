@@ -32,7 +32,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      APPROVED_SOURCE_SHA: 2771cc2523f29b63f89f58e7eacf2ee50c0e5b6a
+      APPROVED_SOURCE_SHA: 06df53d0b9f1a958673d3091ee32f7352020967c
       AZURE_CORE_OUTPUT: none
       PYTHONDONTWRITEBYTECODE: '1'
       RSAC_SIGNING_CLIENT_ID: ${{ vars.RSAC_SIGNING_CLIENT_ID }}
