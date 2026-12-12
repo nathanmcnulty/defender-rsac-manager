@@ -346,12 +346,13 @@ internal sealed class PoliciesView : UserControl
         if (Choice is not { } choice)
             return;
         var project = session.RequireProject();
+        var openInstance = session.OpenInstance;
         var policy = choice.Policy;
         var values = await Ui.EditFields(owner, "Edit local policy label",
             [new("Label in this project only", policy.Name, RequiredMessage: "Enter a policy label.")]);
         if (values is null || values[0] == policy.Name)
             return;
-        if (!ReferenceEquals(session.Current, project) || Choice != choice)
+        if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Choice != choice)
         {
             owner.Report("Project or policy changed. Review the selection again.");
             return;
@@ -388,6 +389,7 @@ internal sealed class PoliciesView : UserControl
         if (Choice is not { } choice || editor?.Report.Format is not { } format)
             return;
         var project = session.RequireProject();
+        var openInstance = session.OpenInstance;
         var target = $"{MainWindow.PlatformLabel(choice.Policy.Platform)} · {choice.Label}";
         var prefix = new string(choice.Label.Take(48).Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
         var files = editor.Export(format);
@@ -447,7 +449,7 @@ internal sealed class PoliciesView : UserControl
 
         bool StillSelected()
         {
-            if (ReferenceEquals(session.Current, project) && Choice == choice)
+            if (session.OpenInstance == openInstance && ReferenceEquals(session.Current, project) && Choice == choice)
                 return true;
             owner.Report("Project or policy changed. Start the export again. No files were written.");
             return false;

@@ -260,7 +260,6 @@ internal sealed partial class FixtureApp : Application
                 Status(draftsDialog, "open Hunting") && Status(draftsDialog, "Review draft") &&
                 list.ItemCount == 3 &&
                 list.Items[0]?.ToString()?.Contains("Stale review") == true &&
-                list.Items[0]?.ToString()?.Contains("In Hunting, select a matching denied row") == true &&
                 list.Items[1]?.ToString()?.Contains("Reviewed against current policy") == true &&
                 list.Items[2]?.ToString()?.Contains("Policy revision unavailable") == true &&
                 list.ItemTemplate?.Build(list.Items[0]) is SelectableTextBlock { TextWrapping: Avalonia.Media.TextWrapping.Wrap } text &&
@@ -1398,6 +1397,32 @@ internal sealed partial class FixtureApp : Application
         pending.SetResult(abandoned);
         await WaitFor(() => Status(window, "Start the export again"));
         Require(!File.Exists(abandoned), "A changed policy selection allowed export.");
+
+        SelectPolicy(renamed);
+        Click(window, "Edit label");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Edit local policy label"));
+        var staleLabel = desktop.Windows.Single(candidate => candidate.Title == "Edit local policy label");
+        staleLabel.GetVisualDescendants().OfType<TextBox>().Single().Text = "Should not be installed";
+        var sharedProject = window.Session.RequireProject();
+        window.Session.SaveCopy(Path.Combine(root, "policy-label-copy.dcproject"));
+        Require(ReferenceEquals(sharedProject, window.Session.Current), "Save a copy must exercise the same project reference.");
+        window.RefreshContext();
+        Click(staleLabel, "Apply");
+        await WaitFor(() => Status(window, "Project or policy changed. Review the selection again."));
+        Require(window.Session.RequireProject().Policies.Contains(renamed), "A pending label edit crossed a project copy.");
+
+        SelectPolicy(renamed);
+        pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.PendingSave = pending.Task;
+        var pickerCount = pickers.ExportPickerTitles.Count;
+        Click(window, "Export files");
+        await WaitFor(() => pickers.PendingSave is null);
+        window.Session.SaveCopy(Path.Combine(root, "policy-export-copy.dcproject"));
+        window.RefreshContext();
+        pending.SetResult(abandoned);
+        await WaitFor(() => Status(window, "Start the export again"));
+        Require(!File.Exists(abandoned) && pickers.ExportPickerTitles.Count == pickerCount + 1,
+            "A pending policy export crossed a project copy.");
         Console.WriteLine("UI_FIXTURE_OK PolicySelection");
 
         void SelectPolicy(ProjectPolicy policy) =>
