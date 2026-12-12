@@ -65,14 +65,21 @@ internal sealed class PoliciesView : UserControl
         export = Ui.Button("Export files", () => owner.Run(Export));
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
         remove = Ui.Button("Remove invalid policy", () => owner.Run(RemoveInvalid));
-        var layout = new Grid { RowDefinitions = new("Auto,Auto,Auto,Auto,*"), RowSpacing = 10 };
+        items.Classes.Add("workspace-list");
+        export.Classes.Add("workspace-primary");
+        foreach (var button in new[] { label, import, edit, drafts, intune, remove })
+            button.Classes.Add("workspace-quiet");
+        payload.FontFamily = new FontFamily("monospace");
+        payload.FontSize = 13;
+        var layout = new Grid { RowDefinitions = new("Auto,Auto,Auto,Auto,Auto,*"), RowSpacing = 9 };
+        layout.Place(Ui.Text("Policies", 24, true), 0);
         var selectors = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 8 };
         policies.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
         selectors.Place(Ui.Stack(Ui.Text("Project policy"), policies), 0);
         selectors.Place(label, 0, 1);
         selectors.Place(Ui.Stack(Ui.Text("Import format"), formats), 0, 2);
-        layout.Place(selectors, 0);
-        layout.Place(Ui.Actions(import, edit, export, drafts, intune, remove), 1);
+        layout.Place(selectors, 1);
+        layout.Place(Ui.Actions(export, import, edit, drafts, intune, remove), 2);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
         formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
@@ -86,15 +93,16 @@ internal sealed class PoliciesView : UserControl
         ScrollViewer.SetVerticalScrollBarVisibility(diagnostics, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(policyId, "Local policy ID");
         AutomationProperties.SetName(payload, "Policy item ID and contents");
-        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus), diagnostics), 2);
-        layout.Place(search, 3);
-        var details = new Grid { ColumnDefinitions = new("2*,3*"), ColumnSpacing = 12 };
+        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus), diagnostics), 3);
+        layout.Place(search, 4);
+        var details = new Grid { ColumnDefinitions = new("2*,1,3*"), ColumnSpacing = 14 };
         details.Place(items, 0);
+        details.Place(new Border { Classes = { "workspace-rule" } }, 0, 1);
         var itemDetail = new Grid { RowDefinitions = new("Auto,*") };
         itemDetail.Place(editReason, 0);
         itemDetail.Place(new ScrollViewer { Content = payload }, 1);
-        details.Place(itemDetail, 0, 1);
-        layout.Place(details, 4);
+        details.Place(itemDetail, 0, 2);
+        layout.Place(details, 5);
         Content = layout;
 
         policies.SelectionChanged += (_, _) => LoadPolicy();

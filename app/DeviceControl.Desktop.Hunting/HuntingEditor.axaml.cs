@@ -45,6 +45,8 @@ public partial class HuntingEditor : UserControl
         {
             FixtureHelp.IsVisible = !IsLive;
             LiveInputs.IsVisible = IsLive;
+            QueryDetails.Header = IsLive ? "Query and connection settings" : "Preset query";
+            QueryDetails.IsExpanded = IsLive;
             RunButton.Content = IsLive ? "Run live query" : "Run query";
             InvalidateQuery();
         };

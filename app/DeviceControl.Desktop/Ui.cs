@@ -17,6 +17,13 @@ internal static class Ui
         TextWrapping = TextWrapping.Wrap
     };
 
+    internal static TextBlock Caption(string text)
+    {
+        var label = Text(text, 13);
+        label.Classes.Add("workspace-muted");
+        return label;
+    }
+
     internal static Button Button(string text, Action action)
     {
         var button = new Button { Content = text };
