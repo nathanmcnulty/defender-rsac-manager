@@ -45,8 +45,9 @@ fixtures also passed at 125% X11 scaling.
 The selected Windows archive has verified timestamped Authenticode signatures.
 Microsoft Defender's native XML parser accepted both synthetic handoff files
 and found no group dependency loop. The exact macOS archive also completed
-native smoke on Apple Silicon. Apple’s property-list parser accepted the
-synthetic created and edited profiles. The edited profile retained unrelated
+native smoke and project-preserving replacement from Preview 2 on Apple
+Silicon. Apple's property-list parser accepted the synthetic created and
+edited profiles. The edited profile retained unrelated
 settings in the independent comparison.
 
 Interactive native workflows on Windows and macOS remain open for this
