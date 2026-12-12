@@ -87,7 +87,8 @@ internal static class Ui
         return dialog.ShowDialog<bool>(owner);
     }
 
-    internal sealed record EditField(string Label, string? Value, bool Multiline = false, string? RequiredMessage = null);
+    internal sealed record EditField(string Label, string? Value, bool Multiline = false, string? RequiredMessage = null,
+        Func<TextBox, Control>? Assist = null);
 
     internal static Task<string[]?> Edit(Window owner, string title, params (string Label, string? Value)[] fields) =>
         EditFields(owner, title, fields.Select(field => new EditField(field.Label, field.Value)).ToArray());
@@ -97,6 +98,15 @@ internal static class Ui
     {
         var panel = Stack();
         panel.Margin = new Thickness(24);
+        var body = Stack();
+        panel.Children.Add(fields.Any(field => field.Assist is not null)
+            ? new ScrollViewer
+            {
+                Content = body,
+                MaxHeight = Math.Clamp(owner.Bounds.Height - 102, 148, 400),
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+            }
+            : body);
         var dialog = Dialog(title, panel);
         var inputs = fields.Select(field => Input(field.Label, field.Value)).ToArray();
         var errors = new TextBlock?[fields.Count];
@@ -107,15 +117,17 @@ internal static class Ui
             input.AcceptsReturn = field.Multiline;
             if (field.Multiline)
                 input.MinHeight = 64;
-            panel.Children.Add(Text(field.RequiredMessage is null ? field.Label : $"{field.Label} (required)"));
-            panel.Children.Add(input);
+            if (field.Assist is { } assist)
+                body.Children.Add(assist(input));
+            body.Children.Add(Text(field.RequiredMessage is null ? field.Label : $"{field.Label} (required)"));
+            body.Children.Add(input);
             if (field.RequiredMessage is not { } requiredMessage)
                 continue;
             var error = Text(requiredMessage);
             error.IsVisible = false;
             AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Assertive);
             errors[index] = error;
-            panel.Children.Add(error);
+            body.Children.Add(error);
             input.TextChanged += (_, _) =>
             {
                 if (error.IsVisible && !string.IsNullOrWhiteSpace(input.Text))

@@ -436,24 +436,75 @@ internal sealed class PoliciesView : UserControl
 
     private async Task Edit()
     {
-        if (Policy is not { } policy || selectedDetail is not { CanEdit: true } detail)
+        if (Policy is not { } policy || selectedDetail is not { CanEdit: true } detail || editor is not { } currentEditor)
             return;
+        var project = session.RequireProject();
+        var openInstance = session.OpenInstance;
         var item = detail.Item;
+        var groups = currentEditor.Search(null).Where(candidate => candidate.Kind == PolicyItemKind.Group &&
+            Guid.TryParse(candidate.Id, out _)).ToArray();
         var fields = new List<Ui.EditField>();
         if (detail.CanRename)
             fields.Add(new("Name", item.Name));
         if (detail.Include is not null)
-            fields.Add(new("Included group IDs (comma or newline separated)", detail.Include, Multiline: true));
+            fields.Add(new("Included group IDs (comma or newline separated)", detail.Include, Multiline: true,
+                Assist: groups.Length > 0 ? input => NamedGroups("Included groups", groups, input) : null));
         if (detail.Exclude is not null)
-            fields.Add(new("Excluded group IDs (comma or newline separated)", detail.Exclude, Multiline: true));
+            fields.Add(new("Excluded group IDs (comma or newline separated)", detail.Exclude, Multiline: true,
+                Assist: groups.Length > 0 ? input => NamedGroups("Excluded groups", groups, input) : null));
         var values = await Ui.EditFields(owner, "Edit policy item", fields);
         if (values is null)
             return;
+        if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) ||
+            Policy != policy || Item != item)
+        {
+            owner.Report("The selected policy item changed. Open the editor again.");
+            return;
+        }
         var index = 0;
         workflows.Edit(policy, item, new(detail.CanRename ? values[index++] : item.Name,
             detail.Include is null ? null : values[index++], detail.Exclude is null ? null : values[index]));
         owner.RefreshContext();
         owner.Report("Policy item updated in the local project.");
+    }
+
+    private static Control NamedGroups(string label, IReadOnlyList<PolicyItem> groups, TextBox input)
+    {
+        var chooser = new ComboBox { ItemsSource = groups, PlaceholderText = "Choose a policy group" };
+        chooser.ItemTemplate = new FuncDataTemplate<PolicyItem>((group, _) =>
+            Ui.Text($"{(string.IsNullOrWhiteSpace(group?.Name) ? "(unnamed)" : group.Name)} · {group?.Id}"));
+        AutomationProperties.SetName(chooser, label);
+        var change = Ui.Button("Add group", Toggle);
+        AutomationProperties.SetName(change, $"Change {label.ToLowerInvariant()} membership");
+        var actions = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
+        actions.Place(chooser, 0);
+        actions.Place(change, 0, 1);
+
+        chooser.SelectionChanged += (_, _) => Update();
+        input.TextChanged += (_, _) => Update();
+        Update();
+        return Ui.Stack(Ui.Text(label, 14, true), actions);
+
+        void Update()
+        {
+            var group = chooser.SelectedItem as PolicyItem;
+            change.IsEnabled = group is not null;
+            change.Content = group is not null && PolicyEditorService.ParseGroupReferences(input.Text ?? "")
+                .Any(reference => SameGroup(reference, group)) ? "Remove group" : "Add group";
+        }
+
+        void Toggle()
+        {
+            if (chooser.SelectedItem is not PolicyItem group)
+                return;
+            var references = PolicyEditorService.ParseGroupReferences(input.Text ?? "");
+            input.Text = string.Join(", ", references.Any(reference => SameGroup(reference, group))
+                ? references.Where(reference => !SameGroup(reference, group))
+                : references.Append(group.Id));
+        }
+
+        static bool SameGroup(string reference, PolicyItem group) =>
+            Guid.TryParse(reference, out var id) && id == Guid.Parse(group.Id);
     }
 
     private OfflinePolicies.PolicyChoice[] ComparisonBaselines()
