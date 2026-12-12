@@ -1,13 +1,14 @@
 # Device Control Manager administrator guide
 
-Use the portable desktop app to edit local Device Control projects and work with
-synthetic data. The first public preview covers offline workflows. See the
-[release gates](release-gates.md) for the scope of lab verification.
+This guide uses [Preview 2](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2)
+for the sample walkthrough. Use the portable app to edit local Device Control
+projects and practice with synthetic data. See the [release gates](release-gates.md)
+for the scope of lab verification.
 
 ## Verify and install a portable package
 
-When the preview is published, download the archive and `SHA256SUMS` from the
-same [GitHub release](https://github.com/nathanmcnulty/defender-rsac-manager/releases).
+Download the archive and `SHA256SUMS` from the same
+[GitHub release](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2).
 From the download directory, run the command for your platform and compare the
 printed digest with the entry for that archive in `SHA256SUMS`.
 If the digests differ, stop before extracting and obtain the matching archive.
@@ -36,24 +37,33 @@ for the scope of signing, native installers, and cross-version updates.
 
 ## Try the offline workflow
 
-In current source builds, choose **Try the offline sample** on the start screen
-and save it to a new project file. This opens a Windows practice group with a
-synthetic device and sample policies for Windows and macOS. Use these policy
-exports for practice only.
+Choose **Try the offline sample** on the start screen and save it as a local
+project. The sample includes a synthetic Windows practice group and example
+policies for Windows and macOS. Use the example exports for practice only.
 
-1. In **Groups**, choose **Try practice CSV**. Review the prefilled preview,
-   then choose **Select ready rows** and **Apply selected**. Save, close, and
-   reopen the project to confirm that
-   **Sample USB** was added to the Windows practice group.
-2. In **Policies**, select **Sample Windows policy**, edit a group name, and
-   export the XML pair to a practice folder. Use **Active platform** to explore
-   and export the sample macOS policy as JSON.
-3. In **Hunting**, select **Offline sample data** and run the
-   **Policy impact preset**. With Windows selected, choose the denied row,
-   then **Go to draft review** to inspect the **Block media** rule for **Write**.
+1. In **Groups**, choose **Try practice CSV**. In Preview 2, select **Preview
+   rows** to see one ready, one duplicate, and one invalid row. Choose
+   **Select ready rows**, **Apply selected**, and **Save**. The Windows
+   practice group now includes **Sample USB**.
+2. In **Policies**, select **Sample Windows policy**. Choose a policy group,
+   select **Edit selected item**, and rename it. Choose **Export files** and
+   save both XML files to a practice folder.
+3. In **Hunting**, select **Offline sample data**. Choose **Policy impact
+   preset** and **Run query**. Select the denied row and scroll to **Local deny
+   draft**. Choose **Load project policies** and review the **Block media**
+   rule for **Write**. Review the wider match scope before saving the local
+   draft. Save the project to keep it.
 
-The first downloadable preview uses the file-based walkthrough below. You can
-also use it to practice importing your own project inputs.
+The Windows practice group is an inventory group. Adding Sample USB to that
+group leaves the example policy's removable-media match criteria intact. A
+saved Hunting draft records a review in the project. Policy edits and export
+are separate actions.
+
+**On main after Preview 2:** Practice CSV opens to the preview immediately.
+The selected policy item stays in view after editing. A denied result offers
+**Go to draft review**, which opens the local draft controls.
+
+### Practice with separate input files
 
 1. Choose **New project** and save it in a folder for your work. Select
    **Windows** as the active platform. In **Groups**, choose **Add group**
@@ -81,12 +91,11 @@ workflow. Opening a project leaves the file unchanged. Version 1 projects
 upgrade to version 2 on save. If the project file changes on disk while you
 are editing, **Save** reports a conflict.
 
-**Current source builds:** Saving a newly reviewed draft writes format 3.
+Saving a newly reviewed draft writes format 3.
 Older apps cannot open format 3. To keep the original file in its earlier
 format, choose **Save a copy** before saving the new draft. Use the same
 action to keep your edits when **Save** reports a conflict. Choose a new
-file and the app switches to it after saving. See the
-[retained preview archive version](release-gates.md#net-10-preview-evidence).
+file and the app switches to it after saving. See the [published preview evidence](release-gates.md#published-preview-2).
 
 1. In **Groups**, choose a platform group and import CSV. Map Name, Vendor and
    Product, plus Serial when available. Review invalid and duplicate rows.
@@ -108,8 +117,7 @@ file and the app switches to it after saving. See the
    and validation before export. Rule reference fields accept commas or
    newlines. Confirm that the exported files belong to the same policy revision.
    If an imported policy has several errors, correct its source files and
-   import the corrected policy as a new copy. Current source builds also let
-   you remove the invalid project copy if it has no reviewed drafts.
+   import the corrected policy as a new copy. You can also remove the invalid project copy if it has no reviewed drafts.
 3. In **Hunting**, use the bundled synthetic presets to practice filtering and
    exporting results. To create a local deny draft, select Windows, import a
    Windows policy with an applicable deny rule, and select a deny event.
@@ -117,7 +125,7 @@ file and the app switches to it after saving. See the
    Confirm the wider match scope before creating the draft. Save and reopen
    the project to check inventory, policy references, and the local draft.
 
-In current source builds, choose **View reviewed drafts** in **Policies**.
+Choose **View reviewed drafts** in **Policies**.
 A stale review means the
 policy payload differs from the reviewed revision, even if only formatting
 changed. Review the current policy again before relying on that draft. Older
