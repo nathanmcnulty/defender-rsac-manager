@@ -40,7 +40,12 @@ identical through each replacement and removal. A 900×560 native Linux
 desktop walkthrough opened a project from disk, selected a baseline, and
 exported a compared handoff through the real folder picker. The exported rule
 reference and all emitted file digests matched the review. The desktop
-fixtures also passed at 125% X11 scaling.
+fixtures also passed at 125% X11 scaling. The exact Linux package also
+passed save-conflict recovery at 990 × 720. Cancellation kept focus on
+Save a copy and the external revision intact. The native Open picker
+reopened the recovered project with the selected CSV member, and both
+file digests remained unchanged. A separate native CSV import mapped all
+four columns and persisted only the selected ready row in a fresh copy.
 
 The selected Windows archive has verified timestamped Authenticode signatures.
 The native CSV picker, mapping, selective application, save, and reopen passed
