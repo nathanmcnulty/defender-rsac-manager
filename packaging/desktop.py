@@ -3,7 +3,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import plistlib
 import re
@@ -25,6 +25,13 @@ PRODUCT_CHECKS = ("Groups", "Policies", "Hunting", "CSV", "ProjectReopen")
 PROJECT_DIR_ENV = "DEVICECONTROL_SMOKE_PROJECT_DIR"
 DEFAULT_MACOS_VERSION = "1.0.0"
 DEFAULT_MACOS_BUILD = "1"
+MACH_O_MAGIC = {
+    bytes.fromhex(magic) for magic in (
+        "feedface", "cefaedfe", "feedfacf", "cffaedfe",
+        "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
+    )
+}
+MACOS_LINK_DIRECTORY = {"MacOS": "Resources", "Resources": "MacOS"}
 
 
 def run(*args, cwd=ROOT, stdout=None):
@@ -42,7 +49,26 @@ def archive_payload(publish, temp, output, app, rid, *,
         bundle = temp / f"{app}.app"
         contents = bundle / "Contents"
         contents.mkdir(parents=True)
-        publish.rename(contents / "MacOS")
+        macos = publish.rename(contents / "MacOS")
+        resources = contents / "Resources"
+        resources.mkdir()
+        links = {}
+        for item in sorted(macos.iterdir()):
+            if item.is_symlink() or not item.is_file():
+                raise RuntimeError(f"Unexpected macOS publish item: {item.name}")
+            with item.open("rb") as stream:
+                native = stream.read(4) in MACH_O_MAGIC
+            if item.name == executable:
+                if not native:
+                    raise RuntimeError(f"Expected a Mach-O apphost: {item.name}")
+                continue
+            if native:
+                alias, target = resources / item.name, f"../MacOS/{item.name}"
+            else:
+                item.rename(resources / item.name)
+                alias, target = item, f"../Resources/{item.name}"
+            alias.symlink_to(target)
+            links[alias.relative_to(temp).as_posix()] = target
         with (contents / "Info.plist").open("wb") as stream:
             plistlib.dump({
                 "CFBundleExecutable": executable,
@@ -54,17 +80,17 @@ def archive_payload(publish, temp, output, app, rid, *,
                 "NSHighResolutionCapable": True,
             }, stream)
         archive = output / f"{app}-{rid}.zip"
-        installed_files = tree_fingerprint(temp)
+        installed_files = tree_fingerprint(temp, links=links)
         run("ditto", "-c", "-k", "--keepParent", bundle, archive)
         entry = Path(bundle.name) / "Contents" / "MacOS" / executable
-        return archive, entry, installed_files
+        return archive, entry, installed_files, links
 
     archive_type = "zip" if rid == "win-x64" else "gztar"
     installed_files = tree_fingerprint(temp)
     archive = shutil.make_archive(
         str(output / f"{app}-{rid}"), archive_type, root_dir=temp, base_dir=publish.name
     )
-    return Path(archive), Path(publish.name) / executable, installed_files
+    return Path(archive), Path(publish.name) / executable, installed_files, {}
 
 
 def check_smoke(executable, directory, project_dir, product):
@@ -123,13 +149,34 @@ def extract(archive, digest, destination, rid, entry, *, stdout=None):
         shutil.unpack_archive(archive, destination, **options)
 
 
-def tree_fingerprint(directory):
+def verify_bundle_links(actual, expected, files):
+    if actual != expected:
+        raise RuntimeError("Bundle symlinks differ from the recorded inventory")
+    for name, target in actual.items():
+        path = PurePosixPath(name)
+        parts = path.parts
+        sibling = MACOS_LINK_DIRECTORY.get(path.parent.name)
+        if (len(parts) != 4 or not parts[0].endswith(".app")
+                or parts[1] != "Contents" or not sibling
+                or path.is_absolute() or ".." in parts
+                or target != f"../{sibling}/{path.name}"
+                or (path.parent.parent / sibling / path.name).as_posix() not in files):
+            raise RuntimeError(f"Invalid macOS bundle symlink: {name}")
+
+
+def tree_fingerprint(directory, *, links=None):
     files = {}
+    actual_links = {}
     for path in sorted(directory.rglob("*")):
+        name = path.relative_to(directory).as_posix()
         if path.is_symlink():
-            raise RuntimeError(f"Unexpected symlink: {path.relative_to(directory)}")
-        if path.is_file():
-            files[path.relative_to(directory).as_posix()] = sha256(path)
+            if links is None:
+                raise RuntimeError(f"Unexpected symlink: {name}")
+            actual_links[name] = os.readlink(path)
+        elif path.is_file():
+            files[name] = sha256(path)
+    if links is not None:
+        verify_bundle_links(actual_links, links, files)
     return files
 
 
@@ -145,7 +192,7 @@ def publish_payload(project, workspace, rid):
 
 def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files, *,
                      replacement=None, full_payload=False, extraction_stdout=None,
-                     stage_before_smoke=False):
+                     stage_before_smoke=False, links=None, replacement_links=None):
     installed = temp / "installed"
     staged = temp / "staged"
     previous = temp / "previous"
@@ -155,14 +202,15 @@ def verify_lifecycle(archive, digest, temp, rid, entry, product, payload_files, 
     # Pinned legacy manifests list files relative to the executable directory.
     payload_root = Path(".") if full_payload else entry.parent
     extract(archive, digest, installed, rid, entry, stdout=extraction_stdout)
-    if tree_fingerprint(installed / payload_root) != payload_files:
+    if tree_fingerprint(installed / payload_root, links=links) != payload_files:
         raise RuntimeError("Extracted files differ from the recorded payload")
 
     def check_replacement():
-        if tree_fingerprint(staged / payload_root) != update_payload:
+        if tree_fingerprint(staged / payload_root, links=update_links) != update_payload:
             raise RuntimeError("Replacement files differ from the recorded payload")
 
     update_archive, update_digest, update_payload = replacement or (archive, digest, payload_files)
+    update_links = replacement_links if replacement else links
     if stage_before_smoke:
         extract(update_archive, update_digest, staged, rid, entry, stdout=extraction_stdout)
         check_replacement()
@@ -278,14 +326,14 @@ def main(argv=None):
                        if payload_files.get(name) != repeated_files.get(name)]
         if differences:
             raise RuntimeError(f"Independent publishes differ: {', '.join(differences)}")
-        archive, entry, installed_files = archive_payload(
+        archive, entry, installed_files, links = archive_payload(
             publish, publish.parent, output, project.stem, args.rid,
             macos_version=args.macos_version, macos_build=args.macos_build,
         )
         digest = sha256(archive)
         lifecycle = verify_lifecycle(
             archive, digest, temp, args.rid, entry, product, installed_files,
-            full_payload=True,
+            full_payload=True, links=links if args.rid == "osx-arm64" else None,
         )
 
     manifest = {
@@ -314,6 +362,8 @@ def main(argv=None):
         },
         "lifecycle": lifecycle,
     }
+    if links:
+        manifest["installed_payload_symlinks"] = links
     evidence = json.dumps(manifest, indent=2) + "\n"
     (output / "manifest.json").write_text(evidence, encoding="utf-8")
     (output / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
