@@ -23,6 +23,38 @@ separate lab qualifications.
 | Intune failure recovery | Verify shared-use warnings, stale-edit rejection, snapshots, stopping on partial failure, and reconciliation after uncertain create. Interrupt one multi-write run, reconcile which writes landed, exercise the documented recovery, and check resulting resources and references by read-back. Keep live write targets disposable. Read back assignments and require an empty collection before each live update and after each live creation, update, or recovery. Run Windows and macOS assigned-profile fixture updates with nonempty known assignments and assert identical before and after assignments. | Open |
 | Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | Preview 2 published. Native picker and lab qualifications for stable release remain separate. [Preview 2 evidence](#published-preview-2) |
 
+## Offline policy handoff candidate
+
+The selected product source is
+`4e5a91f8b9570dee7f437684cbda5c0b8ee256d4`. It contains the readable inspector,
+named group editing, explicit baseline comparison, checksum-verified handoff
+export, diagnostic navigation and reviewed-draft links.
+
+- [Full offline suites on Windows, macOS and Linux](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/49016769590)
+- [Exact portable archives and native smoke on all three hosted platforms](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/49016767078)
+- [Windows signing and signed-archive verification run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/49017051440)
+
+The exact Linux archive passed upgrade and removal from Preview 2 and the
+pinned .NET 8 baseline. The external project and lock stayed byte-for-byte
+identical through each replacement and removal. A 900×560 native Linux
+desktop walkthrough opened a project from disk, selected a baseline, and
+exported a compared handoff through the real folder picker. The exported rule
+reference and all emitted file digests matched the review. The desktop
+fixtures also passed at 125% X11 scaling.
+
+The selected Windows archive has verified timestamped Authenticode signatures.
+Microsoft Defender's native XML parser accepted both synthetic handoff files
+and found no group dependency loop. The exact macOS archive also completed
+native smoke and project-preserving replacement from Preview 2 on Apple
+Silicon. Apple's property-list parser accepted the synthetic created and
+edited profiles. The edited profile retained unrelated
+settings in the independent comparison.
+
+Interactive native workflows on Windows and macOS remain open for this
+candidate, along with macOS Developer ID signing and notarization and
+enforcement validation on disposable endpoints. These fixture, parser,
+and lifecycle results use synthetic offline inputs.
+
 ## Published Preview 2
 
 [Preview 2](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2)
