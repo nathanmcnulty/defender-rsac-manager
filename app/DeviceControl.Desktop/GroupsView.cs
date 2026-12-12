@@ -3,6 +3,8 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
 using DeviceControl.Projects;
 
 namespace DeviceControl.Desktop;
@@ -15,9 +17,11 @@ internal sealed class GroupsView : UserControl
     private readonly TextBox deviceSearch = Ui.Input("Search name, VID:PID, or serial");
     private readonly ListBox groupList = new();
     private readonly ListBox deviceList = new();
-    private readonly TextBlock groupInfo = Ui.Text("");
-    private readonly TextBlock inventoryInfo = Ui.Text("");
-    private readonly TextBlock detail = Ui.Text("");
+    private readonly TextBlock groupInfo = Ui.Caption("");
+    private readonly TextBlock inventoryInfo = Ui.Caption("");
+    private readonly TextBlock detail = Ui.Caption("");
+    private static readonly Geometry DeviceGlyph = Geometry.Parse(
+        "M7,2 L13,2 L13,6 L15,6 L15,17 L5,17 L5,6 L7,6 Z M8,3 L8,5 L9,5 L9,3 Z M11,3 L11,5 L12,5 L12,3 Z M7,8 L7,15 L13,15 L13,8 Z");
     private readonly Button membership;
     private readonly Button create;
     private readonly Button rename;
@@ -36,14 +40,45 @@ internal sealed class GroupsView : UserControl
     {
         this.owner = owner;
         this.session = session;
+        groupList.Classes.Add("workspace-list");
+        deviceList.Classes.Add("workspace-list");
         groupList.ItemTemplate = new FuncDataTemplate<PeripheralGroup>((group, _) =>
-            Ui.Text(group is null ? "" : $"{group.Name}  ·  {group.MemberIds.Length} " +
-                (group.MemberIds.Length == 1 ? "device" : "devices")));
+        {
+            if (group is null)
+                return new TextBlock();
+            var count = Ui.Caption($"{group.MemberIds.Length} {(group.MemberIds.Length == 1 ? "device" : "devices")}");
+            count.VerticalAlignment = VerticalAlignment.Center;
+            var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
+            row.Place(Ui.Text(group.Name, 15, true), 0);
+            row.Place(count, 0, 1);
+            return row;
+        });
         deviceList.ItemTemplate = new FuncDataTemplate<Peripheral>((device, _) =>
-            device is null ? new TextBlock() : Ui.Stack(
-                Ui.Text(device.Name, 14, true),
-                Ui.Text($"{device.VendorId}:{device.ProductId}{(device.SerialNumber is null ? "" : $"  ·  {device.SerialNumber}")}", 12),
-                Ui.Text(Group?.MemberIds.Contains(device.Id) == true ? "In selected group" : "", 12)));
+        {
+            if (device is null)
+                return new TextBlock();
+            var identifier = Ui.Caption($"{device.VendorId}:{device.ProductId}");
+            identifier.FontSize = 14;
+            var identity = Ui.Stack(identifier);
+            identity.Spacing = 2;
+            if (device.SerialNumber is { } serial)
+                identity.Children.Add(Ui.Caption(serial));
+            var name = Ui.Stack(Ui.Text(device.Name, 15, true));
+            name.Spacing = 2;
+            if (Group?.MemberIds.Contains(device.Id) == true)
+                name.Children.Add(Ui.Caption("In selected group"));
+            var mark = new PathIcon
+            {
+                Data = DeviceGlyph, Width = 15, Height = 17, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            mark.Bind(PathIcon.ForegroundProperty, mark.GetResourceObservable("WorkspaceMuted"));
+            var row = new Grid { ColumnDefinitions = new("20,3*,2*"), ColumnSpacing = 8 };
+            row.Place(mark, 0);
+            row.Place(name, 0, 1);
+            row.Place(identity, 0, 2);
+            return row;
+        });
         AutomationProperties.SetName(groupList, "Groups on the active platform");
         AutomationProperties.SetName(deviceList, "Shared inventory");
         AutomationProperties.SetLiveSetting(groupInfo, AutomationLiveSetting.Polite);
@@ -60,13 +95,25 @@ internal sealed class GroupsView : UserControl
         practiceCsv = ActionButton("Try practice CSV", () => ImportCsv(
             () => Task.FromResult<(string Source, string Text)?>(SampleProject.ReadInventory()), practice: true));
 
-        var groups = Column(Ui.Text("Groups", 20, true), groupSearch,
-            Ui.Actions(create, rename, deleteGroup), groupInfo, groupList);
-        var inventory = Column(Ui.Text("Shared inventory", 20, true), deviceSearch,
-            Ui.Actions(addDevice, editDevice, deleteDevice, import, practiceCsv), inventoryInfo, deviceList, Ui.Stack(detail, membership));
-        var layout = new Grid { ColumnDefinitions = new("2*,3*"), ColumnSpacing = 22 };
+        practiceCsv.Classes.Add("workspace-primary");
+        foreach (var button in new[] { create, rename, deleteGroup, addDevice, editDevice, deleteDevice })
+            button.Classes.Add("workspace-quiet");
+        var groupTools = Ui.Actions(create, rename, deleteGroup);
+        groupTools.ItemSpacing = 2;
+        var groups = Column(Heading("Groups", groupTools), groupSearch, groupInfo, groupList);
+
+        var deviceTools = Ui.Actions(practiceCsv, import, addDevice);
+        deviceTools.ItemSpacing = 3;
+        var deviceActions = Ui.Actions(membership, editDevice, deleteDevice);
+        deviceActions.ItemSpacing = 4;
+        var deviceDetail = Ui.Stack(detail, deviceActions);
+        deviceDetail.Spacing = 4;
+        var inventory = Column(Heading("Shared inventory", deviceTools), deviceSearch,
+            inventoryInfo, deviceList, deviceDetail);
+        var layout = new Grid { ColumnDefinitions = new("2*,1,3*"), ColumnSpacing = 16 };
         layout.Place(groups, 0);
-        layout.Place(inventory, 0, 1);
+        layout.Place(new Border { Classes = { "workspace-rule" } }, 0, 1);
+        layout.Place(inventory, 0, 2);
         Content = layout;
 
         groupSearch.TextChanged += (_, _) => Refresh();
@@ -83,16 +130,25 @@ internal sealed class GroupsView : UserControl
         };
     }
 
-    private static Grid Column(Control heading, Control search, Control actions, Control guidance, Control list, Control? footer = null)
+    private static WrapPanel Heading(string title, Control actions)
     {
-        var panel = new Grid { RowDefinitions = new("Auto,Auto,Auto,Auto,*,Auto"), RowSpacing = 8 };
+        var heading = Ui.Text(title, 24, true);
+        heading.VerticalAlignment = VerticalAlignment.Center;
+        var row = Ui.Actions(heading, actions);
+        row.ItemSpacing = 12;
+        row.LineSpacing = 3;
+        return row;
+    }
+
+    private static Grid Column(Control heading, Control search, Control guidance, Control list, Control? footer = null)
+    {
+        var panel = new Grid { RowDefinitions = new("Auto,Auto,Auto,*,Auto"), RowSpacing = 7 };
         panel.Place(heading, 0);
         panel.Place(search, 1);
-        panel.Place(actions, 2);
-        panel.Place(guidance, 3);
-        panel.Place(list, 4);
+        panel.Place(guidance, 2);
+        panel.Place(list, 3);
         if (footer is not null)
-            panel.Place(footer, 5);
+            panel.Place(footer, 4);
         return panel;
     }
 
@@ -149,8 +205,13 @@ internal sealed class GroupsView : UserControl
         deviceSearch.IsEnabled = addDevice.IsEnabled = project is not null;
         groupSearch.IsEnabled = create.IsEnabled = project is not null && owner.ActivePlatform is not null;
         rename.IsEnabled = deleteGroup.IsEnabled = import.IsEnabled = Group is not null;
+        rename.IsVisible = deleteGroup.IsVisible = Group is not null;
         practiceCsv.IsVisible = SampleProject.IsPracticeGroup(Group);
+        import.Classes.Set("workspace-primary", !practiceCsv.IsVisible);
+        import.Classes.Set("workspace-quiet", practiceCsv.IsVisible);
+        editDevice.IsVisible = deleteDevice.IsVisible = Device is not null;
         editDevice.IsEnabled = deleteDevice.IsEnabled = Device is not null;
+        membership.IsVisible = Device is not null;
         membership.IsEnabled = Group is not null && Device is not null;
         membership.Content = Group?.MemberIds.Contains(Device?.Id ?? Guid.Empty) == true
             ? "Remove from group" : "Add to group";

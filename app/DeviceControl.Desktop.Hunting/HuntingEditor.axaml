@@ -3,41 +3,42 @@
              x:Class="DeviceControl.Desktop.Hunting.HuntingEditor">
   <Grid RowDefinitions="Auto,*">
     <ScrollViewer MaxHeight="80" IsVisible="{Binding #ResultPanel.IsVisible}">
-      <TextBlock x:Name="ResultContext" Margin="20,8" FontWeight="SemiBold" TextWrapping="Wrap" />
+      <TextBlock x:Name="ResultContext" Margin="0,0,0,8" FontWeight="SemiBold" TextWrapping="Wrap" />
     </ScrollViewer>
     <ScrollViewer Grid.Row="1" x:Name="WorkspaceScroll" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel Margin="20" Spacing="10">
+      <StackPanel Margin="0,0,12,0" Spacing="10">
         <TextBlock Text="Hunting" FontSize="24" FontWeight="SemiBold" />
         <ComboBox x:Name="SourceBox" AutomationProperties.Name="Hunting source">
           <ComboBoxItem Content="Offline sample data" />
           <ComboBoxItem Content="Live Microsoft Graph (read-only)" />
         </ComboBox>
-        <TextBlock x:Name="FixtureHelp" Text="Use the Discovery or Policy impact preset without changing its query or interval. Sample rows are fixed."
-                   TextWrapping="Wrap" />
-        <StackPanel x:Name="LiveInputs" IsVisible="False" Spacing="6">
-          <TextBlock Text="Live queries use the shipped Invoke-DeviceControlGraph.ps1 helper. Enter the absolute path to a trusted PowerShell 7 (pwsh) executable. Microsoft.Graph.Authentication 2.37.0 or later must be available to that executable."
-                     TextWrapping="Wrap" />
-          <TextBlock Text="Run live query can open your browser for delegated ThreatHunting.Read.All sign-in in the public Microsoft cloud. The run depends on module compatibility, tenant consent and Defender hunting access. Cancel stops the helper. The browser may stay open."
-                     TextWrapping="Wrap" />
-          <TextBox x:Name="PowerShellBox" Watermark="Absolute path to PowerShell 7 (pwsh)" AutomationProperties.Name="PowerShell executable path" />
-          <TextBox x:Name="TenantBox" Watermark="Tenant GUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)" AutomationProperties.Name="Tenant GUID" />
-        </StackPanel>
-        <WrapPanel ItemSpacing="8" LineSpacing="8">
-          <Button x:Name="DiscoveryButton" Content="Discovery preset" />
-          <Button x:Name="ImpactButton" Content="Policy impact preset" />
+        <TextBlock x:Name="FixtureHelp" Text="Choose a preset to inspect its fixed sample results." TextWrapping="Wrap" />
+        <WrapPanel ItemSpacing="8" LineSpacing="5">
+          <Button x:Name="DiscoveryButton" Classes="workspace-quiet" Content="Discovery preset" />
+          <Button x:Name="ImpactButton" Classes="workspace-quiet" Content="Policy impact preset" />
+          <Button x:Name="RunButton" Classes="workspace-primary" Content="Run query" />
+          <Button x:Name="CancelButton" Classes="workspace-quiet" Content="Cancel" />
         </WrapPanel>
-        <TextBlock Text="KQL query" FontWeight="SemiBold" />
-        <TextBox x:Name="QueryBox" Watermark="KQL query" AutomationProperties.Name="KQL query"
-                 AcceptsReturn="True" Height="150" FontFamily="monospace" TextWrapping="Wrap" />
-        <TextBlock Text="Query interval (optional)" FontWeight="SemiBold" />
-        <TextBox x:Name="IntervalBox" Watermark="P7D or 2026-01-01T00:00Z/2026-01-02T00:00Z"
-                 AutomationProperties.Name="Query interval" />
-        <TextBlock Text="Both presets use P7D (last 7 days). For live queries, enter an ISO 8601 duration or a start/end interval with UTC offsets. Clear the field to omit the interval."
-                   TextWrapping="Wrap" />
-        <WrapPanel ItemSpacing="8" LineSpacing="8">
-          <Button x:Name="RunButton" Content="Run query" />
-          <Button x:Name="CancelButton" Content="Cancel" />
-        </WrapPanel>
+        <Expander x:Name="QueryDetails" Header="Preset query" MaxWidth="760" HorizontalAlignment="Left">
+          <StackPanel Spacing="8">
+            <StackPanel x:Name="LiveInputs" IsVisible="False" Spacing="6">
+              <TextBlock Text="Use a trusted PowerShell 7 executable with Microsoft.Graph.Authentication 2.37.0 or later."
+                         TextWrapping="Wrap" />
+              <TextBlock Text="Live queries can open your browser for delegated ThreatHunting.Read.All sign-in in the public Microsoft cloud. Cancel stops the helper and may leave the browser open."
+                         TextWrapping="Wrap" />
+              <TextBox x:Name="PowerShellBox" Watermark="Absolute path to PowerShell 7 (pwsh)" AutomationProperties.Name="PowerShell executable path" />
+              <TextBox x:Name="TenantBox" Watermark="Tenant GUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)" AutomationProperties.Name="Tenant GUID" />
+            </StackPanel>
+            <TextBlock Text="KQL query" FontWeight="SemiBold" />
+            <TextBox x:Name="QueryBox" Watermark="KQL query" AutomationProperties.Name="KQL query"
+                     AcceptsReturn="True" Height="130" FontFamily="monospace" TextWrapping="Wrap" />
+            <TextBlock Text="Query interval (optional)" FontWeight="SemiBold" />
+            <TextBox x:Name="IntervalBox" Watermark="P7D or 2026-01-01T00:00Z/2026-01-02T00:00Z"
+                     AutomationProperties.Name="Query interval" />
+            <TextBlock Text="Both presets use the last 7 days (P7D). For live queries, enter an ISO 8601 duration or a date range with UTC offsets. Clear the field to omit the interval."
+                       TextWrapping="Wrap" />
+          </StackPanel>
+        </Expander>
         <TextBlock x:Name="QueryStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
         <TextBlock x:Name="CoverageText" TextWrapping="Wrap" />
         <Grid x:Name="ResultPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
@@ -52,7 +53,7 @@
             <Button x:Name="NextButton" Content="Next page" />
             <TextBlock x:Name="PageText" VerticalAlignment="Center" />
           </WrapPanel>
-          <ListBox Grid.Row="2" x:Name="RowsBox" Height="180" AutomationProperties.Name="Result rows" />
+          <ListBox Grid.Row="2" x:Name="RowsBox" Classes="workspace-list" Height="180" AutomationProperties.Name="Result rows" />
           <TextBox Grid.Row="3" x:Name="RowDetails" Height="130" IsReadOnly="True" AcceptsReturn="True"
                    TextWrapping="Wrap" AutomationProperties.Name="Selected row fields" />
           <TextBlock Grid.Row="4" x:Name="ExportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />

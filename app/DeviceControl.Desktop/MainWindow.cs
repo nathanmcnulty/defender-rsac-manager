@@ -16,7 +16,9 @@ internal sealed class MainWindow : Window
     private static readonly FilePickerFileType ProjectFile = new("Device Control project") { Patterns = ["*.dcproject"] };
     private readonly ProjectSession session = new();
     private readonly ContentControl body = new();
-    private readonly TextBlock projectLabel = Ui.Text("No project open", 17, true);
+    private readonly TextBlock projectLabel = Ui.Text("No project open", 21, true);
+    private readonly Border projectHeader = new() { Classes = { "workspace-header" } };
+    private readonly Border statusPanel = new() { Classes = { "workspace-status" }, IsVisible = false };
     private long? conflictInstance;
     private readonly TextBlock projectGuidance = Ui.Text("");
     private readonly SelectableTextBlock status = new()
@@ -28,6 +30,7 @@ internal sealed class MainWindow : Window
     private readonly ListBox navigation = new()
     {
         ItemsSource = new[] { "Groups", "Policies", "Hunting" },
+        Classes = { "workspace-nav" },
         ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel { Orientation = Orientation.Horizontal })
     };
     private readonly ComboBox platform = new() { ItemsSource = new[] { "Windows", "macOS" }, PlaceholderText = "Select platform" };
@@ -35,8 +38,6 @@ internal sealed class MainWindow : Window
     private readonly Button saveCopy;
     private readonly Button close;
     private readonly Control welcome;
-    private readonly Control projectActions;
-    private readonly Control platformPicker;
     private readonly GroupsView groups;
     private readonly PoliciesView policies;
     private readonly HuntingEditor hunting;
@@ -72,6 +73,7 @@ internal sealed class MainWindow : Window
         Height = 770;
         MinWidth = 820;
         MinHeight = 560;
+        Classes.Add("workspace");
 
         offlinePolicies = new(session);
         policies = new(this, session, offlinePolicies, policyExport ?? new(), openIntuneFixture, pickPolicyPath);
@@ -95,30 +97,44 @@ internal sealed class MainWindow : Window
         save = Ui.Button("_Save", Save);
         saveCopy = Ui.Button("Save a copy", () => Run(SaveCopy));
         close = Ui.Button("_Close project", () => Run(CloseProject));
-        projectActions = Ui.Actions(
-            Ui.Button("_New project", () => Run(NewProject)),
-            Ui.Button("_Open project", () => Run(OpenProject)),
-            save, saveCopy, close);
-        var platformControls = Ui.Stack(Ui.Text("Active platform", 13, true), platform);
-        platformControls.HorizontalAlignment = HorizontalAlignment.Right;
-        platformPicker = platformControls;
+        save.Classes.Add("workspace-primary");
+        var newProject = Ui.Button("_New project", () => Run(NewProject));
+        var openProject = Ui.Button("_Open project", () => Run(OpenProject));
+        foreach (var button in new[] { newProject, openProject, saveCopy, close })
+            button.Classes.Add("workspace-quiet");
+        var projectActions = Ui.Actions(save, saveCopy, close, newProject, openProject);
+        projectActions.ItemSpacing = 3;
+        var platformControls = Ui.Actions(Ui.Caption("Platform"), platform);
+        platformControls.Children[0].VerticalAlignment = VerticalAlignment.Center;
+        platformControls.VerticalAlignment = VerticalAlignment.Center;
+        projectActions.VerticalAlignment = VerticalAlignment.Center;
+        var header = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 14 };
+        projectLabel.VerticalAlignment = VerticalAlignment.Center;
+        projectLabel.TextWrapping = TextWrapping.NoWrap;
+        projectLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+        header.Place(projectLabel, 0);
+        header.Place(projectActions, 0, 1);
+        header.Place(platformControls, 0, 2);
+        projectHeader.Padding = new Thickness(20, 7);
+        var projectHeaderContent = Ui.Stack(header, projectGuidance);
+        projectHeaderContent.Spacing = 5;
+        projectHeader.Child = projectHeaderContent;
         AutomationProperties.SetName(platform, "Active platform");
         AutomationProperties.SetName(navigation, "Workspace navigation");
         AutomationProperties.SetLiveSetting(projectGuidance, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        var projectHeader = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 20 };
-        projectHeader.Place(Ui.Stack(Ui.Text("Device Control Manager", 25, true), projectLabel, projectActions, projectGuidance), 0);
-        projectHeader.Place(platformPicker, 0, 1);
-        var layout = new Grid
-        {
-            Margin = new Thickness(24, 18),
-            RowDefinitions = new("Auto,Auto,*,Auto"),
-            RowSpacing = 12
-        };
-        layout.Place(projectHeader, 0);
-        layout.Place(navigation, 1);
+        statusPanel.Child = status;
+        statusPanel.Margin = new Thickness(20, 0, 20, 12);
+
+        var bar = new Grid { ColumnDefinitions = new("Auto,*"), Classes = { "workspace-bar" } };
+        bar.Place(BuildBrand(), 0);
+        bar.Place(navigation, 0, 1);
+        var layout = new Grid { RowDefinitions = new("Auto,Auto,*,Auto") };
+        layout.Place(bar, 0);
+        layout.Place(projectHeader, 1);
+        body.Margin = new Thickness(20, 14, 20, 12);
         layout.Place(body, 2);
-        layout.Place(new Border { Padding = new Thickness(0, 6), Child = status }, 3);
+        layout.Place(statusPanel, 3);
         Content = layout;
 
         navigation.SelectionChanged += (_, _) => ShowView();
@@ -147,46 +163,69 @@ internal sealed class MainWindow : Window
         RefreshContext();
     }
 
+    private static Control BuildBrand()
+    {
+        var mark = new PathIcon
+        {
+            Width = 18,
+            Height = 20,
+            Foreground = Brushes.White,
+            Data = Geometry.Parse("M10,1 L18,4 L18,10 C18,15 14,18 10,20 C6,18 2,15 2,10 L2,4 Z M9,7 L9,14 L11,14 L11,7 Z"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var icon = new Border
+        {
+            Width = 32,
+            Height = 32,
+            CornerRadius = new CornerRadius(8),
+            Background = Brush.Parse("#277762"),
+            Child = mark
+        };
+        var title = Ui.Text("Device Control", 16, true);
+        title.Foreground = Brushes.White;
+        title.VerticalAlignment = VerticalAlignment.Center;
+        return new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 9,
+            Margin = new Thickness(18, 5, 24, 5),
+            Children = { icon, title }
+        };
+    }
+
     private Control BuildWelcome()
     {
         var sample = Ui.Button("Try the offline sample", () => Run(CreateSample));
-        sample.Classes.Add("accent");
-        var cards = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 16 };
-        cards.Place(WelcomeCard(
-            "Learn with a sample",
-            "Practice CSV import, policy editing, and offline Hunting with synthetic data. Save the sample as a new local project.",
-            sample), 0);
-        cards.Place(WelcomeCard(
-            "Work on your own project",
-            "Create a blank project for your inventory and policies, or continue from a saved project file.",
-            Ui.Button("_New project", () => Run(NewProject)),
-            Ui.Button("_Open project", () => Run(OpenProject))), 0, 1);
-        var content = Ui.Stack(Ui.Text("Get started", 24, true), cards);
+        sample.Classes.Add("workspace-primary");
+        var exercise = Ui.Stack(
+            Ui.Text("Learn with a sample", 21, true),
+            Ui.Caption("Practice CSV import, policy editing and Hunting with synthetic data. Save the sample to a new local project file."),
+            sample);
+        var newProject = Ui.Button("_New project", () => Run(NewProject));
+        var openProject = Ui.Button("_Open project", () => Run(OpenProject));
+        newProject.Classes.Add("workspace-secondary");
+        openProject.Classes.Add("workspace-quiet");
+        var ownProject = Ui.Stack(
+            Ui.Text("Work on your own project", 21, true),
+            Ui.Caption("Create a blank project for your inventory and policies, or open a saved .dcproject file."),
+            Ui.Actions(newProject, openProject));
+        var choices = new Grid { ColumnDefinitions = new("*,1,*"), ColumnSpacing = 24 };
+        choices.Place(exercise, 0);
+        choices.Place(new Border { Classes = { "workspace-rule" } }, 0, 1);
+        choices.Place(ownProject, 0, 2);
+        var content = Ui.Stack(
+            Ui.Text("Get started", 34, true),
+            Ui.Caption("Manage removable storage policies and device inventory on this computer."),
+            choices);
         content.MaxWidth = 840;
         content.HorizontalAlignment = HorizontalAlignment.Left;
-        content.Margin = new Thickness(0, 16);
+        content.Margin = new Thickness(8, 14);
+        content.Spacing = 16;
         return new ScrollViewer
         {
             Content = content,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
         };
-
-        static Border WelcomeCard(string title, string summary, params Button[] actions)
-        {
-            var layout = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 10 };
-            layout.Place(Ui.Text(title, 18, true), 0);
-            layout.Place(Ui.Text(summary), 1);
-            layout.Place(Ui.Actions(actions), 2);
-            var card = new Border
-            {
-                Padding = new Thickness(18),
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
-                Child = layout
-            };
-            card.Bind(Border.BorderBrushProperty, card.GetResourceObservable("SystemControlForegroundBaseLowBrush"));
-            return card;
-        }
     }
 
     internal void SelectView(int index)
@@ -203,8 +242,7 @@ internal sealed class MainWindow : Window
             2 => hunting,
             _ => session.Current is null ? welcome : groups
         };
-        var showingWelcome = ReferenceEquals(body.Content, welcome);
-        projectLabel.IsVisible = projectActions.IsVisible = platformPicker.IsVisible = !showingWelcome;
+        projectHeader.IsVisible = !ReferenceEquals(body.Content, welcome);
         UpdateProjectGuidance();
     }
 
@@ -241,7 +279,7 @@ internal sealed class MainWindow : Window
     internal void Report(string message)
     {
         status.Text = message;
-        status.IsVisible = true;
+        status.IsVisible = statusPanel.IsVisible = true;
     }
 
     internal async void Run(Func<Task> operation)
@@ -344,6 +382,13 @@ internal sealed class MainWindow : Window
             return;
 
         session.Open(path);
+        if (ActivePlatform is null && session.RequireProject().Groups.SingleOrDefault(group =>
+            group.Platform == Platform.Windows && SampleProject.IsPracticeGroup(group)) is { } practiceGroup)
+        {
+            SelectPlatform(Platform.Windows);
+            SelectView(0);
+            groups.SelectPracticeGroup(practiceGroup.Id);
+        }
         RefreshContext();
         var upgrade = session.FormatVersion == 1 ? " · Upgrades on next save" : "";
         Report($"Opened {Path.GetFileName(path)} · Project format {session.FormatVersion}{upgrade}");
@@ -483,7 +528,7 @@ internal sealed class MainWindow : Window
             {
                 conflictInstance = session.OpenInstance;
                 UpdateProjectGuidance();
-                status.IsVisible = false;
+                status.IsVisible = statusPanel.IsVisible = false;
                 saveCopy.Focus(NavigationMethod.Tab);
                 return Task.CompletedTask;
             }

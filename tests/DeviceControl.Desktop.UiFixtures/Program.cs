@@ -69,7 +69,11 @@ internal sealed partial class FixtureApp : Application
         return AppBuilder.Configure<FixtureApp>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
     }
 
-    public override void Initialize() => Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+    public override void Initialize()
+    {
+        Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+        Styles.Add(new WorkspaceStyles());
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -1595,8 +1599,11 @@ internal sealed partial class FixtureApp : Application
         pickers.NewProjectSelection = () => late.Task;
         Click(window, "Try the offline sample");
         pickers.OpenPath = path;
+        window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Active platform").SelectedIndex = -1;
         Click(window, "_Open project");
-        Require(window.Session.Current?.Id == saved.Id, "The sample did not reopen as a standard project.");
+        Require(window.Session.Current?.Id == saved.Id && window.ActivePlatform == Platform.Windows,
+            "The sample did not reopen into its Windows practice workflow.");
         late.SetResult(latePath);
         await WaitFor(() => Status(window, "Project changed. Start the sample again."));
         Require(window.Session.Current?.Id == saved.Id && !File.Exists(latePath),
@@ -1621,6 +1628,26 @@ internal sealed partial class FixtureApp : Application
         };
         Require(VisibleText(window, "Get started") && Action("Try the offline sample").IsEnabled,
             "The first screen does not guide project setup.");
+        var originalWidth = window.Width;
+        var originalHeight = window.Height;
+        window.Width = 820;
+        window.Height = 560;
+        window.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+        await Idle();
+        foreach (var label in new[] { "Try the offline sample", "_New project", "_Open project" })
+        {
+            var action = window.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.IsEffectivelyVisible && Equals(button.Content, label));
+            var point = action.TranslatePoint(default, window);
+            Require(point is { X: >= 0, Y: >= 0 } && action.Bounds is { Width: > 0, Height: > 0 } &&
+                point.Value.X + action.Bounds.Width <= window.Bounds.Width &&
+                point.Value.Y + action.Bounds.Height <= window.Bounds.Height,
+                "A welcome action was clipped at the minimum window size.");
+        }
+        window.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Default;
+        window.Width = originalWidth;
+        window.Height = originalHeight;
+        await Idle();
 
         Require(!window.GetVisualDescendants().OfType<Button>().Any(button =>
             button.IsEffectivelyVisible && Equals(button.Content, "_Close project")),
@@ -2527,12 +2554,16 @@ internal sealed partial class FixtureApp : Application
         var results = hunting.FindControl<Grid>("ResultPanel")!;
         var tenant = hunting.FindControl<TextBox>("TenantBox")!;
 
-        Require(source.SelectedIndex == 0 && !tenant.IsEffectivelyVisible, "Hunting did not default to offline fixtures.");
+        var settings = hunting.FindControl<Expander>("QueryDetails")!;
+        var liveInputs = hunting.FindControl<StackPanel>("LiveInputs")!;
+        Require(source.SelectedIndex == 0 && !settings.IsExpanded && !liveInputs.IsVisible,
+            "Hunting did not default to offline fixtures with its query settings collapsed.");
         Click(window, "Run query");
         await WaitFor(() => results.IsVisible && status.Text?.Contains("Discovery ·") == true);
 
         source.SelectedIndex = 1;
-        Require(!results.IsVisible && string.IsNullOrEmpty(status.Text), "Opting in retained fixture rows or ran a query.");
+        Require(settings.IsExpanded && liveInputs.IsVisible && !results.IsVisible && string.IsNullOrEmpty(status.Text),
+            "Opting in did not reveal connection settings or retained the sample results.");
         Click(window, "Run live query");
         Require(status.Text?.Contains("tenant GUID") == true && !results.IsVisible, "Live Hunting accepted a missing tenant.");
 
