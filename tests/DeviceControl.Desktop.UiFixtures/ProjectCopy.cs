@@ -16,8 +16,13 @@ internal sealed partial class FixtureApp
         window.RefreshContext();
         var instance = session.OpenInstance;
         var external = store.Save(original, original.Project with { Name = "External change" });
+        var externalBytes = File.ReadAllBytes(source);
         Click(window, "_Save");
         Require(session.IsDirty && Status(window, "Choose Save a copy"), "Stale save offered no recovery.");
+
+        window.Report("Other activity");
+        window.RefreshContext();
+        Require(Status(window, "Choose Save a copy"), "Other feedback hid the conflict.");
 
         var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         pickers.NewProjectSelection = () => pending.Task;
@@ -35,7 +40,7 @@ internal sealed partial class FixtureApp
         {
             pickers.NewProjectSelection = () => Task.FromResult(path);
             Click(window, "Save a copy");
-            Require(session.OpenInstance == instance && session.Path == source && session.IsDirty &&
+            Require(Status(window, "Choose Save a copy") && session.OpenInstance == instance && session.Path == source && session.IsDirty &&
                 ReferenceEquals(session.Current, edited) && File.ReadAllText(occupied) == "Existing data" &&
                 store.Load().Revision == external.Revision, "Canceled or failed copy changed a file or the session.");
         }
@@ -44,14 +49,14 @@ internal sealed partial class FixtureApp
         Click(window, "Save a copy");
         var recovered = new ProjectStore(target);
         var project = recovered.Load().Project;
-        Require(session.OpenInstance != instance && session.Path == target && !session.IsDirty &&
+        Require(!Status(window, "Choose Save a copy") && session.OpenInstance != instance && session.Path == target && !session.IsDirty &&
             project.Id == original.Project.Id && project.Name == original.Project.Name && project.Groups.Length == 2,
             "The recovered copy did not preserve the edited project or become active.");
         session.AddGroup(Platform.Windows, "After recovery");
         window.RefreshContext();
         Click(window, "_Save");
         Require(!session.IsDirty && recovered.Load().Project.Groups.Length == 3 &&
-            store.Load().Revision == external.Revision, "Save after recovery did not update only the copy.");
+            File.ReadAllBytes(source).SequenceEqual(externalBytes), "Save after recovery did not update only the copy.");
         Console.WriteLine("UI_FIXTURE_OK ProjectSaveCopy");
     }
 }

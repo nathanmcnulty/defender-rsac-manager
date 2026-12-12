@@ -17,6 +17,7 @@ internal sealed class MainWindow : Window
     private readonly ProjectSession session = new();
     private readonly ContentControl body = new();
     private readonly TextBlock projectLabel = Ui.Text("No project open", 17, true);
+    private long? conflictInstance;
     private readonly TextBlock projectGuidance = Ui.Text("");
     private readonly SelectableTextBlock status = new()
     {
@@ -162,10 +163,9 @@ internal sealed class MainWindow : Window
         projectLabel.Text = session.Current is { } project
             ? $"{project.Name}{(session.IsDirty ? " · Unsaved changes" : "")}"
             : "No project open";
-        projectGuidance.Text = session.Current is null
-            ? "Select New project to start or Open project to continue."
-            : ActivePlatform is null ? "Choose Windows or macOS in Active platform to manage groups." : "";
-        projectGuidance.IsVisible = projectGuidance.Text.Length > 0;
+        if (!session.IsDirty || conflictInstance != session.OpenInstance)
+            conflictInstance = null;
+        UpdateProjectGuidance();
         ToolTip.SetTip(projectLabel, session.Path);
         save.IsEnabled = session.IsDirty;
         saveCopy.IsEnabled = session.Current is not null;
@@ -174,6 +174,16 @@ internal sealed class MainWindow : Window
         policies.Refresh();
         if (resetHunting)
             hunting.ResetProjectContext();
+    }
+
+    private void UpdateProjectGuidance()
+    {
+        projectGuidance.Text = conflictInstance is not null
+            ? "Project file changed or removed. Choose Save a copy to keep your edits."
+            : session.Current is null
+                ? "Select New project to start or Open project to continue."
+                : ActivePlatform is null ? "Choose Windows or macOS in Active platform to manage groups." : "";
+        projectGuidance.IsVisible = projectGuidance.Text.Length > 0;
     }
 
     internal void Report(string message)
@@ -395,7 +405,10 @@ internal sealed class MainWindow : Window
             try { session.Save(); }
             catch (ProjectConflictException)
             {
-                Report("The project file changed or was removed. Choose Save a copy to keep your edits in a new file.");
+                conflictInstance = session.OpenInstance;
+                UpdateProjectGuidance();
+                status.IsVisible = false;
+                saveCopy.Focus(NavigationMethod.Tab);
                 return Task.CompletedTask;
             }
             RefreshContext();
