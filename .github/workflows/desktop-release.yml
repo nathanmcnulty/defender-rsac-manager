@@ -22,6 +22,10 @@ on:
         description: Require product smoke even if the desktop project is absent
         type: boolean
         default: true
+      upload_candidate:
+        description: Upload the tested portable archives as Actions artifacts
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -104,8 +108,10 @@ jobs:
             --kind "$PACKAGE_KIND" --source-sha "$SOURCE_SHA")
           if [[ "$RUNNER_OS" == Linux ]]; then command=(xvfb-run -a "${command[@]}"); fi
           "${command[@]}"
-      - name: Upload private package and evidence
-        if: github.event.repository.private == true
+      - name: Upload portable package and evidence
+        if: >-
+          github.event.repository.private == true ||
+          (github.event_name == 'workflow_dispatch' && inputs.upload_candidate == true)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-${{ needs.select.outputs.kind }}-${{ matrix.rid }}-${{ env.SOURCE_SHA }}-attempt-${{ github.run_attempt }}

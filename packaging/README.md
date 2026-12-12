@@ -177,3 +177,11 @@ directory. The `assets/` subdirectory contains the archives, combined
 `SHA256SUMS`, and inventory. The release notes are alongside it. Run signing
 and native smoke as separate steps for the selected candidate. Review the
 notes against the exact receipts before publication.
+
+To build the portable release archives through GitHub Actions, select the
+**Desktop portable verification** workflow on the intended source ref and
+enable **Upload the tested portable archives as Actions artifacts**. Successful
+platform jobs upload the archive, manifest and checksums. On a public
+repository the opted-in workflow artifacts are available through the run.
+Use the release assembler to verify the exact archives before attaching them
+to a draft release.
