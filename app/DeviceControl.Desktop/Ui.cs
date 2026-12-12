@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 
 namespace DeviceControl.Desktop;
 
@@ -88,7 +89,7 @@ internal static class Ui
     }
 
     internal sealed record EditField(string Label, string? Value, bool Multiline = false, string? RequiredMessage = null,
-        Func<TextBox, Control>? Assist = null);
+        Func<TextBox, Control>? Assist = null, string? AdvancedLabel = null);
 
     internal static Task<string[]?> Edit(Window owner, string title, params (string Label, string? Value)[] fields) =>
         EditFields(owner, title, fields.Select(field => new EditField(field.Label, field.Value)).ToArray());
@@ -118,9 +119,21 @@ internal static class Ui
             if (field.Multiline)
                 input.MinHeight = 64;
             if (field.Assist is { } assist)
+            {
                 body.Children.Add(assist(input));
-            body.Children.Add(Text(field.RequiredMessage is null ? field.Label : $"{field.Label} (required)"));
-            body.Children.Add(input);
+                body.Children.Add(new Expander
+                {
+                    Header = field.AdvancedLabel ?? field.Label,
+                    Content = input,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch
+                });
+            }
+            else
+            {
+                body.Children.Add(Text(field.RequiredMessage is null ? field.Label : $"{field.Label} (required)"));
+                body.Children.Add(input);
+            }
             if (field.RequiredMessage is not { } requiredMessage)
                 continue;
             var error = Text(requiredMessage);
@@ -156,7 +169,13 @@ internal static class Ui
         });
         apply.IsDefault = true;
         panel.Children.Add(Actions(apply, cancel));
-        dialog.Opened += (_, _) => inputs[0].Focus(NavigationMethod.Tab);
+        dialog.Opened += (_, _) =>
+        {
+            if (fields[0].Assist is null)
+                inputs[0].Focus(NavigationMethod.Tab);
+            else
+                body.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault()?.Focus(NavigationMethod.Tab);
+        };
         return dialog.ShowDialog<string[]?>(owner);
     }
 
