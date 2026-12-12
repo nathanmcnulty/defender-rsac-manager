@@ -67,11 +67,31 @@ public partial class HuntingEditor : UserControl
         RowsBox.SelectionChanged += (_, _) => ShowSelection();
         CsvButton.Click += async (_, _) => await ExportAsync();
         TargetsButton.Click += (_, _) => LoadTargets();
+        GoToDraftButton.Click += (_, _) =>
+        {
+            if (TargetBox.ItemCount == 0)
+                LoadTargets();
+            var next = TargetBox.IsEnabled ? (Control)TargetBox : TargetsButton;
+            next.BringIntoView();
+            next.Focus(NavigationMethod.Tab);
+        };
         TargetBox.SelectionChanged += (_, _) => ShowRules();
         RuleBox.SelectionChanged += (_, _) => ResetDraft();
         OperationBox.SelectionChanged += (_, _) => ResetDraft();
         ConfirmBox.IsCheckedChanged += (_, _) => UpdateActions();
-        DraftPreviewButton.Click += (_, _) => ReviewDraft();
+        DraftPreviewButton.Click += (_, _) =>
+        {
+            ReviewDraft();
+            if (draft is not null)
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (draft is not null)
+                    {
+                        DraftReview.BringIntoView();
+                        DraftReview.Focus(NavigationMethod.Tab);
+                    }
+                }, DispatcherPriority.Loaded);
+        };
         SaveDraftButton.Click += async (_, _) => await SaveDraftAsync();
         PlatformBox.SelectionChanged += (_, _) =>
         {
@@ -542,6 +562,10 @@ public partial class HuntingEditor : UserControl
         NextButton.IsEnabled = ready && (page + 1) * PageSize < filtered.Length;
 
         var draftAvailable = options.GetDraftTargets is not null && options.SaveDraftAsync is not null;
+        GoToDraftButton.IsVisible = draftAvailable &&
+            string.Equals(SelectedRow?.Value("RemovableStoragePolicyVerdict")?.Trim(), "Deny", StringComparison.OrdinalIgnoreCase);
+        GoToDraftButton.IsEnabled = ready;
+        RowDetails.IsVisible = SelectedRow is not null;
         TargetsButton.IsEnabled = ready && draftAvailable;
         TargetBox.IsEnabled = TargetsButton.IsEnabled && TargetBox.ItemCount > 0;
         RuleBox.IsEnabled = TargetsButton.IsEnabled && RuleBox.ItemCount > 0;

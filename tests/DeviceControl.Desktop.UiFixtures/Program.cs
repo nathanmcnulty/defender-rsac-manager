@@ -1332,6 +1332,8 @@ internal sealed partial class FixtureApp : Application
             changedRule.Element("Name")!.Value == "Synthetic Windows rule" &&
             changedRule.Element("IncludedIdList")?.Element("GroupId")?.Value == SecondWindowsId,
             "Editing a rule reference did not preserve the attributed name or save the reference.");
+        Require(items.SelectedItem?.ToString()?.StartsWith("Rule · Synthetic Windows rule · ", StringComparison.Ordinal) == true &&
+            edit.IsVisible, "Editing a policy rule lost the item being inspected.");
 
         SelectPolicy(invalid);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
@@ -1573,6 +1575,23 @@ internal sealed partial class FixtureApp : Application
         Require(macPolicy.Snapshot()["rules"]!.AsArray().Count == 1, "The sample macOS export lost its rule.");
 
         window.SelectPlatform(Platform.Windows);
+        window.SelectView(2);
+        await Idle();
+        var hunting = (HuntingEditor)window.ActiveView!;
+        Click(window, "Policy impact preset");
+        Click(window, "Run query");
+        var resultRows = hunting.FindControl<ListBox>("RowsBox")!;
+        await WaitFor(() => resultRows.ItemCount == 3);
+        var jump = hunting.FindControl<Button>("GoToDraftButton")!;
+        resultRows.SelectedIndex = 1;
+        Require(!jump.IsVisible, "An allow event offered a deny draft.");
+        resultRows.SelectedIndex = 0;
+        Click(window, "Go to draft review");
+        var targetPicker = hunting.FindControl<ComboBox>("TargetBox")!;
+        await WaitFor(() => targetPicker.ItemCount == 1 && targetPicker.IsFocused);
+        Require(window.Session.RequireProject().DenyDrafts.IsEmpty, "Jumping to review created a draft.");
+        Click(window, "Discovery preset");
+
         window.SelectView(0);
         await Idle();
         var groups = window.GetVisualDescendants().OfType<ListBox>()
@@ -1580,8 +1599,9 @@ internal sealed partial class FixtureApp : Application
         groups.SelectedIndex = 0;
         Click(window, "Try practice CSV");
         var csv = desktop.Windows.OfType<CsvWindow>().Single();
-        Click(csv, "Preview rows");
-        Require(Status(csv, "1 ready · 1 duplicate · 1 invalid"), "The built-in CSV did not exercise all three statuses.");
+        Require(Status(csv, "1 ready · 1 duplicate · 1 invalid") &&
+            !csv.GetVisualDescendants().OfType<Expander>().Single().IsExpanded,
+            "The practice CSV did not open directly into a preview with the mapping folded.");
         Click(csv, "Select ready rows");
         Click(csv, "Apply selected");
         await WaitFor(() => window.Session.IsDirty);
