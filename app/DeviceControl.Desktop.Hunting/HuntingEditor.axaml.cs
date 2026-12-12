@@ -110,6 +110,7 @@ public partial class HuntingEditor : UserControl
         RowsBox.SelectedIndex = -1;
         RowsBox.ItemsSource = null;
         RowDetails.Text = "";
+        ResultContext.Text = "";
         CoverageText.Text = "";
         ExportStatus.Text = "";
         TargetBox.ItemsSource = null;
@@ -177,15 +178,15 @@ public partial class HuntingEditor : UserControl
         {
             if (query != HuntingPresets.Discovery && query != HuntingPresets.PolicyImpact)
             {
-                QueryStatus.Text = "This query has no embedded fixture. Load a preset.";
+                QueryStatus.Text = "To use offline sample data, reload the Discovery or Policy impact preset.";
                 return;
             }
 
             client = fixtures;
         }
 
-        QueryStatus.Text = live ? "Running live query…" : "Running fixture query…";
-        await PerformAsync(QueryStatus, live ? "The live hunting request failed." : "The fixture query failed.", async token =>
+        QueryStatus.Text = live ? "Running live query…" : "Loading sample data…";
+        await PerformAsync(QueryStatus, live ? "The live hunting request failed." : "The sample data could not be loaded.", async token =>
         {
             var response = await Task.Run(() => client.RunAsync(query, token), token);
             token.ThrowIfCancellationRequested();
@@ -193,10 +194,19 @@ public partial class HuntingEditor : UserControl
                 return;
             result = response;
             var requestId = response.Source.RequestId is { Length: > 0 } id ? $" · Request {id}" : "";
-            QueryStatus.Text = $"{response.Source.Name} · {response.Coverage.ReturnedRows:N0} returned{requestId}";
+            var source = live ? "Live Microsoft Graph" : "Offline sample data";
+            var interval = response.Source.Query.Timespan switch
+            {
+                "P7D" => "Last 7 days (P7D)",
+                null => "Omitted",
+                var value => value
+            };
+            ResultContext.Text = $"{source} · Query interval: {interval}";
+            var name = live ? response.Source.Name :
+                query == HuntingPresets.Discovery ? "Discovery" : "Policy impact";
+            QueryStatus.Text = $"{name} · {response.Coverage.ReturnedRows:N0} returned{requestId}";
             var limit = response.Coverage.ReachedRowLimit ? "The service row limit was reached. " : "";
-            var source = live ? "Live tenant data. " : "Synthetic sample data. ";
-            CoverageText.Text = $"{source}Interval used: {query.Timespan ?? "omitted"}. {limit}{HuntingCoverage.Qualification}";
+            CoverageText.Text = $"{limit}{HuntingCoverage.Qualification}";
             FilterColumn.ItemsSource = response.Schema.Select(column => column.Name).ToArray();
             FilterColumn.SelectedIndex = response.Schema.Count > 0 ? 0 : -1;
             FilterText.Text = "";
