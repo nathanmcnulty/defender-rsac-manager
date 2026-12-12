@@ -108,7 +108,7 @@ Use **Sign Windows desktop candidate** in GitHub Actions and dispatch from
 `main` as `nathanmcnulty`. The workflow and verifier come from the exact
 dispatch commit. The product checkout is pinned separately to
 the `APPROVED_SOURCE_SHA` recorded in the workflow. The pin for the current
-offline handoff candidate is `f10c34eb1a81309ae951e0366409a0e7e5f1239c`. To sign another source commit, review a change
+offline handoff candidate is `4e5a91f8b9570dee7f437684cbda5c0b8ee256d4`. To sign another source commit, review a change
 to `APPROVED_SOURCE_SHA` and land it on canonical `main` before dispatching.
 
 The signing job uses the `artifact-signing` GitHub environment. Restrict its
