@@ -26,7 +26,16 @@ class PreparePreviewTests(unittest.TestCase):
             path = self.root / name
             path.write_bytes(rid.encode("ascii"))
             self.argv.extend((f"--{rid}", str(path)))
-            lines.append(f"{sha256(path)}  {name}\n")
+            digest = sha256(path)
+            lines.append(f"{digest}  {name}\n")
+            receipt = self.root / f"{rid}.json"
+            receipt.write_text(json.dumps({
+                "source_sha": "a" * 40, "rid": rid, "archive": name, "sha256": digest,
+                "archive_size_bytes": path.stat().st_size,
+                "kind": "product", "configuration": "Release", "product_smoke": "passed",
+                "distribution": "portable-archive", "self_contained": True,
+            }), encoding="utf-8")
+            self.argv.extend((f"--{rid}-manifest", str(receipt)))
         self.pins.write_text("".join(lines), encoding="ascii")
 
     def test_stages_only_chosen_bytes_and_release_metadata(self):
@@ -43,6 +52,7 @@ class PreparePreviewTests(unittest.TestCase):
             staged = assets / archive["archive"]
             self.assertEqual(staged.read_bytes(), (self.root / staged.name).read_bytes())
             self.assertEqual(archive["sha256"], sha256(staged))
+            self.assertEqual(archive["build_manifest_sha256"], sha256(self.root / f"{archive['rid']}.json"))
         self.assertIn("## Artifact verification",
                       (self.output / "release-notes.md").read_text(encoding="utf-8"))
 
@@ -50,6 +60,18 @@ class PreparePreviewTests(unittest.TestCase):
         (self.root / ARCHIVES["win-x64"]).write_bytes(b"different Windows payload")
         self.assertIn("does not match its independent SHA-256 pin", self.run_invalid())
         self.assertFalse(self.output.exists())
+
+    def test_wrong_build_manifest_leaves_no_output(self):
+        path = self.root / "win-x64.json"
+        original = json.loads(path.read_text(encoding="utf-8"))
+        for field, value in (("source_sha", "b" * 40), ("rid", "linux-x64"),
+                             ("sha256", "0" * 64), ("archive_size_bytes", 0),
+                             ("product_smoke", "not-run"), ("self_contained", False)):
+            with self.subTest(field=field):
+                path.write_text(json.dumps({**original, field: value}), encoding="utf-8")
+                self.assertIn(f"manifest {field}" if field != "self_contained" else "self-contained",
+                              self.run_invalid())
+                self.assertFalse(self.output.exists())
 
     def test_duplicate_pin_leaves_no_output(self):
         original = self.pins.read_text(encoding="ascii")
