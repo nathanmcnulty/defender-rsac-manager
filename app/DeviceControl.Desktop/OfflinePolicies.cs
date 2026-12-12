@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Xml.Linq;
 using DeviceControl.Desktop.Hunting;
 using DeviceControl.Desktop.Policies;
@@ -70,14 +71,54 @@ internal sealed class OfflinePolicies(ProjectSession session)
         if (platform != Platform.Windows || session.Current is not { } project)
             return [];
 
-        return Choices(platform)
-            .Select(choice => new DraftTarget(choice.Label,
-                new(project.Id.ToString(), choice.Policy.Id.ToString(), DevicePlatform.Windows),
-                Read(choice.Policy).WindowsDenyRules.Select(item => new AffectedDenyRule(item.Id, item.Name)).ToArray()))
-            .Where(target => target.Rules.Count > 0).ToArray();
+        var targets = new List<DraftTarget>();
+        foreach (var (policy, label) in Choices(platform))
+        {
+            PolicyEditorService editor;
+            try { editor = Read(policy); }
+            catch (Exception error) when (error is FormatException or ArgumentException or System.Xml.XmlException)
+            {
+                // The Policies view still shows this copy and its import error.
+                continue;
+            }
+            if (editor.WindowsDenyRules.Count > 0)
+                targets.Add(new(label, new(project.Id.ToString(), policy.Id.ToString(), DevicePlatform.Windows)
+                    { PolicySha256 = PolicyDigest(policy) },
+                    editor.WindowsDenyRules.Select(item => new AffectedDenyRule(item.Id, item.Name)).ToArray()));
+        }
+        return targets;
     }
 
-    internal void SaveDraft(LocalDenyDraft draft, Platform? platform)
+    // BinaryWriter length-prefixes UTF-8 strings. Keep null distinct from an empty payload.
+    private static string Digest(params string?[] fields)
+    {
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes);
+        foreach (var field in fields)
+        {
+            writer.Write(field is not null);
+            if (field is not null)
+                writer.Write(field);
+        }
+        return Convert.ToHexString(SHA256.HashData(bytes.GetBuffer().AsSpan(0, (int)bytes.Length)));
+    }
+
+    internal static string PolicyDigest(ProjectPolicy policy) =>
+        Digest(policy.Platform.ToString(), policy.Format, policy.Primary, policy.Secondary);
+
+    private static string EvidenceDigest(HuntingRow row)
+    {
+        var query = row.Source.Query;
+        var timestamp = row.Value("Timestamp");
+        var device = row.Value("DeviceId");
+        var report = row.Value("ReportId");
+        // Custom queries can omit the event key. Use the selected row in memory as a fallback.
+        return string.IsNullOrWhiteSpace(timestamp) || string.IsNullOrWhiteSpace(device) || string.IsNullOrWhiteSpace(report)
+            ? Digest(query.Query, query.Timespan, row.Raw.GetRawText())
+            : Digest(query.Query, query.Timespan, timestamp, device, report);
+    }
+
+    internal bool SaveDraft(LocalDenyDraft draft, Platform? platform)
     {
         var review = draft.Review;
         var project = session.RequireProject();
@@ -96,8 +137,14 @@ internal sealed class OfflinePolicies(ProjectSession session)
         var stored = new ProjectDenyDraft(policyId, review.Rule.Id, review.Rule.ObservedPolicyName,
             review.Operation.ToString(), review.Identifier.Kind.ToString(), review.Identifier.Value,
             review.Identifier.Product, review.Selected.Source.Name, review.Selected.RowNumber,
-            review.OtherObservedMatches.Count, review.RowsMissingComparableIdentifier);
-        if (!project.DenyDrafts.Contains(stored))
-            session.Update(project with { DenyDrafts = project.DenyDrafts.Add(stored) });
+            review.OtherObservedMatches.Count, review.RowsMissingComparableIdentifier)
+        {
+            Provenance = new(review.Target.PolicySha256!, EvidenceDigest(review.Selected))
+        };
+        // Result ordering and request IDs can change across runs of the same query.
+        if (project.DenyDrafts.Any(existing => existing == (stored with { RowNumber = existing.RowNumber })))
+            return false;
+        session.Update(project with { DenyDrafts = project.DenyDrafts.Add(stored) });
+        return true;
     }
 }

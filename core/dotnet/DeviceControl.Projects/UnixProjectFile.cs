@@ -53,6 +53,29 @@ internal static class UnixProjectFile
         }
     }
 
+    internal static void PublishNew(string source, string destination)
+    {
+        const uint linuxNoReplace = 1; // RENAME_NOREPLACE
+        const uint darwinExclusive = 4; // RENAME_EXCL
+        int result;
+        try
+        {
+            // A separate vacancy check cannot protect against other writers.
+            if (OperatingSystem.IsLinux())
+                result = RenameLinux(AtCurrentDirectory, source, AtCurrentDirectory, destination, linuxNoReplace);
+            else if (OperatingSystem.IsMacOS())
+                result = RenameDarwin(source, destination, darwinExclusive);
+            else
+                throw new PlatformNotSupportedException("Unix project persistence requires Linux or macOS.");
+        }
+        catch (EntryPointNotFoundException error)
+        {
+            throw new IOException("Exclusive project creation is unavailable on this system.", error);
+        }
+        if (result != 0)
+            throw NativeError("Could not publish the new project without replacing a file.", Marshal.GetLastPInvokeError());
+    }
+
     internal static Status Stat(SafeFileHandle file)
     {
         if (OperatingSystem.IsMacOS())
@@ -152,6 +175,14 @@ internal static class UnixProjectFile
         [FieldOffset(16)] public uint Uid;
         [FieldOffset(20)] public uint Gid;
     }
+
+    [DllImport(Linux, EntryPoint = "renameat2", SetLastError = true)]
+    private static extern int RenameLinux(int sourceDirectory, [MarshalAs(UnmanagedType.LPUTF8Str)] string source,
+        int destinationDirectory, [MarshalAs(UnmanagedType.LPUTF8Str)] string destination, uint flags);
+
+    [DllImport(Darwin, EntryPoint = "renamex_np", SetLastError = true)]
+    private static extern int RenameDarwin([MarshalAs(UnmanagedType.LPUTF8Str)] string source,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string destination, uint flags);
 
     [DllImport(Linux, EntryPoint = "open", SetLastError = true)]
     private static extern int OpenLinux([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);

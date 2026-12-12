@@ -1,45 +1,81 @@
 # Device Control Manager administrator guide
 
-The private v1 candidate is the Avalonia portable desktop application. The
-[release gates](release-gates.md) define the evidence required before publication.
-The [candidate validation run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778)
-built commit `224e33873d778e04578096cb3fa6e1a98db04522`.
-The installation and smoke instructions below apply to that historical package.
-The project workflows apply to the candidate unless marked as current source.
-Current-source instructions describe the desktop at `d5189ca`. Final release
-commit and artifact selection remain open.
+Use the portable desktop app to edit local Device Control projects and work with
+synthetic data. The first public preview covers offline workflows. See the
+[release gates](release-gates.md) for the scope of lab verification.
 
 ## Verify and install a portable package
 
-Use the private release or authorized Actions artifact for your platform.
-Choose Windows x64, macOS arm64, or Linux x64. Verify the archive digest against
-its supplied `SHA256SUMS` and the source commit in `manifest.json` before
-extracting. Run `DeviceControl.Desktop.exe` on Windows, the extracted app on
-macOS, or `DeviceControl.Desktop` in a Linux graphical session. Preserve normal
-OS trust and quarantine controls.
+When the preview is published, download the archive and `SHA256SUMS` from the
+same [GitHub release](https://github.com/nathanmcnulty/defender-rsac-manager/releases).
+From the download directory, run the command for your platform and compare the
+printed digest with the entry for that archive in `SHA256SUMS`.
+If the digests differ, stop before extracting and obtain the matching archive.
+
+| Platform | Check the archive | Open after extracting |
+| --- | --- | --- |
+| Windows x64 | `Get-FileHash -Algorithm SHA256 .\DeviceControl.Desktop-win-x64.zip` in PowerShell | `DeviceControl.Desktop/DeviceControl.Desktop.exe` |
+| macOS arm64 (Apple silicon) | `shasum -a 256 DeviceControl.Desktop-osx-arm64.zip` | `DeviceControl.Desktop.app` |
+| Linux x64 | `sha256sum DeviceControl.Desktop-linux-x64.tar.gz` | `DeviceControl.Desktop/DeviceControl.Desktop` in a graphical session |
+
+The archives include the .NET runtime. Check the release notes for the build
+commit and signing status. Follow your organization's software trust policy if
+the OS reports an unsigned or untrusted app.
+
+On macOS, Gatekeeper may block a downloaded app that lacks Developer ID signing
+or notarization. If the system blocks the preview, record the exact alert before
+trying to open the app again. [Apple's guidance for downloaded apps](https://support.apple.com/en-us/102445)
 
 Keep project files in a separate user-controlled directory. To replace a
 portable copy of this same package, close the app, retain a backup of the
 project, verify and extract the archive to a fresh directory, and launch that
 copy before removing the old app directory. To remove the validated portable
-package, close it and delete only the extracted app directory. Each hosted runner built its own platform archive and reused that archive
-for the replacement check. See [packaging evidence](../packaging/README.md)
+package, close it and delete only the extracted app directory.
+See [packaging evidence](../packaging/README.md)
 for the scope of signing, native installers, and cross-version updates.
+
+## Try the offline workflow
+
+1. Choose **New project** and save it in a folder for your work. Select
+   **Windows** as the active platform. In **Groups**, choose **Add group**
+   and create an inventory group.
+2. With that group selected, choose **Import CSV** and open the
+   [synthetic inventory](examples/preview-inventory.csv). Choose
+   **Independent inventory** and map the Name, Vendor, Product, and Serial
+   columns. Choose **Preview rows**. Expect one ready row, one duplicate,
+   and one invalid row.
+3. Choose **Select ready rows**, then **Apply selected**. To reuse inventory
+   through a duplicate row, select that row individually. For this exercise,
+   apply just the ready row. Save, close, and reopen the project. The group
+   should contain one device named **Sample USB**.
+4. In **Policies**, import the synthetic Windows pair
+   [Groups XML](examples/preview-groups.xml) and
+   [PolicyRules XML](examples/preview-rules.xml). In **Hunting**, run the
+   **Policy impact preset** with **Offline sample data** selected.
+   Select the denied row, load the project policies, and review a local draft
+   against the **Block media** rule for the **Write** operation.
 
 ## Create, edit, and reopen a project
 
 Create or open a `.dcproject` file. Pick Windows or macOS explicitly in each
-workflow. Version 1 projects open in place and upgrade to version 2 when saved.
-Keep a backup before upgrading.
+workflow. Opening a project leaves the file unchanged. Version 1 projects
+upgrade to version 2 on save. If the project file changes on disk while you
+are editing, **Save** reports a conflict.
+
+**Current source builds:** Saving a newly reviewed draft writes format 3.
+Older apps cannot open format 3. To keep the original file in its earlier
+format, choose **Save a copy** before saving the new draft. Use the same
+action to keep your edits when **Save** reports a conflict. Choose a new
+file and the app switches to it after saving. See the
+[retained preview archive version](release-gates.md#net-10-preview-evidence).
 
 1. In **Groups**, choose a platform group and import CSV. Map Name, Vendor and
    Product, plus Serial when available. Review invalid and duplicate rows.
    Select the rows to apply. A selected duplicate reuses the inventory identity
    and adds group membership once.
 
-   **Current source only.** Commit `34ffd9c` added the **CSV origin** selector
-   and provenance checks after the candidate build. Leave it set to
-   **Unclassified** unless you know the file came from **Independent inventory**.
+   Leave **CSV origin** set to **Unclassified** unless you know the file came
+   from **Independent inventory**.
    Hunting exports with the reserved provenance header retain
    their Hunting restrictions under either choice. Hunting and unclassified
    rows require macOS field validation before import. If a serial may have
@@ -52,12 +88,23 @@ Keep a backup before upgrading.
    JSON, or a macOS mobileconfig for the selected platform. Review references
    and validation before export. Rule reference fields accept commas or
    newlines. Confirm that the exported files belong to the same policy revision.
+   If an imported policy has several errors, correct its source files and
+   import the corrected policy as a new copy. Current source builds also let
+   you remove the invalid project copy if it has no reviewed drafts.
 3. In **Hunting**, use the bundled synthetic presets to practice filtering and
    exporting results. To create a local deny draft, select Windows, import a
    Windows policy with an applicable deny rule, and select a deny event.
    Review the target policy, affected rule, operation, and specific identifier.
    Confirm the wider match scope before creating the draft. Save and reopen
    the project to check inventory, policy references, and the local draft.
+
+In current source builds, choose **View reviewed drafts** in **Policies**.
+A stale review means the
+policy payload differs from the reviewed revision, even if only formatting
+changed. Review the current policy again before relying on that draft. Older
+drafts have no recorded revision and remain marked as unavailable. New drafts
+store SHA-256 digests of the policy and hunting evidence alongside the review
+details. The project does not include the raw query or response.
 
 If paired Windows XML export reports a partial publication, preserve the files
 at both destinations and any backups named in the message. Restore originals
@@ -68,9 +115,6 @@ See the [export rollback details](../app/DeviceControl.Desktop/README.md#native-
 for how the app handles occupied destinations.
 
 ## Preview an Intune fixture offline
-
-**Current source only.** Commit `22f2785` added the desktop offline preview
-and local macOS import controls after the candidate build.
 
 1. In **Policies**, select the active platform to match the fixture, then choose
    **Preview Intune fixture (offline)** and open a local JSON file that follows
@@ -86,13 +130,15 @@ and local macOS import controls after the candidate build.
    retains the exact mobileconfig source, and the import is persisted only when
    you select **Save**. **Close preview** leaves the project unchanged.
 
-## Opt in to live Hunting
+## Use bundled Hunting presets
 
-**Current source only.** Commit `7fe294c` added the Hunting source selector
-and live query controls after the candidate build. The candidate runs the
-bundled synthetic presets directly. In current source, Hunting opens with
-**Offline sample data** selected. Use **Discovery preset** or
-**Policy impact preset** to work with synthetic data.
+Hunting opens with **Offline sample data** selected. Use **Discovery
+preset** or **Policy impact preset** to work with synthetic data.
+
+## Opt in to live Hunting in a lab
+
+Live Hunting is available for lab evaluation. End-to-end live qualification
+remains open.
 
 1. In **Hunting**, select **Live Microsoft Graph (read-only)**.
 2. Enter the intended tenant's non-empty, hyphenated GUID. Enter the absolute

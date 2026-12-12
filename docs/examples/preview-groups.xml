@@ -1,0 +1,9 @@
+<Groups>
+  <Group Id="{11111111-1111-4111-8111-111111111111}">
+    <Name>Synthetic policy group</Name>
+    <MatchType>MatchAny</MatchType>
+    <DescriptorIdList>
+      <PrimaryId>RemovableMediaDevices</PrimaryId>
+    </DescriptorIdList>
+  </Group>
+</Groups>

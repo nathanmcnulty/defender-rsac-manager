@@ -2,7 +2,10 @@ using System.Collections.ObjectModel;
 
 namespace DeviceControl.Hunting;
 
-public sealed record LocalPolicyTarget(string ProjectId, string PolicyId, DevicePlatform Platform);
+public sealed record LocalPolicyTarget(string ProjectId, string PolicyId, DevicePlatform Platform)
+{
+    public string? PolicySha256 { get; init; }
+}
 public sealed record AffectedDenyRule(string Id, string ObservedPolicyName);
 public enum DeniedOperation { Read, Write, Execute }
 
