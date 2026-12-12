@@ -9,6 +9,33 @@ namespace DeviceControl.Desktop;
 
 internal sealed class OfflinePolicies(ProjectSession session)
 {
+    internal sealed record PolicyChoice(ProjectPolicy Policy, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    internal PolicyChoice[] Choices(Platform? platform)
+    {
+        if (session.Current is not { } project)
+            return [];
+
+        var policies = project.Policies.Where(policy => policy.Platform == platform).ToArray();
+        var names = policies.ToLookup(policy => policy.Name.Trim(), StringComparer.OrdinalIgnoreCase);
+        var labels = names.Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return policies.Select(policy =>
+        {
+            var name = policy.Name.Trim();
+            if (names[name].Count() == 1)
+                return new PolicyChoice(policy, name);
+
+            var prefix = policy.Id.ToString()[..8];
+            var label = $"[{prefix}] {name}";
+            for (var index = 2; !labels.Add(label); index++)
+                label = $"[{prefix}-{index}] {name}";
+            return new PolicyChoice(policy, label);
+        }).ToArray();
+    }
+
     internal static PolicyEditorService Read(ProjectPolicy policy)
     {
         var editor = new PolicyEditorService(policy.Platform == Platform.Windows ? PolicyPlatform.Windows : PolicyPlatform.MacOS);
@@ -43,10 +70,10 @@ internal sealed class OfflinePolicies(ProjectSession session)
         if (platform != Platform.Windows || session.Current is not { } project)
             return [];
 
-        return project.Policies.Where(policy => policy.Platform == platform)
-            .Select(policy => new DraftTarget(policy.Name,
-                new(project.Id.ToString(), policy.Id.ToString(), DevicePlatform.Windows),
-                Read(policy).WindowsDenyRules.Select(item => new AffectedDenyRule(item.Id, item.Name)).ToArray()))
+        return Choices(platform)
+            .Select(choice => new DraftTarget(choice.Label,
+                new(project.Id.ToString(), choice.Policy.Id.ToString(), DevicePlatform.Windows),
+                Read(choice.Policy).WindowsDenyRules.Select(item => new AffectedDenyRule(item.Id, item.Name)).ToArray()))
             .Where(target => target.Rules.Count > 0).ToArray();
     }
 

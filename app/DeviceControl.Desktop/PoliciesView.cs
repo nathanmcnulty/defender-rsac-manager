@@ -29,7 +29,9 @@ internal sealed class PoliciesView : UserControl
         IsReadOnly = true, IsVisible = false, AcceptsReturn = true, MaxHeight = 150, TextWrapping = TextWrapping.Wrap
     };
     private readonly TextBlock editReason = Ui.Text(ReadOnlyReason);
-    private readonly TextBlock payload = Ui.Text("");
+    private readonly SelectableTextBlock payload = new() { TextWrapping = TextWrapping.Wrap, Focusable = true };
+    private readonly SelectableTextBlock policyId = new() { Focusable = true, FontSize = 13 };
+    private readonly Button label;
     private readonly Button import;
     private readonly Button edit;
     private readonly Button export;
@@ -41,7 +43,8 @@ internal sealed class PoliciesView : UserControl
     private PolicyEditorService? editor;
     private PolicyDetail? selectedDetail;
 
-    private ProjectPolicy? Policy => (policies.SelectedItem as PolicyChoice)?.Policy;
+    private OfflinePolicies.PolicyChoice? Choice => policies.SelectedItem as OfflinePolicies.PolicyChoice;
+    private ProjectPolicy? Policy => Choice?.Policy;
     private PolicyItem? Item => (items.SelectedItem as ItemChoice)?.Item;
 
     internal PoliciesView(MainWindow owner, ProjectSession session, OfflinePolicies workflows, PolicyExport policyExport,
@@ -53,14 +56,20 @@ internal sealed class PoliciesView : UserControl
         this.policyExport = policyExport;
         this.openIntuneFixture = openIntuneFixture ?? PickIntuneFixture;
         this.pickPolicyPath = pickPolicyPath;
+        label = Ui.Button("Edit label", () => owner.Run(EditLabel));
+        label.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom;
         import = Ui.Button("Import policy", () => owner.Run(Import));
         intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
         export = Ui.Button("Export files", () => owner.Run(Export));
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
         var layout = new Grid { RowDefinitions = new("Auto,Auto,Auto,Auto,*"), RowSpacing = 10 };
-        layout.Place(Ui.Actions(Ui.Stack(Ui.Text("Project policy"), policies),
-            Ui.Stack(Ui.Text("Import format"), formats)), 0);
+        var selectors = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 8 };
+        policies.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+        selectors.Place(Ui.Stack(Ui.Text("Project policy"), policies), 0);
+        selectors.Place(label, 0, 1);
+        selectors.Place(Ui.Stack(Ui.Text("Import format"), formats), 0, 2);
+        layout.Place(selectors, 0);
         layout.Place(Ui.Actions(import, edit, export, drafts, intune), 1);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
@@ -73,7 +82,9 @@ internal sealed class PoliciesView : UserControl
         }));
         AutomationProperties.SetName(diagnostics, "Policy diagnostics");
         ScrollViewer.SetVerticalScrollBarVisibility(diagnostics, ScrollBarVisibility.Auto);
-        layout.Place(Ui.Stack(diagnosticStatus, diagnostics), 2);
+        AutomationProperties.SetName(policyId, "Local policy ID");
+        AutomationProperties.SetName(payload, "Policy item ID and contents");
+        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus), diagnostics), 2);
         layout.Place(search, 3);
         var details = new Grid { ColumnDefinitions = new("2*,3*"), ColumnSpacing = 12 };
         details.Place(items, 0);
@@ -89,7 +100,8 @@ internal sealed class PoliciesView : UserControl
         items.SelectionChanged += (_, _) =>
         {
             selectedDetail = Item is { } item ? editor?.Read(item) : null;
-            payload.Text = selectedDetail?.Payload ?? "";
+            payload.Text = selectedDetail is { } detail
+                ? $"{detail.Item.Kind} ID · {detail.Item.Id}{Environment.NewLine}{detail.Payload}" : "";
             editReason.IsVisible = selectedDetail is { CanEdit: false };
             AutomationProperties.SetHelpText(edit, editReason.IsVisible ? ReadOnlyReason : null);
             UpdateButtons();
@@ -103,8 +115,7 @@ internal sealed class PoliciesView : UserControl
     internal void Refresh(Guid? selected = null)
     {
         selected ??= Policy?.Id;
-        var choices = session.Current?.Policies.Where(policy => policy.Platform == owner.ActivePlatform)
-            .Select(policy => new PolicyChoice(policy)).ToArray() ?? [];
+        var choices = workflows.Choices(owner.ActivePlatform);
         policies.ItemsSource = choices;
         policies.SelectedItem = choices.FirstOrDefault(choice => choice.Policy.Id == selected) ?? choices.FirstOrDefault();
         PolicyFileFormat[] supported = owner.ActivePlatform switch
@@ -122,6 +133,8 @@ internal sealed class PoliciesView : UserControl
     {
         items.ItemsSource = null;
         editor = null;
+        policyId.Text = Policy is { } selected ? $"Policy ID · {selected.Id}" : "";
+        policyId.IsVisible = Policy is not null;
         diagnosticStatus.Text = Policy is null ? EmptyPolicyGuidance() : "";
         diagnostics.Text = "";
         diagnostics.IsVisible = false;
@@ -155,6 +168,7 @@ internal sealed class PoliciesView : UserControl
     private void UpdateButtons()
     {
         formats.IsEnabled = session.Current is not null && owner.ActivePlatform is not null;
+        label.IsEnabled = Policy is not null;
         policies.IsEnabled = policies.ItemCount > 0;
         search.IsEnabled = editor is not null;
         import.IsEnabled = formats.IsEnabled && formats.SelectedItem is PolicyFileFormat;
@@ -300,6 +314,26 @@ internal sealed class PoliciesView : UserControl
         return (files[0].Name, await reader.ReadToEndAsync());
     }
 
+    private async Task EditLabel()
+    {
+        if (Choice is not { } choice)
+            return;
+        var project = session.RequireProject();
+        var policy = choice.Policy;
+        var values = await Ui.EditFields(owner, "Edit local policy label",
+            [new("Label in this project only", policy.Name, RequiredMessage: "Enter a policy label.")]);
+        if (values is null || values[0] == policy.Name)
+            return;
+        if (!ReferenceEquals(session.Current, project) || Choice != choice)
+        {
+            owner.Report("Project or policy changed. Review the selection again.");
+            return;
+        }
+        session.Update(project with { Policies = project.Policies.Replace(policy, policy with { Name = values[0] }) });
+        owner.RefreshContext();
+        owner.Report("Local label updated. Save the project to keep it. Exported policy contents are unchanged.");
+    }
+
     private async Task Edit()
     {
         if (Policy is not { } policy || selectedDetail is not { CanEdit: true } detail)
@@ -324,8 +358,11 @@ internal sealed class PoliciesView : UserControl
 
     private async Task Export()
     {
-        if (editor?.Report.Format is not { } format)
+        if (Choice is not { } choice || editor?.Report.Format is not { } format)
             return;
+        var project = session.RequireProject();
+        var target = $"{MainWindow.PlatformLabel(choice.Policy.Platform)} · {choice.Label}";
+        var prefix = new string(choice.Label.Take(48).Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
         var files = editor.Export(format);
         var destinations = new List<PolicyExport.Destination>();
         try
@@ -335,11 +372,11 @@ internal sealed class PoliciesView : UserControl
                 var file = files[index];
                 var step = files.Count > 1 ? $" ({index + 1} of {files.Count})" : "";
                 var guidance = files.Count > 1 ? " Both locations are required before writing the files." : "";
-                owner.Report($"Choose where to save {file.Name}{step}.{guidance}");
+                owner.Report($"Choose where to save {target} · {file.Name}{step}.{guidance}");
                 var path = await owner.PickExportPath(new()
                 {
-                    Title = $"Export {file.Name}{step}",
-                    SuggestedFileName = file.Name,
+                    Title = $"Export {file.Name}{step} — {target}",
+                    SuggestedFileName = prefix.Length == 0 ? file.Name : $"{prefix}-{file.Name}",
                     ShowOverwritePrompt = false
                 });
                 if (path is null)
@@ -347,6 +384,8 @@ internal sealed class PoliciesView : UserControl
                     owner.Report("Policy export canceled. No files were written.");
                     return;
                 }
+                if (!StillSelected())
+                    return;
                 destinations.Add(PolicyExport.Destination.Capture(path, file.Text));
             }
             var existing = destinations.Where(destination => destination.File is not null)
@@ -357,6 +396,7 @@ internal sealed class PoliciesView : UserControl
                 var action = existing.Length == 1 ? "Replace file" : "Replace files";
                 var message = string.Join(Environment.NewLine, new[]
                 {
+                    $"Export {target} ({choice.Policy.Id})",
                     "Existing files will be moved to backup paths. The app reports those paths after export.",
                     ""
                 }.Concat(existing));
@@ -366,8 +406,10 @@ internal sealed class PoliciesView : UserControl
                     return;
                 }
             }
+            if (!StillSelected())
+                return;
             var backups = policyExport.Publish(destinations);
-            owner.Report(string.Join(Environment.NewLine, new[] { "Local policy files exported." }
+            owner.Report(string.Join(Environment.NewLine, new[] { $"Local policy files exported. {target}" }
                 .Concat(backups.Select(path => $"Previous file moved to backup path '{path}'."))));
         }
         finally
@@ -375,15 +417,23 @@ internal sealed class PoliciesView : UserControl
             foreach (var destination in destinations)
                 destination.Dispose();
         }
+
+        bool StillSelected()
+        {
+            if (ReferenceEquals(session.Current, project) && Choice == choice)
+                return true;
+            owner.Report("Project or policy changed. Start the export again. No files were written.");
+            return false;
+        }
     }
 
     private async Task ViewDrafts()
     {
-        if (Policy is not { } policy)
+        if (Choice is not { } choice)
             return;
         var list = new ListBox
         {
-            ItemsSource = session.RequireProject().DenyDrafts.Where(draft => draft.PolicyId == policy.Id)
+            ItemsSource = session.RequireProject().DenyDrafts.Where(draft => draft.PolicyId == choice.Policy.Id)
                 .Select(draft => $"{draft.ObservedPolicyName} · {draft.RuleId} · {draft.Operation} · " +
                     $"{draft.IdentifierKind}: {draft.Identifier} {draft.Product} · " +
                     $"{draft.Source}, row {draft.RowNumber} · {draft.OtherMatches} other matches, " +
@@ -399,18 +449,13 @@ internal sealed class PoliciesView : UserControl
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = layout
         };
-        layout.Place(Ui.Text(policy.Name, 18, true), 0);
+        layout.Place(Ui.Text(choice.Label, 18, true), 0);
         layout.Place(list, 1);
         var close = Ui.Button("Close", () => dialog.Close());
         close.IsCancel = true;
         layout.Place(close, 2);
         dialog.Opened += (_, _) => close.Focus();
         await dialog.ShowDialog(owner);
-    }
-
-    private sealed record PolicyChoice(ProjectPolicy Policy)
-    {
-        public override string ToString() => Policy.Name;
     }
 
     private sealed record ItemChoice(PolicyItem Item)
