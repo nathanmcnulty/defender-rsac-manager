@@ -38,6 +38,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Button label;
     private readonly Button import;
     private readonly Button edit;
+    private readonly Button workingCopy;
     private readonly Button addInventoryGroup;
     private readonly Button export;
     private readonly Button handoff;
@@ -73,6 +74,8 @@ internal sealed class PoliciesView : UserControl
         import = Ui.Button("Import policy", () => owner.Run(Import));
         intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
+        workingCopy = Ui.Button("Create working copy", () => owner.Run(CreateWorkingCopy));
+        ToolTip.SetTip(workingCopy, "Create an independent local policy to edit and compare with the original.");
         addInventoryGroup = Ui.Button("Create group from inventory", () => owner.Run(AddInventoryGroup));
         ToolTip.SetTip(addInventoryGroup, "Add a removable-media group using an inventory device’s USB IDs and serial number.");
         export = Ui.Button("Export files", () => owner.Run(Export));
@@ -107,7 +110,7 @@ internal sealed class PoliciesView : UserControl
             return row;
         });
         handoff.Classes.Add("workspace-primary");
-        foreach (var button in new[] { label, import, edit, export, compare, drafts, intune, remove })
+        foreach (var button in new[] { label, import, edit, workingCopy, export, compare, drafts, intune, remove })
             button.Classes.Add("workspace-quiet");
         payload.FontFamily = new FontFamily("monospace");
         payload.FontSize = 13;
@@ -119,7 +122,7 @@ internal sealed class PoliciesView : UserControl
         selectors.Place(label, 0, 1);
         selectors.Place(Ui.Stack(Ui.Text("Import format"), formats), 0, 2);
         layout.Place(selectors, 1);
-        layout.Place(Ui.Actions(handoff, compare, export, import, addInventoryGroup, drafts, intune, remove), 2);
+        layout.Place(Ui.Actions(handoff, compare, workingCopy, export, import, addInventoryGroup, drafts, intune, remove), 2);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
         formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
@@ -265,10 +268,11 @@ internal sealed class PoliciesView : UserControl
         addInventoryGroup.IsVisible = Policy is { Platform: Platform.Windows } &&
             editor?.Report.CanExport == true && session.Current is { Inventory.IsEmpty: false };
         handoff.IsEnabled = export.IsEnabled = editor?.Report.CanExport == true;
+        workingCopy.IsEnabled = export.IsEnabled;
         compare.IsEnabled = export.IsEnabled && ComparisonBaselines().Length > 0;
         ToolTip.SetTip(compare, compare.IsEnabled
-            ? "Compare this policy with another imported policy."
-            : "Import another policy in the same format to compare.");
+            ? "Compare this policy with another policy in the project."
+            : "Add another policy in the same format to compare.");
         detailHint.IsVisible = selectedDetail is null && items.ItemCount > 0;
         UpdateDiagnosticNavigation();
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
@@ -478,6 +482,31 @@ internal sealed class PoliciesView : UserControl
         session.Update(project with { Policies = project.Policies.Replace(policy, policy with { Name = values[0] }) });
         owner.RefreshContext();
         owner.Report("Local label updated. Save the project to keep it. Exported policy contents are unchanged.");
+    }
+
+    private async Task CreateWorkingCopy()
+    {
+        if (Choice is not { } choice || editor?.Report.CanExport != true)
+            return;
+        var project = session.RequireProject();
+        var openInstance = session.OpenInstance;
+        var policy = choice.Policy;
+        var values = await Ui.EditFields(owner, "Create policy working copy",
+            [new("Label for the local copy", $"{policy.Name.Trim()} (working copy)", RequiredMessage: "Enter a policy label.")],
+            action: "Create copy");
+        if (values is null)
+            return;
+        if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Choice != choice)
+        {
+            owner.Report("The project or selected policy changed. Start again with the current policy.");
+            return;
+        }
+
+        var copy = policy with { Id = Guid.NewGuid(), Name = values[0] };
+        session.Update(project with { Policies = project.Policies.Add(copy) });
+        owner.RefreshContext();
+        Refresh(copy.Id);
+        owner.Report("Working copy selected. Save the project to keep it, or use Compare to select the original.");
     }
 
     private async Task Edit()

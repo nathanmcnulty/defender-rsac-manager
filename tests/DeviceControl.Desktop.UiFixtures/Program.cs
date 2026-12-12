@@ -95,6 +95,7 @@ internal sealed partial class FixtureApp : Application
                     case "--policy-selection":
                         await ExercisePolicySelection(desktop, window, pickers, root);
                         await ExerciseInventoryPolicyGroup(desktop, window, pickers, root);
+                        await ExercisePolicyWorkingCopy(desktop, window, pickers, root);
                         break;
                     case "--first-run":
                         await ExerciseFirstRun(desktop, window, pickers, root);
@@ -129,6 +130,7 @@ internal sealed partial class FixtureApp : Application
                         await ExercisePolicyImport(window, pickers, root);
                         await ExercisePolicySelection(desktop, window, pickers, root);
                         await ExerciseInventoryPolicyGroup(desktop, window, pickers, root);
+                        await ExercisePolicyWorkingCopy(desktop, window, pickers, root);
                         await ExerciseProjectOpen(desktop, window, pickers, root);
                         await ExerciseProjectCreate(desktop, window, pickers, root);
                         await ExerciseSaveCopy(window, pickers, root);
@@ -1514,7 +1516,7 @@ internal sealed partial class FixtureApp : Application
         var baselines = comparison.GetVisualDescendants().OfType<ComboBox>().Single();
         var comparisonText = comparison.GetVisualDescendants().OfType<TextBox>()
             .Single(box => AutomationProperties.GetName(box) == "Policy comparison");
-        Require(baselines.SelectedItem is null && comparisonText.Text?.Contains("Choose an imported policy", StringComparison.Ordinal) == true,
+        Require(baselines.SelectedItem is null && comparisonText.Text?.Contains("Choose a project policy", StringComparison.Ordinal) == true,
             "The comparison inferred a baseline before the user made a selection.");
         baselines.SelectedItem = baselines.Items.Cast<object>().Single(choice => choice.ToString() == labels[^2]);
         Require(comparisonText.Text?.Contains("Modified · Rule · Synthetic Windows rule", StringComparison.Ordinal) == true &&
