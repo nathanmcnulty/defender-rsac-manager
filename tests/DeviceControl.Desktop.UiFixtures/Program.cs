@@ -1132,7 +1132,7 @@ internal sealed partial class FixtureApp : Application
             const string includedIds = "Included group IDs (comma or newline separated)";
             var opened = dialog ?? throw new InvalidOperationException("The policy editor did not open.");
             var advanced = opened.GetVisualDescendants().OfType<Expander>()
-                .Single(section => Equals(section.Header, $"Advanced · {includedIds}"));
+                .Single(section => Equals(section.Header, "Advanced included group IDs"));
             advanced.IsExpanded = true;
             await WaitFor(() => opened.GetVisualDescendants().OfType<TextBox>().Any(box => box.Watermark == includedIds));
             var references = opened.GetVisualDescendants().OfType<TextBox>().Single(box => box.Watermark == includedIds);

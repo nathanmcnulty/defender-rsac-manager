@@ -489,10 +489,12 @@ internal sealed class PoliciesView : UserControl
             fields.Add(new("Name", item.Name));
         if (detail.Include is not null)
             fields.Add(new("Included group IDs (comma or newline separated)", detail.Include, Multiline: true,
-                Assist: groups.Length > 0 ? input => NamedGroups("Included groups", groups, input) : null));
+                Assist: groups.Length > 0 ? input => NamedGroups("Included groups", groups, input) : null,
+                AdvancedLabel: "Advanced included group IDs"));
         if (detail.Exclude is not null)
             fields.Add(new("Excluded group IDs (comma or newline separated)", detail.Exclude, Multiline: true,
-                Assist: groups.Length > 0 ? input => NamedGroups("Excluded groups", groups, input) : null));
+                Assist: groups.Length > 0 ? input => NamedGroups("Excluded groups", groups, input) : null,
+                AdvancedLabel: "Advanced excluded group IDs"));
         var values = await Ui.EditFields(owner, "Edit policy item", fields);
         if (values is null)
             return;
