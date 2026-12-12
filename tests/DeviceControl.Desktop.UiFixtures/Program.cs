@@ -623,14 +623,16 @@ internal sealed partial class FixtureApp : Application
 
         pickers.ExportPickerTitles.Clear();
         await Export("Policy export canceled. No files were written.", groups, null);
-        Require(pickers.ExportPickerTitles.SequenceEqual(["Export Groups.xml (1 of 2)", "Export PolicyRules.xml (2 of 2)"]),
+        Require(pickers.ExportPickerTitles.SequenceEqual(
+            ["Export Groups.xml (1 of 2) — Windows · Synthetic Windows",
+             "Export PolicyRules.xml (2 of 2) — Windows · Synthetic Windows"]),
             "The policy pickers did not identify both steps of a paired export.");
         Originals();
         pickers.Destinations = new([groups, rules]);
         Click(window, "Export files");
         await WaitFor(() => ReplacementConfirmation()?.FocusManager?.GetFocusedElement() is Button { Content: "Cancel" });
         var confirmation = ReplacementConfirmation()!;
-        Require(Status(confirmation, "Existing files will be moved to backup paths.") &&
+        Require(Status(confirmation, "Windows · Synthetic Windows") && Status(confirmation, "Existing files will be moved to backup paths.") &&
             Status(confirmation, groups) && Status(confirmation, rules),
             "Policy replacement did not explain the affected paths and focus Cancel.");
         Click(confirmation, "Cancel");
@@ -1355,6 +1357,44 @@ internal sealed partial class FixtureApp : Application
             "Changing policy did not clear previous diagnostics or the read-only reason.");
         Click(window, "_Save");
         await WaitFor(() => Status(window, $"Saved {Path.GetFileName(path)}"));
+        chooser.SelectedItem = chooser.Items.Cast<OfflinePolicies.PolicyChoice>().Single(item => item.Policy.Id == sibling.Id);
+        var id = view.GetVisualDescendants().OfType<SelectableTextBlock>()
+            .Single(block => AutomationProperties.GetName(block) == "Local policy ID");
+        id.SelectAll();
+        Require(id.Focus() && id.CanCopy && id.SelectedText.Contains(sibling.Id.ToString()), "Policy ID was not copyable.");
+        Click(window, "Edit label");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Edit local policy label"));
+        var rename = desktop.Windows.Single(candidate => candidate.Title == "Edit local policy label");
+        var input = rename.GetVisualDescendants().OfType<TextBox>().Single();
+        input.Text = " ";
+        Click(rename, "Apply");
+        Require(rename.IsVisible && input.IsFocused && !window.Session.IsDirty, "A blank label was accepted.");
+        input.Text = " Pilot fleet ";
+        Click(rename, "Apply");
+        await WaitFor(() => Status(window, "Local label updated"));
+        Click(window, "_Save");
+        Click(window, "_Open project");
+        await WaitFor(() => Status(window, $"Opened {Path.GetFileName(path)}"));
+        var renamed = sibling with { Name = "Pilot fleet" };
+        SelectPolicy(renamed);
+        Require(window.Session.RequireProject().Policies.Contains(duplicate) &&
+            window.Session.RequireProject().Policies.Contains(renamed) &&
+            OfflinePolicies.PolicyDigest(renamed) == OfflinePolicies.PolicyDigest(sibling) &&
+            new OfflinePolicies(window.Session).Targets(Platform.Windows).Single(target =>
+                target.Target.PolicyId == sibling.Id.ToString()).Label == renamed.Name,
+            "The local label did not survive reopening or changed policy contents or draft identity.");
+
+        var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pickers.PendingSave = pending.Task;
+        Click(window, "Export files");
+        await WaitFor(() => pickers.PendingSave is null);
+        Require(pickers.ExportPickerTitles.Last() == "Export Groups.xml (1 of 2) — Windows · Pilot fleet" &&
+            pickers.SuggestedExportName == "Pilot-fleet-Groups.xml", "Export did not identify the relabeled policy.");
+        SelectPolicy(valid);
+        var abandoned = Path.Combine(root, "abandoned.xml");
+        pending.SetResult(abandoned);
+        await WaitFor(() => Status(window, "Start the export again"));
+        Require(!File.Exists(abandoned), "A changed policy selection allowed export.");
         Console.WriteLine("UI_FIXTURE_OK PolicySelection");
 
         void SelectPolicy(ProjectPolicy policy) =>
@@ -2845,6 +2885,7 @@ internal sealed partial class FixtureApp : Application
         }
         internal string? OpenPath { get; set; }
         internal Queue<string?> Destinations { get; set; } = new();
+        internal string? SuggestedExportName { get; private set; }
         internal List<string?> ExportPickerTitles { get; } = [];
         internal Task<string?>? PendingSave { get; set; }
         internal string? FailName { get; set; }
@@ -2910,6 +2951,7 @@ internal sealed partial class FixtureApp : Application
 
         internal Task<string?> Save(FilePickerSaveOptions options)
         {
+            SuggestedExportName = options.SuggestedFileName;
             ExportPickerTitles.Add(options.Title);
             if (Destinations.TryDequeue(out var path))
                 return Task.FromResult(path);
