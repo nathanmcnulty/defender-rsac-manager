@@ -20,15 +20,24 @@ internal sealed class CsvWindow : Window
     private const string MappingPrompt = "Map the name, vendor ID and product ID before previewing.";
     private readonly TextBlock status = Ui.Text("");
 
-    internal CsvWindow(ProjectSession session, PeripheralGroup group, string source, string csv,
+    internal CsvWindow(Window owner, ProjectSession session, PeripheralGroup group, string source, string csv,
         Func<PeripheralGroup?> resolveDestination)
     {
         Title = "Map and preview inventory CSV";
         Width = 800;
         Height = 640;
         MinWidth = 620;
-        MinHeight = 560;
+        MinHeight = 380;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        if (owner.Screens.ScreenFromWindow(owner) is { } screen)
+        {
+            // Leave room for window decorations and avoid centering on an oversized owner.
+            var area = screen.WorkingArea.Size.ToSize(screen.Scaling);
+            Width = Math.Clamp(area.Width - 32, MinWidth, Width);
+            Height = Math.Clamp(area.Height - 48, MinHeight, Height);
+            if (owner.Bounds.Width > area.Width || owner.Bounds.Height > area.Height)
+                WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
         var headers = CsvImport.ReadHeaders(new StringReader(csv));
         var marked = headers.Any(HuntingResults.IsCsvSourceHeader);
         var originHelp = marked
@@ -47,6 +56,9 @@ internal sealed class CsvWindow : Window
         var product = Picker(headers);
         var serial = Picker(headers, optional: true);
         var destinationLabel = Ui.Text(DestinationText(group), 17, true);
+        destinationLabel.MaxLines = 2;
+        destinationLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(destinationLabel, destinationLabel.Text);
         var rows = new ListBox();
         AutomationProperties.SetName(rows, "CSV preview rows");
         status.Text = MappingPrompt;
@@ -89,7 +101,7 @@ internal sealed class CsvWindow : Window
             var description = $"Line {row.Line} · {row.Status}";
             if (device is not null)
             {
-                description += $" · {device.Name} · {device.VendorId}:{device.ProductId}";
+                description += $" · Device: {device.Name} · {device.VendorId}:{device.ProductId}";
                 if (device.SerialNumber is { } serialNumber)
                     description += $" · {serialNumber}";
             }
@@ -178,23 +190,28 @@ internal sealed class CsvWindow : Window
                     : "Preview the rows to review them before applying.";
             };
 
+        var originRow = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 12 };
+        originRow.Place(LabeledPicker("CSV origin", origin), 0);
+        originRow.Place(Ui.Text(originHelp), 0, 1);
+        var mappingControls = Ui.Stack(
+            Ui.Actions(LabeledPicker("Name (required)", name), LabeledPicker("Vendor ID (required)", vendor),
+                LabeledPicker("Product ID (required)", product), LabeledPicker("Serial number (optional)", serial)),
+            originRow, Ui.Actions(previewButton, selectReady, clearSelection), status);
+        mappingControls.Spacing = 6;
         var layout = new Grid
         {
-            RowDefinitions = new("Auto,Auto,Auto,Auto,Auto,*,Auto"),
-            Margin = new Thickness(20),
-            RowSpacing = 10
+            RowDefinitions = new("Auto,Auto,*,Auto"),
+            Margin = new Thickness(12),
+            RowSpacing = 6
         };
         layout.Place(destinationLabel, 0);
-        layout.Place(Ui.Actions(LabeledPicker("Name (required)", name), LabeledPicker("Vendor ID (required)", vendor),
-            LabeledPicker("Product ID (required)", product), LabeledPicker("Serial number (optional)", serial)), 1);
-        layout.Place(Ui.Stack(Ui.Text("CSV origin"), origin, Ui.Text(originHelp)), 2);
-        layout.Place(Ui.Actions(previewButton, selectReady, clearSelection), 3);
-        layout.Place(status, 4);
-        layout.Place(rows, 5);
+        // Bound wrapped controls so the virtualized preview always has its own viewport.
+        layout.Place(new ScrollViewer { Content = mappingControls, MaxHeight = 230 }, 1);
+        layout.Place(rows, 2);
         var cancel = Ui.Button("Cancel", () => Close(0));
         cancel.IsCancel = true;
         selectionStatus.VerticalAlignment = VerticalAlignment.Center;
-        layout.Place(Ui.Actions(apply, cancel, selectionStatus), 6);
+        layout.Place(Ui.Actions(apply, cancel, selectionStatus), 3);
         Content = layout;
         Opened += (_, _) => name.Focus(NavigationMethod.Tab);
 
@@ -202,6 +219,7 @@ internal sealed class CsvWindow : Window
         {
             var destination = resolveDestination() ?? throw new InvalidOperationException(ContextChanged);
             destinationLabel.Text = DestinationText(destination);
+            ToolTip.SetTip(destinationLabel, destinationLabel.Text);
             return destination;
         }
 
@@ -267,7 +285,7 @@ internal sealed class CsvWindow : Window
     private static Control LabeledPicker(string label, ComboBox picker)
     {
         AutomationProperties.SetName(picker, label);
-        return Ui.Stack(Ui.Text(label), picker);
+        return new StackPanel { Spacing = 3, Children = { Ui.Text(label), picker } };
     }
 
     private static ComboBox Picker(IEnumerable<string> headers, bool optional = false) => new()

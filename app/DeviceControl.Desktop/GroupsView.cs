@@ -261,7 +261,8 @@ internal sealed class GroupsView : UserControl
             owner.Report(CsvWindow.ContextChanged);
             return;
         }
-        var count = await new CsvWindow(session, destination, csv.Source, csv.Text, ResolveDestination).ShowDialog<int>(owner);
+        var count = await new CsvWindow(owner, session, destination, csv.Source, csv.Text, ResolveDestination)
+            .ShowDialog<int>(owner);
         if (count > 0)
         {
             owner.RefreshContext();
