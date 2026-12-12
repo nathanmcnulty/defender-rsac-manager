@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import desktop
 from desktop import (PRODUCT, PRODUCT_CHECKS, archive_payload, check_smoke, parse_args,
                      sha256, tree_fingerprint, verify_lifecycle)
 from verify_upgrade import main, verify_artifact
@@ -33,7 +34,7 @@ class MacBundleTests(unittest.TestCase):
         ):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as directory, \
                  patch("desktop.run"):
-                args = parse_args(["osx-arm64", *self.base, *flags])
+                args = parse_args(desktop.argument_parser(), ["osx-arm64", *self.base, *flags])
                 root = Path(directory)
                 publish = root / PRODUCT.stem
                 publish.mkdir()
@@ -61,8 +62,40 @@ class MacBundleTests(unittest.TestCase):
         ):
             with self.subTest(rid=rid, flags=flags), redirect_stderr(StringIO()), \
                  self.assertRaises(SystemExit) as error:
-                parse_args([rid, *self.base, *flags])
+                parse_args(desktop.argument_parser(), [rid, *self.base, *flags])
             self.assertEqual(error.exception.code, 2)
+
+
+class PackagingCommandTests(unittest.TestCase):
+    def test_preflight_errors_use_argparse_diagnostics(self):
+        expected_sha = "a" * 40
+        for host, revision, status, has_project, occupied, diagnostic in (
+            ("win32", expected_sha, "", True, False, "Smoke requires the target OS and architecture"),
+            ("linux", "b" * 40, "", True, False, "Expected source SHA"),
+            ("linux", expected_sha, " M README.md", True, False, "requires a clean source checkout"),
+            ("linux", expected_sha, "", False, False, "product project is missing"),
+            ("linux", expected_sha, "", True, True, "Output directory must be empty"),
+        ):
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                project = root / "project.csproj"
+                if has_project:
+                    project.touch()
+                output = root / "output"
+                if occupied:
+                    output.mkdir()
+                    (output / "occupied").touch()
+
+                stderr = StringIO()
+                with (patch("desktop.ROOT", root), patch("desktop.PRODUCT", project),
+                      patch("desktop.sys.platform", host),
+                      patch("desktop.platform.machine", return_value="x86_64"),
+                      patch("desktop.subprocess.check_output", side_effect=[revision, status]),
+                      redirect_stderr(stderr), self.assertRaises(SystemExit) as error):
+                    desktop.main(["linux-x64", str(output), "--kind", "product", "--source-sha", expected_sha])
+
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(diagnostic, stderr.getvalue())
 
 
 class SmokeDiagnosticsTests(unittest.TestCase):

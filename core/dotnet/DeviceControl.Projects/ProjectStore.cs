@@ -186,7 +186,10 @@ public sealed class ProjectStore
                 // leaf without following links, including changes to its security metadata.
                 if (originalStatus is { } before && UnixProjectFile.StatLeaf(Path) != before)
                     throw new ProjectConflictException("The project path changed. Reload it before saving.");
-                File.Move(temporaryPath, Path, overwrite: replacing);
+                if (replacing)
+                    File.Move(temporaryPath, Path, overwrite: true);
+                else
+                    UnixProjectFile.PublishNew(temporaryPath, Path);
             }
             finally
             {

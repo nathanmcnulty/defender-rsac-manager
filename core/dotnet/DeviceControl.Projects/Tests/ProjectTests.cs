@@ -350,6 +350,30 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public void UnixProjectPublicationPreservesADestinationCreatedAfterStaging()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            return;
+
+        var staging = Path.Combine(directory, "staged");
+        var destination = Path.Combine(directory, "new.dcproject");
+        File.WriteAllText(staging, "staged project");
+        Assert.False(File.Exists(destination));
+
+        using (var competingWriter = new FileStream(destination, FileMode.CreateNew))
+            competingWriter.Write("competing project"u8);
+
+        Assert.Throws<IOException>(() => UnixProjectFile.PublishNew(staging, destination));
+        Assert.Equal("competing project", File.ReadAllText(destination));
+        Assert.Equal("staged project", File.ReadAllText(staging));
+
+        File.Delete(destination);
+        UnixProjectFile.PublishNew(staging, destination);
+        Assert.False(File.Exists(staging));
+        Assert.Equal("staged project", File.ReadAllText(destination));
+    }
+
+    [Fact]
     public void UnixProjectIsCreatedPrivateAndSavePreservesOwnerOnlyMode()
     {
         if (OperatingSystem.IsWindows())

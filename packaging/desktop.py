@@ -211,7 +211,7 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def parse_args(argv=None):
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rid", choices=PLATFORMS)
     parser.add_argument("output", type=Path)
@@ -219,6 +219,10 @@ def parse_args(argv=None):
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--macos-version", metavar="X.Y.Z", help="CFBundleShortVersionString")
     parser.add_argument("--macos-build", metavar="N", help="Positive integer CFBundleVersion")
+    return parser
+
+
+def parse_args(parser, argv=None):
     args = parser.parse_args(argv)
     if args.macos_version is not None or args.macos_build is not None:
         if args.rid != "osx-arm64":
@@ -232,8 +236,9 @@ def parse_args(argv=None):
     return args
 
 
-def main():
-    args = parse_args()
+def main(argv=None):
+    parser = argument_parser()
+    args = parse_args(parser, argv)
     target_os, target_arches = PLATFORMS[args.rid]
     if sys.platform != target_os or platform.machine().lower() not in target_arches:
         parser.error("Smoke requires the target OS and architecture")

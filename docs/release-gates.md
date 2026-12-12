@@ -28,7 +28,10 @@ separate lab qualifications.
 The proposed offline binaries were built from
 `2f9d251fd50ef9ddd17b5767324450bc2c440412` with SDK 10.0.405.
 All eight offline fixture suites passed on Windows, macOS, and Linux for the
-candidate pull request. [Candidate CI](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/48655833501)
+candidate pull request. Those archives use project format 2. The administrator
+guide marks format 3 draft provenance, Save a copy, and invalid-policy removal
+as features of current source builds until matching binaries are selected and
+qualified. [Candidate CI](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/48655833501)
 
 The retained archives passed native smoke and the pinned .NET 8 upgrade. On
 Windows, the stock lifecycle harness timed out. A manual swap on the logged-in

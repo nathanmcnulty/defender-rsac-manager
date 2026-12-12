@@ -59,13 +59,15 @@ for the scope of signing, native installers, and cross-version updates.
 
 Create or open a `.dcproject` file. Pick Windows or macOS explicitly in each
 workflow. Opening a project leaves the file unchanged. Version 1 projects
-upgrade to version 2 on save. Adding a new reviewed draft requires version 3
-on save, even for a version 1 project. Older apps cannot open version 3.
-Use **Save a copy** to keep the original readable in an older app.
+upgrade to version 2 on save. If the project file changes on disk while you
+are editing, **Save** reports a conflict.
 
-If the project file changes on disk while you are editing, **Save** reports
-a conflict. Choose **Save a copy** and select a new file to keep your edits.
-The app switches to the copy after saving it.
+**Current source builds:** Saving a newly reviewed draft writes format 3.
+Older apps cannot open format 3. To keep the original file in its earlier
+format, choose **Save a copy** before saving the new draft. Use the same
+action to keep your edits when **Save** reports a conflict. Choose a new
+file and the app switches to it after saving. See the
+[retained preview archive version](release-gates.md#net-10-preview-evidence).
 
 1. In **Groups**, choose a platform group and import CSV. Map Name, Vendor and
    Product, plus Serial when available. Review invalid and duplicate rows.
@@ -87,8 +89,8 @@ The app switches to the copy after saving it.
    and validation before export. Rule reference fields accept commas or
    newlines. Confirm that the exported files belong to the same policy revision.
    If an imported policy has several errors, correct its source files and
-   import the corrected policy as a new copy. You can remove the invalid
-   project copy if it has no reviewed drafts.
+   import the corrected policy as a new copy. Current source builds also let
+   you remove the invalid project copy if it has no reviewed drafts.
 3. In **Hunting**, use the bundled synthetic presets to practice filtering and
    exporting results. To create a local deny draft, select Windows, import a
    Windows policy with an applicable deny rule, and select a deny event.
@@ -96,7 +98,8 @@ The app switches to the copy after saving it.
    Confirm the wider match scope before creating the draft. Save and reopen
    the project to check inventory, policy references, and the local draft.
 
-In **Policies**, choose **View reviewed drafts**. A stale review means the
+In current source builds, choose **View reviewed drafts** in **Policies**.
+A stale review means the
 policy payload differs from the reviewed revision, even if only formatting
 changed. Review the current policy again before relying on that draft. Older
 drafts have no recorded revision and remain marked as unavailable. New drafts
