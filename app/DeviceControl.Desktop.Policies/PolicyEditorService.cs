@@ -295,12 +295,12 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
     private static string? JsonString(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
-    private static string[] References(string text) =>
+    public static string[] ParseGroupReferences(string text) =>
         text.Split([',', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static void WriteXmlRefs(XElement node, string field, string? before, string? after)
     {
-        if (after is null || References(after).SequenceEqual(References(before ?? "")))
+        if (after is null || ParseGroupReferences(after).SequenceEqual(ParseGroupReferences(before ?? "")))
             return;
         var list = node.Element(field);
         if (list is null)
@@ -314,12 +314,12 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
                 anchor.AddBeforeSelf(list);
         }
 
-        list.ReplaceNodes(References(after).Select(id => new XElement("GroupId", id)));
+        list.ReplaceNodes(ParseGroupReferences(after).Select(id => new XElement("GroupId", id)));
     }
 
     private static void WriteJsonRefs(JsonObject node, string field, string? before, string? after)
     {
-        if (after is not null && !References(after).SequenceEqual(References(before ?? "")))
-            node[field] = new JsonArray(References(after).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
+        if (after is not null && !ParseGroupReferences(after).SequenceEqual(ParseGroupReferences(before ?? "")))
+            node[field] = new JsonArray(ParseGroupReferences(after).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
     }
 }

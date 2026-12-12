@@ -1323,10 +1323,26 @@ internal sealed partial class FixtureApp : Application
             Status(window, "Offline checks passed") && Status(window, "Native validation pending"),
             "The inspector did not resolve group names, decode operations, or label the scope of validation.");
         dialog = await OpenEdit();
+        await WaitFor(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(field => field.Watermark == refsField));
         var fields = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
-        Require(fields.Length == 2 && fields.All(field => field.Watermark != nameField),
-            "The attributed rule name was offered for editing or its group reference fields were missing.");
-        fields.Single(field => field.Watermark == refsField).Text = SecondWindowsId;
+        Require(fields.All(field => field.Watermark != nameField) &&
+            fields.Any(field => field.Watermark == "Excluded group IDs (comma or newline separated)"),
+            "The attributed rule name was offered for editing or an advanced reference field was missing.");
+        var included = dialog.GetVisualDescendants().OfType<ComboBox>()
+            .Single(control => AutomationProperties.GetName(control) == "Included groups");
+        var changeMembership = dialog.GetVisualDescendants().OfType<Button>()
+            .Single(control => AutomationProperties.GetName(control) == "Change included groups membership");
+        var availableGroups = included.Items.Cast<PolicyItem>().ToArray();
+        Require(availableGroups.Select(group => group.Name).SequenceEqual(new[] { "First", "Second" }),
+            "The rule editor did not offer named groups from the selected policy.");
+        included.SelectedItem = availableGroups[0];
+        Require(Equals(changeMembership.Content, "Remove group"), "The selected included group was not removable.");
+        changeMembership.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        included.SelectedItem = availableGroups[1];
+        Require(Equals(changeMembership.Content, "Add group"), "The selected group was not available to add.");
+        changeMembership.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(fields.Single(field => field.Watermark == refsField).Text == SecondWindowsId,
+            "Named editing and advanced group IDs did not stay synchronized.");
         Click(dialog, "Apply");
         await WaitFor(() => Status(window, "Policy item updated in the local project."));
         var changedRule = XElement.Parse(window.Session.RequireProject().Policies.Single(policy => policy.Id == valid.Id).Secondary!)
