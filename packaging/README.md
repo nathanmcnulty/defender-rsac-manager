@@ -159,14 +159,18 @@ against the previous source pin.
 
 Start with three selected portable archives and independently recorded SHA-256
 pins for their exact bytes. Use the flat `SHA256SUMS` format with one line for
-each archive's basename. Provide the binary build commit from the receipts and
-draft notes that describe the selected signing and test evidence.
+each archive's basename. Supply each archive's build manifest, including the
+signed manifest when using a signed archive. Provide the binary build commit
+and draft notes that describe the selected signing and test evidence.
 
 ```bash
 python3 packaging/prepare_preview.py \
   --linux-x64 linux/DeviceControl.Desktop-linux-x64.tar.gz \
+  --linux-x64-manifest linux/manifest.json \
   --osx-arm64 macos/DeviceControl.Desktop-osx-arm64.zip \
+  --osx-arm64-manifest macos/manifest.json \
   --win-x64 windows/DeviceControl.Desktop-win-x64.zip \
+  --win-x64-manifest windows/manifest.json \
   --pins verified-SHA256SUMS \
   --source-sha "$BINARY_BUILD_COMMIT" \
   --tag v0.1.0-preview.1 \
@@ -174,8 +178,9 @@ python3 packaging/prepare_preview.py \
   --output preview-draft
 ```
 
-The command copies and hashes each selected archive before creating the draft
-directory. The `assets/` subdirectory contains the archives, combined
+The command copies and hashes each selected archive, then verifies its build
+manifest against the selected source commit, platform, checksum, size, and
+portable smoke result. The `assets/` subdirectory contains the archives, combined
 `SHA256SUMS`, and inventory. The release notes are alongside it. Run signing
 and native smoke as separate steps for the selected candidate. Review the
 notes against the exact receipts before publication.
