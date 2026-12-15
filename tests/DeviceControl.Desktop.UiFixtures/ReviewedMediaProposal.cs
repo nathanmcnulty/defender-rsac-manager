@@ -1,9 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
 using DeviceControl.Desktop;
 using DeviceControl.Desktop.Hunting;
@@ -348,7 +351,20 @@ internal sealed partial class FixtureApp
         {
             Click(window, "View reviewed drafts");
             var review = await Dialog("Local reviewed drafts");
-            review.GetVisualDescendants().OfType<ListBox>().Single().SelectedIndex = index;
+            var list = review.GetVisualDescendants().OfType<ListBox>().Single();
+            var propose = review.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(button.Content, "Propose exception"));
+            await WaitFor(() => list.ContainerFromIndex(index) is not null);
+            var evidence = list.ContainerFromIndex(index)!.GetVisualDescendants()
+                .OfType<SelectableTextBlock>().Single();
+            Require(!propose.IsEnabled, "The proposal action started enabled without a selected draft.");
+            using var mouse = new Pointer(1, PointerType.Mouse, true);
+            var point = evidence.TranslatePoint(new Point(8, 8), review)!.Value;
+            evidence.RaiseEvent(new PointerPressedEventArgs(evidence, mouse, review, point, 0,
+                new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                KeyModifiers.None));
+            Require(list.SelectedIndex == index && propose.IsEnabled,
+                "Pressing the reviewed draft evidence text did not select its row and enable the proposal.");
             Click(review, "Propose exception");
         }
 
