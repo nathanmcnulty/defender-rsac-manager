@@ -30,9 +30,10 @@ main, introduced at `219e3926c21a299e4205123b68326342b7376086`.
 [PR #80](https://github.com/nathanmcnulty/defender-rsac-manager/pull/80)
 
 - **Linux GUI operator simulation.** At `23acd7a1cbfbbd1d9431bafdb87f2f331e4695db`,
-  an operator completed all five offline walkthrough steps with synthetic data,
-  exported the compared handoff through the native Linux folder picker, and
-  verified it with the recipient verifier. The walkthrough was clarified after the run.
+  an agent acting as a first-time operator completed all five offline
+  walkthrough steps with synthetic data, exported the compared handoff through
+  the native Linux folder picker, and verified it with the recipient verifier.
+  The walkthrough was clarified after the run.
 - **Final PR head fixtures and offline handoff.** At
   `426a994dbe3b22f27950647a489766accb182d1b`, the full and compact desktop
   fixtures, Hunting and packaging tests, and Linux portable smoke and lifecycle
