@@ -23,6 +23,49 @@ separate lab qualifications.
 | Intune failure recovery | Verify shared-use warnings, stale-edit rejection, snapshots, stopping on partial failure, and reconciliation after uncertain create. Interrupt one multi-write run, reconcile which writes landed, exercise the documented recovery, and check resulting resources and references by read-back. Keep live write targets disposable. Read back assignments and require an empty collection before each live update and after each live creation, update, or recovery. Run Windows and macOS assigned-profile fixture updates with nonempty known assignments and assert identical before and after assignments. | Open |
 | Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | Preview 2 published. Native picker and lab qualifications for stable release remain separate. [Preview 2 evidence](#published-preview-2) |
 
+## Reviewed exception pilot
+
+This entry covers the reviewed removable-media exception workflow on current
+main, introduced at `219e3926c21a299e4205123b68326342b7376086`.
+[PR #80](https://github.com/nathanmcnulty/defender-rsac-manager/pull/80)
+
+- **Linux GUI operator simulation.** At `23acd7a1cbfbbd1d9431bafdb87f2f331e4695db`,
+  an operator completed all five offline walkthrough steps with synthetic data,
+  exported the compared handoff through the native Linux folder picker, and
+  verified it with the recipient verifier. The walkthrough was clarified after the run.
+- **Final PR head fixtures and offline handoff.** At
+  `426a994dbe3b22f27950647a489766accb182d1b`, the full and compact desktop
+  fixtures, Hunting and packaging tests, and Linux portable smoke and lifecycle
+  checks passed. The recipient verifier accepted the compared Windows handoff.
+  [Core fixtures](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/49486346055) ·
+  [Portable verification](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/49486345903)
+- **Native Windows parser.** Defender `MpCmdRun.exe -DeviceControl -TestPolicyXml`
+  on platform `4.18.26110.10` accepted all four synthetic XML files from the
+  final PR head. Each file was independently SHA-256 verified on Windows before
+  parsing. All four invocations exited 0, and neither groups file had a
+  dependency loop. The run stopped at parser validation.
+
+| Synthetic XML | SHA-256 |
+| --- | --- |
+| Baseline `Groups.xml` | `6db18c5ee863aad96839defc218441794b5ea99e52483b7f16b93f962b129c8e` |
+| Baseline `PolicyRules.xml` | `56f94268331a86dda56bfc1ccec149336ae4ad294e19b787cbaf27c7a1d0ad5a` |
+| Candidate `Groups.xml` | `942b8006bc53d0944599aef2b696ade0e85d7fc52a6c98f66f648c9bcf69ae76` |
+| Candidate `PolicyRules.xml` | `9eee01427d8b57561acf6a7b08b41df1b6ddcca7038ac8b7ce9a1c7aee85dd32` |
+
+**Native Windows endpoint enforcement remains open.** Use two same-model
+scratch USB drives with matching VID/PID and distinct serials and instance paths.
+The baseline must deny Write on both. The candidate must let the selected drive
+create and save a scratch file while the control drive still denies Write.
+Verify that Read and Execute outcomes for both drives match the baseline.
+Capture the Defender events and observed results, restore the lab snapshot, and
+verify the pre-test policy state.
+[Windows lab validation procedure](admin-guide.md#windows-lab-validation)
+
+**Preview 3 macOS native picker remains open.** The arm64 archive is from
+`4e5a91f8b9570dee7f437684cbda5c0b8ee256d4` and has its own qualification gate.
+Its checksum and headless smoke were verified. The locked desktop session
+prevented an interactive picker run.
+
 ## Offline policy handoff candidate
 
 The selected product source is

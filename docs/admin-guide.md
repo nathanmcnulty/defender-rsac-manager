@@ -117,6 +117,8 @@ Existing group elements are preserved. The new exception group uses explicit
 
 #### Windows lab validation
 
+[Reviewed exception pilot qualification and open gates](release-gates.md#reviewed-exception-pilot)
+
 Use a disposable, isolated Windows Defender Device Control lab with an Allow default,
 removable-media control enabled, and two scratch USB drives of the same model.
 In Device Manager, record a full serial-backed USBSTOR instance path, serial, and
