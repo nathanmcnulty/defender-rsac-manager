@@ -426,11 +426,27 @@ public partial class HuntingEditor : UserControl
             var remaining = matches.Count > 20 ? $"{Environment.NewLine}… {matches.Count - 20:N0} more rows" : "";
             var matchRows = string.Join(Environment.NewLine, matches.Take(20).Select(RowLabel));
             var vendorProduct = draft.Identifier.Product is { } product ? $" / {product}" : "";
+            var media = draft.MediaReview;
+            var proposalEvidence = media.Status switch
+            {
+                UsbStorReviewStatus.Corroborated =>
+                    $"USBSTOR evidence · Serial {media.Media.SerialNumber} · VID/PID {media.Media.VendorId}/{media.Media.ProductId}." +
+                    $" {media.RepeatedObservations} repeat, {media.SameModelObservations} same-model distinct-identity," +
+                    $" {media.IncompleteObservations} incomplete observations.",
+                UsbStorReviewStatus.ConflictingObservations =>
+                    $"{media.ConflictingObservations} observations conflict with this device identity. Investigate before proposing an exception.",
+                UsbStorReviewStatus.SerialDisagreement =>
+                    "The serial field disagrees with the instance path. Collect corroborating evidence for an exception proposal.",
+                UsbStorReviewStatus.UnsupportedPath =>
+                    "This path is outside the supported serial-backed USBSTOR form for an exception proposal.",
+                _ => "An exception proposal requires a full USBSTOR path, serial, VID/PID, and endpoint ID from the same row."
+            };
             DraftReview.Text =
                 $"Policy {target.Label} · {draft.Target.Platform}{Environment.NewLine}" +
                 $"Rule {draft.Rule.ObservedPolicyName} · {draft.Operation}{Environment.NewLine}" +
                 $"Project ID {draft.Target.ProjectId} · Policy ID {draft.Target.PolicyId} · Rule ID {draft.Rule.Id}{Environment.NewLine}" +
                 $"Selected row {row.RowNumber:N0} · Exact {draft.Identifier.Kind}: {draft.Identifier.Value}{vendorProduct}{Environment.NewLine}" +
+                proposalEvidence + Environment.NewLine +
                 $"An exception using this identifier may also match devices outside the returned telemetry.{Environment.NewLine}" +
                 $"{matches.Count:N0} other matching rows across the full result · {draft.RowsMissingComparableIdentifier:N0} rows lack comparable identifiers.{Environment.NewLine}" +
                 HuntingCoverage.Qualification + Environment.NewLine + matchRows + remaining;

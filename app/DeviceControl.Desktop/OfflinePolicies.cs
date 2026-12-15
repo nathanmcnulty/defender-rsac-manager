@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using System.Security.Cryptography;
 using System.Xml.Linq;
 using DeviceControl.Desktop.Hunting;
@@ -129,6 +131,54 @@ internal sealed class OfflinePolicies(ProjectSession session)
             : Digest(query.Query, query.Timespan, timestamp, device, report);
     }
 
+    private static string? StableEventDigest(HuntingRow row)
+    {
+        var endpoint = UniqueField("DeviceId");
+        var time = UniqueField("Timestamp");
+        var report = UniqueField("ReportId");
+        if (endpoint is not { ValueKind: JsonValueKind.String } device ||
+            device.GetString() is not { Length: > 0 } deviceId || deviceId != deviceId.Trim() ||
+            time is not { ValueKind: JsonValueKind.String } timestamp ||
+            !DateTimeOffset.TryParseExact(timestamp.GetString(), "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var observed) ||
+            timestamp.GetString() is not { } timestampText ||
+            !(timestampText.EndsWith('Z') || timestampText.Length >= 6 && timestampText[^6] is '+' or '-') ||
+            report is not { } reportId ||
+            !long.TryParse(reportId.ValueKind == JsonValueKind.String ? reportId.GetString() : reportId.GetRawText(),
+                NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+            return null;
+        return Digest("hunting-event-v1", deviceId.ToUpperInvariant(),
+            observed.UtcDateTime.ToString("O", CultureInfo.InvariantCulture), id.ToString(CultureInfo.InvariantCulture));
+
+        JsonElement? UniqueField(string name)
+        {
+            var matches = row.Raw.EnumerateObject()
+                .Where(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0].Value : null;
+        }
+    }
+
+    private static string? ReviewBinding(ProjectDenyDraft draft)
+    {
+        if (draft.Provenance is not { MediaEvidence: { } media } proof)
+            return null;
+
+        // This is a versioned consistency check within the local project, with no authentication claim.
+        var binding = Digest("reviewed-media-v1", proof.PolicySha256, proof.EvidenceSha256,
+            draft.PolicyId.ToString("D"), draft.RuleId, draft.ObservedPolicyName, draft.Operation,
+            draft.IdentifierKind, draft.Identifier, draft.Product, draft.Source,
+            FormattableString.Invariant($"{draft.RowNumber}/{draft.OtherMatches}/{draft.MissingIdentifiers}"),
+            media.InstancePath, media.SerialNumber, media.VendorId, media.ProductId, media.Status,
+            FormattableString.Invariant($"{media.RepeatedObservations}/{media.SameModelObservations}/{media.ConflictingObservations}/{media.IncompleteObservations}"));
+        return proof.EventSha256 is null ? binding : Digest("reviewed-media-v2", binding, proof.EventSha256);
+    }
+
+    internal static bool HasReviewBinding(ProjectDenyDraft draft) =>
+        draft.Provenance?.ReviewBindingSha256 is { Length: 64 } binding && binding == ReviewBinding(draft);
+
+    internal static ProjectDenyDraft BindReview(ProjectDenyDraft draft) =>
+        draft with { Provenance = draft.Provenance! with { ReviewBindingSha256 = ReviewBinding(draft) } };
+
     internal bool SaveDraft(LocalDenyDraft draft, Platform? platform)
     {
         var review = draft.Review;
@@ -145,17 +195,25 @@ internal sealed class OfflinePolicies(ProjectSession session)
                 WindowsPolicy.ReadAccessMask(entry) is { } access && (access & mask) != 0))
             throw new InvalidOperationException("The selected rule has no deny entry for the reviewed operation.");
 
+        var evidence = review.MediaReview;
+        var media = evidence.Media;
         var stored = new ProjectDenyDraft(policyId, review.Rule.Id, review.Rule.ObservedPolicyName,
             review.Operation.ToString(), review.Identifier.Kind.ToString(), review.Identifier.Value,
             review.Identifier.Product, review.Selected.Source.Name, review.Selected.RowNumber,
             review.OtherObservedMatches.Count, review.RowsMissingComparableIdentifier)
         {
             Provenance = new(review.Target.PolicySha256!, EvidenceDigest(review.Selected))
+            {
+                EventSha256 = StableEventDigest(review.Selected),
+                MediaEvidence = new(media.InstancePath, media.SerialNumber, media.VendorId, media.ProductId,
+                    evidence.Status.ToString(), evidence.RepeatedObservations, evidence.SameModelObservations,
+                    evidence.ConflictingObservations, evidence.IncompleteObservations)
+            }
         };
         // Result ordering and request IDs can change across runs of the same query.
-        if (project.DenyDrafts.Any(existing => existing == (stored with { RowNumber = existing.RowNumber })))
+        if (project.DenyDrafts.Any(existing => existing == BindReview(stored with { RowNumber = existing.RowNumber })))
             return false;
-        session.Update(project with { DenyDrafts = project.DenyDrafts.Add(stored) });
+        session.Update(project with { DenyDrafts = project.DenyDrafts.Add(BindReview(stored)) });
         return true;
     }
 }

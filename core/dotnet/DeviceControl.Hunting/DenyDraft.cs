@@ -16,7 +16,7 @@ public sealed class DenyDraftPreview
 
     private DenyDraftPreview(LocalPolicyTarget target, AffectedDenyRule rule, DeniedOperation operation,
         DeviceIdentifier identifier, HuntingRow selected, HuntingCoverage coverage,
-        List<HuntingRow> otherMatches, int unknownMatches)
+        List<HuntingRow> otherMatches, int unknownMatches, UsbStorReview mediaReview)
     {
         Target = target;
         Rule = rule;
@@ -26,6 +26,7 @@ public sealed class DenyDraftPreview
         Coverage = coverage;
         OtherObservedMatches = otherMatches.AsReadOnly();
         RowsMissingComparableIdentifier = unknownMatches;
+        MediaReview = mediaReview;
     }
 
     public LocalPolicyTarget Target { get; }
@@ -36,6 +37,7 @@ public sealed class DenyDraftPreview
     public HuntingCoverage Coverage { get; }
     public ReadOnlyCollection<HuntingRow> OtherObservedMatches { get; }
     public int RowsMissingComparableIdentifier { get; }
+    public UsbStorReview MediaReview { get; }
 
     // The caller supplies the full result before applying display filters.
     public static DenyDraftPreview Create(HuntingResult result, int selectedRowNumber, LocalPolicyTarget target,
@@ -74,7 +76,8 @@ public sealed class DenyDraftPreview
                 otherMatches.Add(row);
         }
 
-        return new(target, rule, operation, identifier, selected, result.Coverage, otherMatches, unknownMatches);
+        var mediaReview = UsbStorReview.Analyze(selected, result.Rows.Where(row => row.RowNumber != selectedRowNumber));
+        return new(target, rule, operation, identifier, selected, result.Coverage, otherMatches, unknownMatches, mediaReview);
 
         void RequireEvidence(string field, string expected)
         {

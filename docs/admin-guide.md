@@ -1,9 +1,9 @@
 # Device Control Manager administrator guide
 
-This guide uses [Preview 2](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2)
-for the sample walkthrough. Use the portable app to edit local Device Control
-projects and practice with synthetic data. See the [release gates](release-gates.md)
-for the scope of lab verification.
+The portable installation steps below cover Preview 2. Use the
+[Preview 2 offline sample instructions](https://github.com/nathanmcnulty/defender-rsac-manager/blob/v0.1.0-preview.2/docs/admin-guide.md#try-the-offline-workflow)
+with that release. See the [release gates](release-gates.md) for the scope of
+lab verification.
 
 ## Verify and install a portable package
 
@@ -37,31 +37,109 @@ for the scope of signing, native installers, and cross-version updates.
 
 ## Try the offline workflow
 
-Choose **Try the offline sample** on the start screen and save it as a local
-project. The sample includes a synthetic Windows practice group and example
-policies for Windows and macOS. Use the example exports for practice only.
+This five-step walkthrough requires a current-source build containing
+**Propose exception**.
 
-1. In **Groups**, choose **Try practice CSV**. In Preview 2, select **Preview
-   rows** to see one ready, one duplicate, and one invalid row. Choose
-   **Select ready rows**, **Apply selected**, and **Save**. The Windows
-   practice group now includes **Sample USB**.
-2. In **Policies**, select **Sample Windows policy**. Choose a policy group,
-   select **Edit selected item**, and rename it. Choose **Export files** and
-   save both XML files to a practice folder.
-3. In **Hunting**, select **Offline sample data**. Choose **Policy impact
-   preset** and **Run query**. Select the denied row and scroll to **Local deny
-   draft**. Choose **Load project policies** and review the **Block media**
-   rule for **Write**. Review the wider match scope before saving the local
-   draft. Save the project to keep it.
+1. On the start screen, choose **Try the offline sample** and save it to a new
+   local project file. Keep **Windows** selected. The sample includes the
+   **Sample Windows policy** with the **Block media** Write deny rule.
+2. In **Hunting**, select **Offline sample data**, choose **Policy impact preset**,
+   and select **Run query**. Select the first row, which has verdict **Deny**,
+   and choose **Go to draft review**. Select **Sample Windows policy**,
+   **Block media**, and **Write**. Choose **Review draft**, confirm the evidence,
+   and choose **Save local draft**.
+3. Choose **Open target policy** to open its reviewed drafts in **Policies**.
+   You can also select **Sample Windows policy** and choose **View reviewed
+   drafts**. Select the current review and choose **Propose exception**.
+   You can also use **Tab** to focus the reviewed drafts list and the arrow keys
+   to select a review.
+   Verify the source, rule, Write mask 18 (disk and file-system Write), and all
+   four literal criteria. The sample matches `RemovableMediaDevices`,
+   `USBSTOR\DISK&VEN_SYNTH&PROD_PRACTICE&REV_1.00\SYNTHETIC1&0`,
+   VID/PID `1234_ABCD`, and serial `SYNTHETIC1`. The same-model control has the
+   same VID/PID and a distinct path and serial ending in `SYNTHETIC2&0` and
+   `SYNTHETIC2`. Review the returned observation counts and choose **Create working copy**.
+4. The comparison opens with **Sample Windows policy** selected as the baseline.
+   Check for one added group and one modified rule. Under the rule’s **After**
+   details, confirm that **Excluded groups** lists the new group. This is the
+   `ExcludedIdList` in the exported XML. Endpoint policy may still deny Write.
+   Close the comparison and **Save** to keep the
+   copy. Reopen the project and select **Sample Windows policy (reviewed
+   exception)** → **Compare**, then select the original baseline again.
+5. Choose **Export compared handoff** and pick a local parent folder.
+   Give the recipient the complete handoff directory. From a checkout with the
+   verifier, run the command below against that directory. Check the successful
+   verification and read the included review report.
 
-The Windows practice group is an inventory group. Adding Sample USB to that
-group leaves the example policy's removable-media match criteria intact. A
-saved Hunting draft records a review in the project. Policy edits and export
-are separate actions.
+   ```sh
+   python3 packaging/verify_policy_handoff.py "/path/to/Policy-handoff"
+   ```
 
-**On main after Preview 2:** Practice CSV opens to the preview immediately.
-The selected policy item stays in view after editing. A denied result offers
-**Go to draft review**, which opens the local draft controls.
+The proposal accepts a current, bound review of a simple unconditional Deny rule
+covering only Read, Write, or Execute. The rule must include only a group matching
+all removable media and have no existing exclusions. Older reviews and reviews
+with inconsistent local evidence binding can still be opened. Use Hunting to review
+the event again for a proposal. The local digest checks consistency between saved
+fields. It provides no authentication of the event, hardware, or project author.
+
+The supported path subset follows the documented Defender USBSTOR Disk example.
+It uses `USBSTOR\DISK&VEN_<vendor>&PROD_<product>&REV_<revision>\<serial>&0`.
+The three model fields permit ASCII letters, digits, underscores, periods, and
+hyphens, with respective limits of 8, 16, and 4 characters. Each must contain an
+alphanumeric character. The first-slot suffix is literal. The serial must be 4–64
+ASCII letters or digits and cannot consist of one repeated character. It must agree
+with the separately reported `MediaSerialNumber`. The selected row must also
+report unambiguous four-hex-digit `MediaVendorId` and `MediaProductId` and an
+endpoint `DeviceId`. Wildcards, location-generated paths, and other enumerator
+forms are unsupported. No identity is filled in from another row or inventory.
+
+The review distinguishes repeats of the tuple on one endpoint from a same-model
+device with a different path and serial. Reuse of the path or serial with conflicting
+or incomplete data or a different endpoint blocks the proposal. Counts describe
+the returned rows. Cloned or reused hardware IDs outside those results could still
+match, and other rules or default enforcement may still deny the operation.
+The project keeps historical reviews. A saved, bound conflict for the same rule,
+operation, and policy revision blocks proposals for the affected event or device,
+including when you select an earlier review. Investigate the conflicting telemetry
+before proposing an exception.
+
+The bundled Windows groups file uses the Defender Group Policy `PolicyGroups`
+root and explicit `Type="Device"`. When proposing from a compatible imported
+`Groups` file, the preview discloses that the detached copy uses `PolicyGroups`.
+Existing group elements are preserved. The new exception group uses explicit
+`Type="Device"`. Run the native parser on the exact exported pair before lab use.
+[Microsoft Defender Group Policy XML format](https://learn.microsoft.com/en-us/defender-endpoint/device-control-configure#define-device-control-groups-in-group-policy)
+
+[Defender rule and group semantics](https://learn.microsoft.com/en-us/defender-endpoint/device-control-policies) ·
+[Hunting event fields](https://learn.microsoft.com/en-us/defender-endpoint/device-control-report) ·
+[Windows instance IDs and location information](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/instance-ids) ·
+[USBSTOR identifiers](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/identifiers-generated-by-usbstor-sys)
+
+#### Windows lab validation
+
+Use a disposable, isolated Windows Defender Device Control lab with an Allow default,
+removable-media control enabled, and two scratch USB drives of the same model.
+In Device Manager, record a full serial-backed USBSTOR instance path, serial, and
+VID/PID for each drive. Verify that the drives share VID/PID but have different
+literal paths and serials. Use a fresh reviewed deny event for the selected drive
+or substitute the measured path, serial, and VID/PID for both drives in the
+[offline fixture](../core/dotnet/DeviceControl.Hunting/tests/Fixtures/policy-impact.json)
+in a lab-only build. Keep a snapshot to restore the lab.
+
+1. In **Policies**, select the original **Sample Windows policy** and choose
+   **Export files**. Save both XML files to a baseline folder. Generate the
+   candidate via the walkthrough and export the compared handoff to a separate
+   folder. The desktop simulation and recipient verifier cover this workflow.
+2. For **native parser qualification**, run the two
+   `MpCmdRun.exe -DeviceControl -TestPolicyXml` commands from the handoff report
+   against the baseline pair and the candidate pair. Record Defender platform
+   version, output, and exit codes.
+3. For **native enforcement**, use a separately authorized lab policy change.
+   Under the baseline, verify both the selected and same-model control drives
+   deny Write. Under the candidate, verify the selected drive can create and
+   save a scratch file, and the same-model control still denies Write. For each
+   drive, record read and execute results before and after using known lab-safe
+   files. Save drive paths, Defender events, and results, then restore the snapshot.
 
 ### Practice with separate input files
 

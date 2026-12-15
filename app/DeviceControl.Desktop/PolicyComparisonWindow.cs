@@ -13,7 +13,8 @@ internal static class PolicyComparisonWindow
     internal sealed record HandoffChoice(OfflinePolicies.PolicyChoice Baseline, PolicyComparison Comparison);
 
     internal static Task<HandoffChoice?> Show(Window owner, OfflinePolicies.PolicyChoice candidate,
-        PolicyEditorService candidateEditor, IReadOnlyList<OfflinePolicies.PolicyChoice> baselines)
+        PolicyEditorService candidateEditor, IReadOnlyList<OfflinePolicies.PolicyChoice> baselines,
+        OfflinePolicies.PolicyChoice? initialBaseline = null)
     {
         var choices = new ComboBox { ItemsSource = baselines, PlaceholderText = "Choose a baseline policy" };
         AutomationProperties.SetName(choices, "Baseline policy");
@@ -61,6 +62,7 @@ internal static class PolicyComparisonWindow
                 report.Text = Ui.Error(exception);
             }
         };
+        choices.SelectedItem = baselines.FirstOrDefault(baseline => baseline.Policy.Id == initialBaseline?.Policy.Id);
         dialog.Opened += (_, _) => choices.Focus(NavigationMethod.Tab);
         return dialog.ShowDialog<HandoffChoice?>(owner);
     }

@@ -97,6 +97,12 @@ internal sealed partial class FixtureApp : Application
                         await ExerciseInventoryPolicyGroup(desktop, window, pickers, root);
                         await ExercisePolicyWorkingCopy(desktop, window, pickers, root);
                         break;
+                    case "--reviewed-media-proposal":
+                        window.Width = 840;
+                        window.Height = 600;
+                        await ExerciseSampleProject(desktop, window, pickers, root);
+                        Console.WriteLine($"PROPOSAL_RECEIPT_ROOT {root}");
+                        break;
                     case "--first-run":
                         await ExerciseFirstRun(desktop, window, pickers, root);
                         await ExerciseSampleProject(desktop, window, pickers, root);
@@ -150,7 +156,8 @@ internal sealed partial class FixtureApp : Application
             }
             finally
             {
-                Directory.Delete(root, recursive: true);
+                if (desktop.Args?.FirstOrDefault() != "--reviewed-media-proposal")
+                    Directory.Delete(root, recursive: true);
                 desktop.Shutdown(exitCode);
             }
         });
@@ -1816,6 +1823,7 @@ internal sealed partial class FixtureApp : Application
             "The saved draft did not link to the correct target and freshness details.");
         Click(reviewDialog, "Close");
         await WaitFor(() => !reviewDialog.IsVisible);
+        await ExerciseReviewedMediaProposal(desktop, window, pickers, root, path);
         window.SelectView(2);
         Click(window, "Discovery preset");
 

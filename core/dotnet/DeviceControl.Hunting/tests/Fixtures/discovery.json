@@ -20,11 +20,11 @@
       "deviceName":"synthetic-mount-host",
       "actionType":"UsbDriveMounted",
       "mediaName":"Sample USB",
-      "mediaSerialNumber":"SYNTHETIC",
-      "mediaInstanceId":"USBSTOR\\SYNTHETIC-1",
+      "mediaSerialNumber":"SYNTHETIC1",
+      "mediaInstanceId":"USBSTOR\\DISK&VEN_SYNTH&PROD_PRACTICE&REV_1.00\\SYNTHETIC1&0",
       "mediaVendorId":"1234",
       "mediaProductId":"ABCD",
-      "additionalFields":{"DeviceDescription":"Sample USB","SerialNumber":"SYNTHETIC","VendorId":"1234","ProductId":"ABCD"}
+      "additionalFields":{"DeviceDescription":"Sample USB","SerialNumber":"SYNTHETIC1","VendorId":"1234","ProductId":"ABCD"}
     }
   ]
 }

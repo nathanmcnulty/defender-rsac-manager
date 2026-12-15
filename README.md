@@ -20,15 +20,16 @@ Download [SHA256SUMS][checksums] from the same [release][release], then follow t
 [linux]: https://github.com/nathanmcnulty/defender-rsac-manager/releases/download/v0.1.0-preview.2/DeviceControl.Desktop-linux-x64.tar.gz
 [checksums]: https://github.com/nathanmcnulty/defender-rsac-manager/releases/download/v0.1.0-preview.2/SHA256SUMS
 [release]: https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2
+[preview-sample]: https://github.com/nathanmcnulty/defender-rsac-manager/blob/v0.1.0-preview.2/docs/admin-guide.md#try-the-offline-workflow
 
 ## Try it offline
 
-Choose **Try the offline sample** to practice importing inventory, editing a
-policy, and reviewing a Hunting result with synthetic data. The preview covers
-local policy workflows and file export. Live Graph, Intune deployment, and
+Use the [Preview 2 offline sample instructions][preview-sample] with the
+download above. The five-step reviewed exception walkthrough requires a
+current-source build containing **Propose exception**. Live Graph, Intune deployment, and
 endpoint enforcement have separate [qualification requirements](docs/release-gates.md).
 
-[Five-minute walkthrough](docs/admin-guide.md#try-the-offline-workflow) ·
+[Reviewed exception walkthrough for current-source builds](docs/admin-guide.md#try-the-offline-workflow) ·
 [Roadmap](docs/roadmap.md) ·
 [Report an issue](https://github.com/nathanmcnulty/defender-rsac-manager/issues/new/choose)
 

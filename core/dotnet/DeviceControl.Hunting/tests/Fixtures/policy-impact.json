@@ -16,8 +16,8 @@
     {"name":"MediaProductId","type":"String"}
   ],
   "results": [
-    {"deviceName":"  =formula","deviceId":"synthetic-endpoint-1","timestamp":"2026-01-01T00:00:00Z","reportId":1,"actionType":"RemovableStoragePolicyTriggered","removableStoragePolicy":"Block media","removableStorageAccess":"Write","removableStoragePolicyVerdict":"Deny","mediaName":"Sample USB","mediaInstanceId":"USBSTOR\\SYNTHETIC-1","mediaSerialNumber":"SYNTHETIC","mediaVendorId":"1234","mediaProductId":"ABCD","additionalFields":{"note":"an example, with \"quotes\""}},
-    {"deviceName":"example-host","deviceId":"synthetic-endpoint-2","timestamp":"2026-01-01T00:01:00Z","reportId":2,"actionType":"RemovableStoragePolicyTriggered","removableStoragePolicy":"Block media","removableStorageAccess":"Write","removableStoragePolicyVerdict":"Allow","mediaName":"Sample USB","mediaInstanceId":"USBSTOR\\SYNTHETIC-1","mediaSerialNumber":"SYNTHETIC","mediaVendorId":"1234","mediaProductId":"ABCD"},
+    {"deviceName":"  =formula","deviceId":"synthetic-endpoint-1","timestamp":"2026-01-01T00:00:00Z","reportId":1,"actionType":"RemovableStoragePolicyTriggered","removableStoragePolicy":"Block media","removableStorageAccess":"Write","removableStoragePolicyVerdict":"Deny","mediaName":"Sample USB","mediaInstanceId":"USBSTOR\\DISK&VEN_SYNTH&PROD_PRACTICE&REV_1.00\\SYNTHETIC1&0","mediaSerialNumber":"SYNTHETIC1","mediaVendorId":"1234","mediaProductId":"ABCD","additionalFields":{"note":"an example, with \"quotes\""}},
+    {"deviceName":"example-host","deviceId":"synthetic-endpoint-2","timestamp":"2026-01-01T00:01:00Z","reportId":2,"actionType":"RemovableStoragePolicyTriggered","removableStoragePolicy":"Other endpoint policy","removableStorageAccess":"Write","removableStoragePolicyVerdict":"Allow","mediaName":"Same-model control USB","mediaInstanceId":"USBSTOR\\DISK&VEN_SYNTH&PROD_PRACTICE&REV_1.00\\SYNTHETIC2&0","mediaSerialNumber":"SYNTHETIC2","mediaVendorId":"1234","mediaProductId":"ABCD"},
     {"deviceName":"unknown-media","reportId":3,"mediaInstanceId":null}
   ]
 }
