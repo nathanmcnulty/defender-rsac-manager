@@ -4,8 +4,10 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using DeviceControl.Desktop.Policies;
 using DeviceControl.Projects;
 
@@ -778,9 +780,21 @@ internal sealed class PoliciesView : UserControl
                     $"{draft.IdentifierKind}: {draft.Identifier} {draft.Product} · " +
                     $"{draft.Source}, row {draft.RowNumber} · {draft.OtherMatches} other matches, " +
                     $"{draft.MissingIdentifiers} rows without comparable identifiers").ToArray(),
-            ItemTemplate = new FuncDataTemplate<string>((draft, _) => new SelectableTextBlock
+            ItemTemplate = new FuncDataTemplate<string>((draft, _) =>
             {
-                Text = draft, TextWrapping = TextWrapping.Wrap, Focusable = true
+                var evidence = new SelectableTextBlock
+                {
+                    Text = draft, TextWrapping = TextWrapping.Wrap, Focusable = true
+                };
+                // Select the row before the text control handles the press for text selection.
+                evidence.AddHandler(PointerPressedEvent, (_, e) =>
+                {
+                    if (e.Pointer.Type == PointerType.Mouse &&
+                        e.GetCurrentPoint(evidence).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed &&
+                        evidence.FindAncestorOfType<ListBoxItem>() is { } row)
+                        row.IsSelected = true;
+                }, RoutingStrategies.Tunnel);
+                return evidence;
             })
         };
         AutomationProperties.SetName(list, "Reviewed local drafts");
