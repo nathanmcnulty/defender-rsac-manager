@@ -11,7 +11,8 @@ var edited = HuntingPresets.PolicyImpact with
 var body = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "policy-impact.json"));
 var fixture = new HuntingResponse(HttpStatusCode.OK, body, "synthetic-policy-impact", "fixture-1");
 var fallbackQuery = edited with { Query = edited.Query + "\n// fixture for model-only evidence" };
-var modelOnly = body.Replace("USBSTOR\\\\DISK&VEN_SYNTHETIC&PROD_PRACTICE&REV_1.00\\\\SYNTHETIC-1&0", "").Replace("\"SYNTHETIC\"", "\"\"");
+var modelOnly = System.Text.RegularExpressions.Regex.Replace(body,
+    """ "media(?:InstanceId|SerialNumber)":"[^"]*" """.Trim(), match => match.Value[..(match.Value.IndexOf(':') + 1)] + "\"\"");
 var discoveryBody = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "discovery.json"));
 var emptyQuery = HuntingPresets.Discovery with { Query = HuntingPresets.Discovery.Query + "\n| take 0" };
 var transport = new FixtureHuntingTransport([(edited, fixture),
@@ -53,8 +54,47 @@ var mac = windows with { Platform = DevicePlatform.MacOS };
 var rule = new AffectedDenyRule("rule-a", "Block media");
 var winPreview = DenyDraftPreview.Create(result, 1, windows, rule, DeniedOperation.Write);
 Expect<InvalidOperationException>(() => DenyDraftPreview.Create(result, 1, mac, rule, DeniedOperation.Write));
-Check(winPreview.Identifier.Kind == IdentifierKind.InstancePath && winPreview.OtherObservedMatches.Single().RowNumber == 2 &&
+Check(winPreview.Identifier.Kind == IdentifierKind.InstancePath && winPreview.OtherObservedMatches.Count == 0 &&
     winPreview.RowsMissingComparableIdentifier == 1, "Windows specificity");
+Check(winPreview.MediaReview is { Status: UsbStorReviewStatus.Corroborated, RepeatedObservations: 0,
+    SameModelObservations: 1, IncompleteObservations: 1 }, "Same-model control is a different identity");
+var originalMedia = winPreview.MediaReview.Media;
+var repeat = result.Rows[0] with { RowNumber = 4 };
+Check(ReviewMedia(result.Rows[0], repeat) is
+    { Status: UsbStorReviewStatus.Corroborated, RepeatedObservations: 1, SameModelObservations: 1 },
+    "Repeated identical evidence on the same endpoint is distinguished from the control");
+foreach (var (field, value) in new[]
+{
+    ("deviceId", "another-endpoint"), ("mediaSerialNumber", "DIFFERENT1"),
+    ("mediaProductId", "BBBB"), ("mediaInstanceId", originalMedia.InstancePath!.Replace("&0", "&1"))
+})
+    Check(ReviewMedia(result.Rows[0], Change(repeat, field, value)) is
+        { Status: UsbStorReviewStatus.ConflictingObservations, ConflictingObservations: 1, RepeatedObservations: 0 },
+        $"Potential reuse or conflicting {field} prevents the proposal");
+Check(ReviewMedia(result.Rows[0], Change(repeat, "MediaSerialNumber", "CONFLICT1")).ConflictingObservations == 1,
+    "A conflicting alias on a peer is visible as a collision");
+Check(ReviewMedia(Change(result.Rows[0], "mediaSerialNumber", "DIFFERENT1")).Status ==
+    UsbStorReviewStatus.SerialDisagreement, "The serial must corroborate the path on the selected event");
+Check(ReviewMedia(Change(result.Rows[0], "MediaVendorId", "9999")).Status == UsbStorReviewStatus.Incomplete &&
+    ReviewMedia(Change(result.Rows[0], "mediaVendorId", null)).Status == UsbStorReviewStatus.Incomplete,
+    "A selected event with duplicate or missing identity fields is insufficient even when peers have VID/PID");
+
+UsbStorReview ReviewMedia(HuntingRow selectedRow, HuntingRow? extra = null)
+{
+    var rows = result.Rows.Skip(1).Prepend(selectedRow);
+    if (extra is not null)
+        rows = rows.Append(extra);
+    return DenyDraftPreview.Create(result with { Rows = Array.AsReadOnly(rows.ToArray()) }, selectedRow.RowNumber, windows, rule,
+        DeniedOperation.Write).MediaReview;
+}
+
+static HuntingRow Change(HuntingRow row, string name, string? value)
+{
+    var payload = System.Text.Json.Nodes.JsonNode.Parse(row.Raw.GetRawText())!;
+    payload[name] = value;
+    return row with { Raw = JsonSerializer.SerializeToElement(payload) };
+}
+
 Check(winPreview.Confirm(true).Review.Selected.Raw.GetProperty("reportId").GetInt32() == 1, "confirmed draft evidence");
 Expect<InvalidOperationException>(() => winPreview.Confirm(false));
 Expect<InvalidOperationException>(() => DenyDraftPreview.Create(result, 2, windows, rule, DeniedOperation.Write));
@@ -95,7 +135,7 @@ Check(fallback.Identifier is { Kind: IdentifierKind.VendorProduct, Value: "1234"
 
 var import = new CsvEvidence("synthetic.csv", 2, new Dictionary<string, string?>
 {
-    ["Serial"] = "SYNTHETIC", ["Vendor"] = "1234", ["Product"] = "ABCD", ["Name"] = "Sample USB"
+    ["Serial"] = "SYNTHETIC1", ["Vendor"] = "1234", ["Product"] = "ABCD", ["Name"] = "Sample USB"
 }, CsvOrigin.IndependentInventory);
 var mapped = MappingInput.FromCsv(DevicePlatform.Windows, import, ManualHeader);
 var huntingMapping = MappingInput.FromHunting(DevicePlatform.Windows, result.Rows[0]);

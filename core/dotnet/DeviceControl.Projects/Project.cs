@@ -14,7 +14,17 @@ public sealed record PeripheralGroup(
 public sealed record ProjectPolicy(Guid Id, string Name, [property: JsonRequired] Platform Platform,
     string Format, string Primary, string? Secondary);
 
-public sealed record DraftProvenance(string PolicySha256, string EvidenceSha256);
+public sealed record DraftMediaEvidence(string? InstancePath, string? SerialNumber, string? VendorId, string? ProductId,
+    string Status, int RepeatedObservations, int SameModelObservations, int ConflictingObservations, int IncompleteObservations);
+
+public sealed record DraftProvenance(string PolicySha256, string EvidenceSha256)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DraftMediaEvidence? MediaEvidence { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReviewBindingSha256 { get; init; }
+}
 
 public sealed record ProjectDenyDraft(Guid PolicyId, string RuleId, string ObservedPolicyName,
     string Operation, string IdentifierKind, string Identifier, string? Product,

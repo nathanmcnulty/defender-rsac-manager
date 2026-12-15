@@ -129,6 +129,26 @@ internal sealed class OfflinePolicies(ProjectSession session)
             : Digest(query.Query, query.Timespan, timestamp, device, report);
     }
 
+    private static string? ReviewBinding(ProjectDenyDraft draft)
+    {
+        if (draft.Provenance is not { MediaEvidence: { } media } proof)
+            return null;
+
+        // This is a versioned consistency check within the local project, with no authentication claim.
+        return Digest("reviewed-media-v1", proof.PolicySha256, proof.EvidenceSha256,
+            draft.PolicyId.ToString("D"), draft.RuleId, draft.ObservedPolicyName, draft.Operation,
+            draft.IdentifierKind, draft.Identifier, draft.Product, draft.Source,
+            FormattableString.Invariant($"{draft.RowNumber}/{draft.OtherMatches}/{draft.MissingIdentifiers}"),
+            media.InstancePath, media.SerialNumber, media.VendorId, media.ProductId, media.Status,
+            FormattableString.Invariant($"{media.RepeatedObservations}/{media.SameModelObservations}/{media.ConflictingObservations}/{media.IncompleteObservations}"));
+    }
+
+    internal static bool HasReviewBinding(ProjectDenyDraft draft) =>
+        draft.Provenance?.ReviewBindingSha256 is { Length: 64 } binding && binding == ReviewBinding(draft);
+
+    internal static ProjectDenyDraft BindReview(ProjectDenyDraft draft) =>
+        draft with { Provenance = draft.Provenance! with { ReviewBindingSha256 = ReviewBinding(draft) } };
+
     internal bool SaveDraft(LocalDenyDraft draft, Platform? platform)
     {
         var review = draft.Review;
@@ -145,17 +165,24 @@ internal sealed class OfflinePolicies(ProjectSession session)
                 WindowsPolicy.ReadAccessMask(entry) is { } access && (access & mask) != 0))
             throw new InvalidOperationException("The selected rule has no deny entry for the reviewed operation.");
 
+        var evidence = review.MediaReview;
+        var media = evidence.Media;
         var stored = new ProjectDenyDraft(policyId, review.Rule.Id, review.Rule.ObservedPolicyName,
             review.Operation.ToString(), review.Identifier.Kind.ToString(), review.Identifier.Value,
             review.Identifier.Product, review.Selected.Source.Name, review.Selected.RowNumber,
             review.OtherObservedMatches.Count, review.RowsMissingComparableIdentifier)
         {
             Provenance = new(review.Target.PolicySha256!, EvidenceDigest(review.Selected))
+            {
+                MediaEvidence = new(media.InstancePath, media.SerialNumber, media.VendorId, media.ProductId,
+                    evidence.Status.ToString(), evidence.RepeatedObservations, evidence.SameModelObservations,
+                    evidence.ConflictingObservations, evidence.IncompleteObservations)
+            }
         };
         // Result ordering and request IDs can change across runs of the same query.
-        if (project.DenyDrafts.Any(existing => existing == (stored with { RowNumber = existing.RowNumber })))
+        if (project.DenyDrafts.Any(existing => existing == BindReview(stored with { RowNumber = existing.RowNumber })))
             return false;
-        session.Update(project with { DenyDrafts = project.DenyDrafts.Add(stored) });
+        session.Update(project with { DenyDrafts = project.DenyDrafts.Add(BindReview(stored)) });
         return true;
     }
 }

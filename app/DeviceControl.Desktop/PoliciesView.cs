@@ -765,8 +765,9 @@ internal sealed class PoliciesView : UserControl
         string ReviewStatus(ProjectDenyDraft draft) => draft.Provenance switch
         {
             null => "Policy revision unavailable (legacy draft)",
-            var proof when proof.PolicySha256 == current => "Reviewed against current policy",
-            _ => "Stale review — policy changed"
+            var proof when proof.PolicySha256 != current => "Stale review — policy changed",
+            _ when !OfflinePolicies.HasReviewBinding(draft) => "Re-review required — missing or inconsistent evidence binding",
+            _ => "Reviewed against current policy"
         };
 
         var reviews = project.DenyDrafts.Where(draft => draft.PolicyId == choice.Policy.Id).ToArray();
@@ -799,7 +800,7 @@ internal sealed class PoliciesView : UserControl
             Text = $"Policy ID · {choice.Policy.Id}", Focusable = true
         });
         header.Children.Add(Ui.Caption("These reviews record evidence. Policy changes are made separately."));
-        if (reviews.Any(draft => draft.Provenance?.PolicySha256 != current))
+        if (reviews.Any(draft => draft.Provenance?.PolicySha256 != current || !OfflinePolicies.HasReviewBinding(draft)))
             header.Children.Add(Ui.Text("To review the current policy, open Hunting and select the deny event. " +
                 "Choose Load project policies, select this policy, rule and operation, then choose Review draft."));
         layout.Place(header, 0);

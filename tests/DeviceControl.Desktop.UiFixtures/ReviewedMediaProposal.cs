@@ -4,6 +4,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.VisualTree;
 using DeviceControl.Desktop;
+using DeviceControl.Desktop.Hunting;
+using DeviceControl.Hunting;
 using DeviceControl.Projects;
 
 internal sealed partial class FixtureApp
@@ -16,7 +18,19 @@ internal sealed partial class FixtureApp
         var draft = project.DenyDrafts.Single();
         var original = project.Policies.Single(policy => policy.Id == draft.PolicyId);
 
+        var evidence = draft.Provenance!.MediaEvidence!;
+        Require(OfflinePolicies.HasReviewBinding(draft) && evidence is
+            { SameModelObservations: 1, RepeatedObservations: 0, ConflictingObservations: 0, IncompleteObservations: 1 },
+            "The saved draft did not persist corroborated identity and coverage.");
         Reject(original, draft with { Operation = "Read" }, "AccessMask 9");
+        foreach (var (operation, mask) in new[] { ("Read", 9), ("Execute", 36) })
+        {
+            var policy = WithRules(original.Secondary!.Replace(">18<", $">{mask}<"));
+            var proposal = ReviewedMediaProposal.Create(policy, Bind(policy, draft with { Operation = operation }));
+            Require(proposal.Preview.Contains($"{operation}, AccessMask {mask}") &&
+                proposal.Copy.Secondary!.Contains($"<AccessMask>{mask}</AccessMask>"),
+                $"The {operation} exception did not preserve its exact mask.");
+        }
         Reject(WithRules(original.Secondary!.Replace(">18<", ">27<")), draft, "AccessMask 18");
         Reject(WithRules(original.Secondary.Replace("</Entry>", """
             </Entry><Entry Id="{bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb}">
@@ -31,17 +45,70 @@ internal sealed partial class FixtureApp
         duplicate.SetAttributeValue("Id", "{bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb}");
         duplicate.Element("Entry")!.SetAttributeValue("Id", "{cccccccc-cccc-4ccc-8ccc-cccccccccccc}");
         Reject(WithRules(original.Secondary.Replace("</PolicyRules>", duplicate + "</PolicyRules>")), draft, "identify one rule");
-        Reject(original, draft with { Identifier = "", IdentifierKind = "SerialNumber" }, "complete literal");
-        Reject(original, draft with { Identifier = draft.Identifier + "*" }, "complete literal");
-        Reject(original, draft with { Identifier = @"USBSTOR\MODEL-ONLY" }, "complete literal");
-        Reject(original, draft with { IdentifierKind = "VendorProduct", Identifier = "1234", Product = "ABCD" }, "complete literal");
+        Reject(original with { Primary = original.Primary.Replace("<Groups>", "<Groups Mode=\"unsupported\">") },
+            draft, "root attributes");
+        Reject(WithRules(original.Secondary.Replace("</PolicyRules>", "<Unsupported/></PolicyRules>")),
+            draft, "root children");
+        Reject(WithRules(original.Secondary.Replace("<PolicyRule Id=", "<PolicyRule xmlns=\"urn:unsupported\" Id=")),
+            draft, "unsupported namespaces");
+        Reject(original with { Primary = original.Primary.Replace("<Groups>", "<Groups xmlns=\"urn:unsupported\">") },
+            draft, "unqualified group and rule roots");
+        foreach (var invalidName in new[] { "<Name> </Name>", "<Name><Value>Nested</Value></Name>", "<Name lang=\"en\">Named</Name>" })
+            Reject(original with { Primary = original.Primary.Replace("<Name>Synthetic policy group</Name>", invalidName) },
+                draft, "provably in scope");
+
+        var unrelatedGroup = new XElement(XDocument.Parse(original.Primary).Root!.Element("Group")!);
+        unrelatedGroup.SetAttributeValue("Id", SecondWindowsId);
+        unrelatedGroup.Element("Name")!.Value = "Unrelated group";
+        duplicate.Element("Name")!.Value = "Unrelated rule";
+        duplicate.Element("IncludedIdList")!.Element("GroupId")!.Value = SecondWindowsId;
+        var siblings = original with
+        {
+            Primary = original.Primary.Replace("</Groups>", unrelatedGroup + "</Groups>"),
+            Secondary = original.Secondary.Replace("</PolicyRules>", duplicate + "</PolicyRules>")
+        };
+        var siblingsCopy = ReviewedMediaProposal.Create(siblings, Bind(siblings, draft)).Copy;
+        Require(XNode.DeepEquals(XDocument.Parse(siblings.Primary).Root!.Elements().Last(),
+                    XDocument.Parse(siblingsCopy.Primary).Root!.Elements().ElementAt(1)) &&
+                XNode.DeepEquals(XDocument.Parse(siblings.Secondary!).Root!.Elements().Last(),
+                    XDocument.Parse(siblingsCopy.Secondary!).Root!.Elements().Last()),
+            "The proposal modified an unrelated recognized group, rule reference or entry.");
+
+        foreach (var invalidPath in new[]
+        {
+            draft.Identifier + "*", @"USBSTOR\MODEL-ONLY", @"USBSTOR\MALFORMED\SYNTHETIC1&0",
+            @"USBSTOR\DISK&VEN_SYNTH&PROD_PRACTICE&REV_1.00\6&2E29CC38&0&000000",
+            @"USB\MALFORMED\SYNTHETIC1", @"USB\VID_1234&PID_ABCD\6&2E29CC38&0&1"
+        })
+            Reject(original, draft with { Identifier = invalidPath, Provenance = draft.Provenance with
+                { MediaEvidence = evidence with { InstancePath = invalidPath } } }, "supported serial-backed");
+        Reject(original, draft with { Provenance = draft.Provenance with
+            { MediaEvidence = evidence with { SerialNumber = "OTHER1234" } } }, "disagrees");
+        Reject(original, draft with { Provenance = draft.Provenance with
+            { MediaEvidence = evidence with { VendorId = null } } }, "from the same row");
+
+        Reject(original, draft with { Provenance = draft.Provenance with
+            { MediaEvidence = evidence with { ConflictingObservations = 1 } } }, "conflicting observations");
+
+        var unbound = draft with { Provenance = new(draft.Provenance.PolicySha256, draft.Provenance.EvidenceSha256) };
+        var changedIdentifier = draft with { Identifier = draft.Identifier.Replace("SYNTHETIC1", "SYNTHETIC2") };
+        var changedMatch = draft with { Provenance = draft.Provenance with
+            { MediaEvidence = evidence with { SerialNumber = "SYNTHETIC2", VendorId = "5678" } } };
+        var changedCount = draft with { OtherMatches = draft.OtherMatches + 1 };
+        var storedDrafts = new ProjectStore(Path.Combine(root, "unbound-reviews.dcproject"));
+        storedDrafts.Create(project with { DenyDrafts = [unbound, changedIdentifier, changedMatch, changedCount,
+            draft with { Operation = "Execute" }, draft with { RuleId = Guid.NewGuid().ToString("B") }] });
+        foreach (var altered in storedDrafts.Load().Project.DenyDrafts)
+            Reject(original, altered, "missing or inconsistent evidence binding", bind: false);
 
         await OpenReview();
         var preview = await OpenPreview();
         Require(Status(preview, original.Name) && Status(preview, draft.RuleId) &&
             Status(preview, "Write, AccessMask 18 (disk 2 + file system 16)") &&
             Status(preview, "PrimaryId · RemovableMediaDevices") && Status(preview, draft.Identifier) &&
-            Status(preview, "Endpoint policy may still deny"), "Preview did not disclose the complete scope.");
+            Status(preview, "VID_PID · 1234_ABCD") && Status(preview, "SerialNumberId · SYNTHETIC1") &&
+            Status(preview, "1 distinct-identity same-model observations") &&
+            Status(preview, "Cloned or reused hardware IDs") && Status(preview, "may still deny"), "Preview did not disclose the complete scope.");
         Click(preview, "Cancel");
         await WaitFor(() => !preview.IsVisible);
         Require(ReferenceEquals(project, session.Current), "Cancelling wrote a policy.");
@@ -95,9 +162,16 @@ internal sealed partial class FixtureApp
         var groupsBefore = XDocument.Parse(original.Primary).Root!;
         var groupsAfter = XDocument.Parse(candidate.Primary).Root!;
         var added = groupsAfter.Elements().Last();
-        Require(added.Element("DescriptorIdList")!.Elements().Select(element => (element.Name.LocalName, element.Value))
-            .SequenceEqual(new[] { ("PrimaryId", "RemovableMediaDevices"), ("InstancePathId", draft.Identifier) }) &&
+        var literalCriteria = added.Element("DescriptorIdList")!.Elements()
+            .Select(element => (element.Name.LocalName, element.Value)).ToArray();
+        Require(literalCriteria.SequenceEqual(new[] { ("PrimaryId", "RemovableMediaDevices"),
+            ("InstancePathId", draft.Identifier), ("VID_PID", "1234_ABCD"), ("SerialNumberId", "SYNTHETIC1") }) &&
             added.Element("MatchType")?.Value == "MatchAll", "The exception group added criteria or changed literal identity.");
+        var events = await HuntingQueries.Fixtures().RunAsync(HuntingPresets.PolicyImpact, CancellationToken.None);
+        Require(Matches(events.Rows[0]) && !Matches(events.Rows[1]) &&
+            events.Rows[0].Value("MediaVendorId") == events.Rows[1].Value("MediaVendorId") &&
+            events.Rows[0].Value("MediaProductId") == events.Rows[1].Value("MediaProductId"),
+            "The comparison's literal AND criteria matched the same-model control or missed the reviewed event.");
         added.Remove();
         Require(XNode.DeepEquals(groupsBefore, groupsAfter), "Existing groups changed.");
         var rulesAfter = XDocument.Parse(candidate.Secondary!).Root!;
@@ -122,9 +196,23 @@ internal sealed partial class FixtureApp
 
         ProjectPolicy WithRules(string rules) => original with { Secondary = rules };
 
-        static void Reject(ProjectPolicy policy, ProjectDenyDraft stored, string message)
+        bool Matches(HuntingRow row) => literalCriteria.All(criterion => criterion.Value == (criterion.LocalName switch
         {
-            stored = stored with { Provenance = stored.Provenance! with { PolicySha256 = OfflinePolicies.PolicyDigest(policy) } };
+            "PrimaryId" => "RemovableMediaDevices",
+            "InstancePathId" => row.Value("MediaInstanceId"),
+            "VID_PID" => $"{row.Value("MediaVendorId")}_{row.Value("MediaProductId")}",
+            "SerialNumberId" => row.Value("MediaSerialNumber"),
+            _ => null
+        }));
+
+        static ProjectDenyDraft Bind(ProjectPolicy policy, ProjectDenyDraft stored) =>
+            OfflinePolicies.BindReview(stored with { Provenance = stored.Provenance! with
+                { PolicySha256 = OfflinePolicies.PolicyDigest(policy) } });
+
+        static void Reject(ProjectPolicy policy, ProjectDenyDraft stored, string message, bool bind = true)
+        {
+            if (bind)
+                stored = Bind(policy, stored);
             try { ReviewedMediaProposal.Create(policy, stored); }
             catch (InvalidOperationException error) when (error.Message.Contains(message, StringComparison.Ordinal)) { return; }
             throw new InvalidOperationException($"Expected proposal rejection mentioning {message}.");

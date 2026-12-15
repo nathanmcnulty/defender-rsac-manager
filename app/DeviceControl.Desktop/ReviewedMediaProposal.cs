@@ -15,16 +15,29 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
         if (baseline.Platform != Platform.Windows || baseline.Format != "WindowsXmlPair" || baseline.Secondary is null)
             throw new InvalidOperationException("Choose a Windows XML policy and review its deny event in Hunting.");
 
+        if (!OfflinePolicies.HasReviewBinding(draft) || draft.Provenance?.MediaEvidence is not { } evidence)
+            throw new InvalidOperationException("The saved review has missing or inconsistent evidence binding. Review the deny event again in Hunting.");
+
         var path = draft.Identifier;
-        var parts = path.Split('\\');
-        if (draft.IdentifierKind != nameof(IdentifierKind.InstancePath) || draft.Product is not null ||
-            parts.Length != 3 || parts[0].ToUpperInvariant() is not ("USB" or "USBSTOR") ||
-            parts.Skip(1).Any(part => part.Length == 0 || !part.Any(char.IsAsciiLetterOrDigit) ||
-                part.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('&' or '_' or '-' or '.'))))
-        {
-            throw new InvalidOperationException("Review a deny event with a complete literal USB or USBSTOR MediaInstanceId. " +
-                "A serial number, model identifier, partial path, or wildcard cannot identify the reviewed device instance.");
-        }
+        var identity = new MediaFields(evidence.InstancePath, evidence.SerialNumber, evidence.VendorId, evidence.ProductId);
+        var status = UsbStorReview.CheckIdentity(identity);
+        if (evidence.ConflictingObservations > 0)
+            throw new InvalidOperationException($"The result contains {evidence.ConflictingObservations} conflicting observations for this path or serial. " +
+                "Investigate conflicting endpoint, serial, or model data, then review an unambiguous deny event.");
+        if (status == UsbStorReviewStatus.SerialDisagreement)
+            throw new InvalidOperationException("MediaSerialNumber disagrees with the instance path. Collect and review corroborating evidence from the same deny event.");
+        if (status == UsbStorReviewStatus.UnsupportedPath)
+            throw new InvalidOperationException("Review a deny event with a supported serial-backed USBSTOR Disk path. " +
+                "Topology-generated IDs, malformed paths, and wildcard paths are unsupported.");
+        if (status != UsbStorReviewStatus.Corroborated || evidence.Status != nameof(UsbStorReviewStatus.Corroborated) ||
+            draft.IdentifierKind != nameof(IdentifierKind.InstancePath) || draft.Product is not null ||
+            !string.Equals(path, identity.InstancePath, StringComparison.Ordinal) ||
+            evidence.RepeatedObservations < 0 || evidence.SameModelObservations < 0 || evidence.IncompleteObservations < 0 ||
+            evidence.ConflictingObservations != 0)
+            throw new InvalidOperationException("Review a deny event with a literal USBSTOR path, corroborating MediaSerialNumber, " +
+                "four-digit hexadecimal MediaVendorId and MediaProductId, and endpoint DeviceId from the same row.");
+
+        var vendorProduct = WindowsInventoryMatch.FromIdentifiers(identity.VendorId!, identity.ProductId!, identity.SerialNumber)!;
 
         // Hunting records the operation family. Each supported mask covers exactly that family
         // at the disk and file-system layers, with no bits for any other operation.
@@ -36,7 +49,15 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
             _ => throw new InvalidOperationException("Review a Windows Read, Write, or Execute deny event in Hunting.")
         };
 
-        var source = WindowsPolicy.Import(baseline.Primary, baseline.Secondary);
+        WindowsPolicy source;
+        try { source = WindowsPolicy.Import(baseline.Primary, baseline.Secondary); }
+        catch (FormatException)
+        {
+            throw new InvalidOperationException("Review a Windows XML pair with supported, unqualified group and rule roots.");
+        }
+        var (sourceGroups, sourceRules) = source.Snapshot();
+        if (!SupportedDocument(sourceGroups, "Group") || !SupportedDocument(sourceRules, "PolicyRule"))
+            throw new InvalidOperationException("Review a Windows XML pair without unsupported namespaces, root children, or root attributes.");
         var diagnostics = source.Validate();
         if (diagnostics.Count > 0)
             throw new InvalidOperationException("Resolve Windows policy validation errors before proposing an exception.");
@@ -71,6 +92,7 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
             var group = groups.Root!.Elements("Group").Single(item => Guid.Parse(item.Attribute("Id")!.Value) == includedId);
             var descriptors = group.Element("DescriptorIdList");
             if (!Plain(group, "Id", "Type", "MatchType") || !Children(group, "Name", "MatchType", "DescriptorIdList") ||
+                (group.Element("Name") is { } label && (!Scalar(group, "Name") || string.IsNullOrWhiteSpace(label.Value))) ||
                 (string?)group.Attribute("Type") is not (null or "Device") ||
                 (group.Element("MatchType")?.Value ?? (string?)group.Attribute("MatchType")) is not ("MatchAll" or "MatchAny") ||
                 (group.Element("MatchType") is not null && !Scalar(group, "MatchType")) ||
@@ -84,7 +106,9 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
                 new XElement("MatchType", "MatchAll"),
                 new XElement("DescriptorIdList",
                     new XElement("PrimaryId", WindowsInventoryMatch.PrimaryId),
-                    new XElement("InstancePathId", path))));
+                    new XElement("InstancePathId", path),
+                    new XElement("VID_PID", vendorProduct.VendorProduct),
+                    new XElement("SerialNumberId", vendorProduct.SerialNumber))));
             if (exclude is null)
             {
                 exclude = new XElement("ExcludedIdList");
@@ -101,10 +125,22 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
             $"Source policy · {baseline.Name} ({baseline.Id})\n" +
             $"Affected rule · {draft.ObservedPolicyName} ({draft.RuleId})\n" +
             $"Reviewed operation · {draft.Operation}, AccessMask {mask} ({layers})\n\n" +
-            $"Add one MatchAll group and reference it in this rule’s ExcludedIdList. Both criteria must match.\n" +
-            $"PrimaryId · {WindowsInventoryMatch.PrimaryId}\nInstancePathId · {path}\n\n" +
-            "This changes one rule in a separate local working copy. Endpoint policy may still deny the operation.");
+            $"Add one MatchAll group and reference it in this rule’s ExcludedIdList. All four criteria must match.\n" +
+            $"PrimaryId · {WindowsInventoryMatch.PrimaryId}\nInstancePathId · {path}\n" +
+            $"VID_PID · {vendorProduct.VendorProduct}\nSerialNumberId · {vendorProduct.SerialNumber}\n\n" +
+            $"In the reviewed result, {evidence.RepeatedObservations} repeat observations on the same endpoint, " +
+            $"{evidence.SameModelObservations} distinct-identity same-model observations, " +
+            $"{evidence.ConflictingObservations} conflicting observations, and {evidence.IncompleteObservations} incomplete observations. " +
+            "Cloned or reused hardware IDs can still match.\n\n" +
+            "This changes one rule in a separate local working copy. Other rules or default enforcement may still deny the operation.");
     }
+
+    private static bool SupportedDocument(XDocument document, XName childName) =>
+        document.Root is { HasAttributes: false } root && root.Elements().All(child => child.Name == childName) &&
+        document.Nodes().Concat(root.Nodes()).All(node =>
+            node is XElement or XComment || node is XText text && string.IsNullOrWhiteSpace(text.Value)) &&
+        root.Descendants().All(element => element.Name.Namespace == XNamespace.None &&
+            element.Attributes().All(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.Namespace == XNamespace.None));
 
     private static bool Plain(XElement element, params string[] attributes) =>
         element.Attributes().All(attribute => attributes.Any(name => attribute.Name == name));

@@ -48,10 +48,12 @@ for the scope of signing, native installers, and cross-version updates.
 3. Choose **Open target policy** to open its reviewed drafts in **Policies**.
    You can also select **Sample Windows policy** and choose **View reviewed
    drafts**. Select the current review and choose **Propose exception**.
-   Verify the source, rule, Write mask 18 (disk and file-system Write), and both
-   literal group criteria. The sample uses `RemovableMediaDevices` and
-   `USBSTOR\DISK&VEN_SYNTHETIC&PROD_PRACTICE&REV_1.00\SYNTHETIC-1&0`.
-   Choose **Create working copy**.
+   Verify the source, rule, Write mask 18 (disk and file-system Write), and all
+   four literal criteria. The sample matches `RemovableMediaDevices`,
+   `USBSTOR\DISK&VEN_SYNTH&PROD_PRACTICE&REV_1.00\SYNTHETIC1&0`,
+   VID/PID `1234_ABCD`, and serial `SYNTHETIC1`. The same-model control has the
+   same VID/PID and a distinct path and serial ending in `SYNTHETIC2&0` and
+   `SYNTHETIC2`. Review the returned observation counts and choose **Create working copy**.
 4. The comparison opens with **Sample Windows policy** selected as the baseline.
    Check for one added group and one modified rule with the group in
    `ExcludedIdList`. This exclusion changes the scope of that rule. Endpoint
@@ -67,41 +69,60 @@ for the scope of signing, native installers, and cross-version updates.
    python3 packaging/verify_policy_handoff.py "/path/to/Policy-handoff"
    ```
 
-The proposal accepts a current review with a complete literal USB or USBSTOR
-instance path and a simple unconditional Deny rule covering just the recorded
-Read, Write, or Execute operation. The rule must include only a group matching
-all removable media and have no existing exclusions. If the review is stale,
-reload the target and review the event again. If identity or rule scope is
-uncertain, collect an event with a full instance path or review a suitable rule.
-A different slot or port can produce a different device instance path.
-[Microsoft Defender policy rules and device properties](https://learn.microsoft.com/en-us/defender-endpoint/device-control-policies)
-and [Hunting event fields](https://learn.microsoft.com/en-us/defender-endpoint/device-control-report)
-describe the matching and event fields.
+The proposal accepts a current, bound review of a simple unconditional Deny rule
+covering only Read, Write, or Execute. The rule must include only a group matching
+all removable media and have no existing exclusions. Older reviews and reviews
+with inconsistent local evidence binding can still be opened. Use Hunting to review
+the event again for a proposal. The local digest checks consistency between saved
+fields. It provides no authentication of the event, hardware, or project author.
+
+The supported path subset follows the documented Defender USBSTOR Disk example.
+It uses `USBSTOR\DISK&VEN_<vendor>&PROD_<product>&REV_<revision>\<serial>&0`.
+The three model fields permit ASCII letters, digits, underscores, periods, and
+hyphens, with respective limits of 8, 16, and 4 characters. Each must contain an
+alphanumeric character. The first-slot suffix is literal. The serial must be 4–64
+ASCII letters or digits and cannot consist of one repeated character. It must agree
+with the separately reported `MediaSerialNumber`. The selected row must also
+report unambiguous four-hex-digit `MediaVendorId` and `MediaProductId` and an
+endpoint `DeviceId`. Wildcards, location-generated paths, and other enumerator
+forms are unsupported. No identity is filled in from another row or inventory.
+
+The review distinguishes repeats of the tuple on one endpoint from a same-model
+device with a different path and serial. Reuse of the path or serial with conflicting
+or incomplete data or a different endpoint blocks the proposal. Counts describe
+the returned rows. Cloned or reused hardware IDs outside those results could still
+match, and other rules or default enforcement may still deny the operation.
+
+[Defender rule and group semantics](https://learn.microsoft.com/en-us/defender-endpoint/device-control-policies) ·
+[Hunting event fields](https://learn.microsoft.com/en-us/defender-endpoint/device-control-report) ·
+[Windows instance IDs and location information](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/instance-ids) ·
+[USBSTOR identifiers](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/identifiers-generated-by-usbstor-sys)
 
 #### Windows lab validation
 
-Use a disposable, isolated Windows Defender Device Control lab with removable
-media enabled, an Allow default, and two USB drives containing only scratch data.
-Use Device Manager to record the full device instance path of the matching drive
-and confirm the control drive has a different path. The bundled path is synthetic.
-For a physical lab, substitute the measured matching drive path for the two
-`mediaInstanceId` values in [the offline fixture](../core/dotnet/DeviceControl.Hunting/tests/Fixtures/policy-impact.json)
-in a lab-only build. Then follow the offline walkthrough with that build. A fresh
-review of a real lab deny event with that exact path works as well.
-Leave the separate control drive outside the exclusion. Keep a snapshot for
-restoring policy and device state.
+Use a disposable, isolated Windows Defender Device Control lab with an Allow default,
+removable-media control enabled, and two scratch USB drives of the same model.
+In Device Manager, record a full serial-backed USBSTOR instance path, serial, and
+VID/PID for each drive. Verify that the drives share VID/PID but have different
+literal paths and serials. Use a fresh reviewed deny event for the selected drive
+or substitute the measured path, serial, and VID/PID for both drives in the
+[offline fixture](../core/dotnet/DeviceControl.Hunting/tests/Fixtures/policy-impact.json)
+in a lab-only build. Keep a snapshot to restore the lab.
 
-- **Desktop simulation** verifies the local proposal, selected baseline,
-  persisted policy copy, and handoff bytes.
-- **Native parser qualification** runs the two `MpCmdRun.exe -DeviceControl
-  -TestPolicyXml` checks from the handoff report on both XML pairs. Record the
-  Defender platform version, output, and exit codes.
-- **Native enforcement** requires a separately authorized lab policy change.
-  Under the baseline, verify that both drives deny Write. Under the candidate,
-  verify that the matching drive can create and save a scratch file and that the
-  control still denies Write. Test reads and launches of a known lab-safe file
-  before and after and compare outcomes for both drives. Record the drive paths,
-  observed results and any relevant Defender events. Restore the lab snapshot.
+1. In **Policies**, select the original **Sample Windows policy** and choose
+   **Export files**. Save both XML files to a baseline folder. Generate the
+   candidate via the walkthrough and export the compared handoff to a separate
+   folder. The desktop simulation and recipient verifier cover this workflow.
+2. For **native parser qualification**, run the two
+   `MpCmdRun.exe -DeviceControl -TestPolicyXml` commands from the handoff report
+   against the baseline pair and the candidate pair. Record Defender platform
+   version, output, and exit codes.
+3. For **native enforcement**, use a separately authorized lab policy change.
+   Under the baseline, verify both the selected and same-model control drives
+   deny Write. Under the candidate, verify the selected drive can create and
+   save a scratch file, and the same-model control still denies Write. For each
+   drive, record read and execute results before and after using known lab-safe
+   files. Save drive paths, Defender events, and results, then restore the snapshot.
 
 ### Practice with separate input files
 
