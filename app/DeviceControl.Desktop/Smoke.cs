@@ -126,8 +126,10 @@ internal static class Smoke
 
             var target = policies.Targets(Platform.Windows).Single();
             var review = DenyDraftPreview.Create(result, deny.RowNumber, target.Target, target.Rules.Single(), DeniedOperation.Write);
-            Require(review.OtherObservedMatches.Count == 1 && review.RowsMissingComparableIdentifier == 1,
-                "Hunting match review differed from the fixture.");
+            Require(review.OtherObservedMatches.Count == 0 && review.RowsMissingComparableIdentifier == 1 &&
+                review.MediaReview is { Status: UsbStorReviewStatus.Corroborated, SameModelObservations: 1,
+                    RepeatedObservations: 0, ConflictingObservations: 0, IncompleteObservations: 1 },
+                "Hunting match review did not distinguish the same-model control and incomplete row.");
             policies.SaveDraft(review.Confirm(true), Platform.Windows);
             session.Save();
             Require(!session.IsDirty, "Saved project remained dirty.");
@@ -168,7 +170,9 @@ internal static class Smoke
         var reopenedTarget = policies.Targets(Platform.Windows).Single();
         Require(draft.PolicyId == storedWindows.Id && draft.RuleId == RuleId &&
             reopenedTarget.Rules.Single().Id == draft.RuleId && draft.Operation == "Write" &&
-            draft.RowNumber == deny.RowNumber && draft.OtherMatches == 1 && draft.MissingIdentifiers == 1,
+            draft.RowNumber == deny.RowNumber && draft.OtherMatches == 0 && draft.MissingIdentifiers == 1 &&
+            draft.Provenance?.MediaEvidence is { SameModelObservations: 1, IncompleteObservations: 1 } &&
+            OfflinePolicies.HasReviewBinding(draft),
             "Hunting draft evidence or its target references changed.");
         await CheckView<HuntingEditor>(window, 2);
         Marker("Hunting");
