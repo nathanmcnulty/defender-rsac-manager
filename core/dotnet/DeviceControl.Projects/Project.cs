@@ -24,6 +24,9 @@ public sealed record DraftProvenance(string PolicySha256, string EvidenceSha256)
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ReviewBindingSha256 { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EventSha256 { get; init; }
 }
 
 public sealed record ProjectDenyDraft(Guid PolicyId, string RuleId, string ObservedPolicyName,

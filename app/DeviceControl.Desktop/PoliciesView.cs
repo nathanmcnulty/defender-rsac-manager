@@ -815,9 +815,10 @@ internal sealed class PoliciesView : UserControl
         var draft = await dialog.ShowDialog<ProjectDenyDraft?>(owner);
         if (draft is null || !Current(draft))
             return;
+        ReviewedMediaProposal.RequireUncontestedReview(project, draft);
         var proposal = ReviewedMediaProposal.Create(choice.Policy, draft);
         if (!await Ui.Confirm(owner, "Preview removable-media exception", proposal.Preview, "Create working copy") ||
-            !Current(draft))
+            !Current(draft, checkHistory: true))
             return;
 
         session.Update(project with { Policies = project.Policies.Add(proposal.Copy) });
@@ -826,11 +827,16 @@ internal sealed class PoliciesView : UserControl
         owner.Report("Exception working copy selected. Save the project to keep it.");
         await Compare(choice);
 
-        bool Current(ProjectDenyDraft selected)
+        bool Current(ProjectDenyDraft selected, bool checkHistory = false)
         {
-            if (session.OpenInstance == openInstance && ReferenceEquals(session.Current, project) &&
-                Choice == choice && project.Policies.Contains(choice.Policy) && project.DenyDrafts.Contains(selected))
-                return true;
+            if (session.OpenInstance == openInstance && session.Current is { } currentProject &&
+                Choice == choice && currentProject.Policies.Contains(choice.Policy) && currentProject.DenyDrafts.Contains(selected))
+            {
+                if (checkHistory)
+                    ReviewedMediaProposal.RequireUncontestedReview(currentProject, selected);
+                if (ReferenceEquals(currentProject, project))
+                    return true;
+            }
             owner.Report("The project, source policy, or reviewed draft changed. Reopen the current reviewed draft.");
             return false;
         }

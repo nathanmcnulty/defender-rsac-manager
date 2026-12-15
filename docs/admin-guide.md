@@ -92,6 +92,17 @@ device with a different path and serial. Reuse of the path or serial with confli
 or incomplete data or a different endpoint blocks the proposal. Counts describe
 the returned rows. Cloned or reused hardware IDs outside those results could still
 match, and other rules or default enforcement may still deny the operation.
+The project keeps historical reviews. A saved, bound conflict for the same rule,
+operation, and policy revision blocks proposals for the affected event or device,
+including when you select an earlier review. Investigate the conflicting telemetry
+before proposing an exception.
+
+The bundled Windows groups file uses the Defender Group Policy `PolicyGroups`
+root and explicit `Type="Device"`. When proposing from a compatible imported
+`Groups` file, the preview discloses that the detached copy uses `PolicyGroups`.
+Existing group elements are preserved. The new exception group uses explicit
+`Type="Device"`. Run the native parser on the exact exported pair before lab use.
+[Microsoft Defender Group Policy XML format](https://learn.microsoft.com/en-us/defender-endpoint/device-control-configure#define-device-control-groups-in-group-policy)
 
 [Defender rule and group semantics](https://learn.microsoft.com/en-us/defender-endpoint/device-control-policies) ·
 [Hunting event fields](https://learn.microsoft.com/en-us/defender-endpoint/device-control-report) ·

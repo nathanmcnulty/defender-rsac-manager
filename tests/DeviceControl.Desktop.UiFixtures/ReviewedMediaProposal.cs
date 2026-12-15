@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -45,17 +47,34 @@ internal sealed partial class FixtureApp
         duplicate.SetAttributeValue("Id", "{bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb}");
         duplicate.Element("Entry")!.SetAttributeValue("Id", "{cccccccc-cccc-4ccc-8ccc-cccccccccccc}");
         Reject(WithRules(original.Secondary.Replace("</PolicyRules>", duplicate + "</PolicyRules>")), draft, "identify one rule");
-        Reject(original with { Primary = original.Primary.Replace("<Groups>", "<Groups Mode=\"unsupported\">") },
+        Reject(original with { Primary = original.Primary.Replace("<PolicyGroups>", "<PolicyGroups Mode=\"unsupported\">") },
             draft, "root attributes");
         Reject(WithRules(original.Secondary.Replace("</PolicyRules>", "<Unsupported/></PolicyRules>")),
             draft, "root children");
         Reject(WithRules(original.Secondary.Replace("<PolicyRule Id=", "<PolicyRule xmlns=\"urn:unsupported\" Id=")),
             draft, "unsupported namespaces");
-        Reject(original with { Primary = original.Primary.Replace("<Groups>", "<Groups xmlns=\"urn:unsupported\">") },
+        Reject(original with { Primary = original.Primary.Replace("<PolicyGroups>", "<PolicyGroups xmlns=\"urn:unsupported\">") },
             draft, "unqualified group and rule roots");
         foreach (var invalidName in new[] { "<Name> </Name>", "<Name><Value>Nested</Value></Name>", "<Name lang=\"en\">Named</Name>" })
             Reject(original with { Primary = original.Primary.Replace("<Name>Synthetic policy group</Name>", invalidName) },
                 draft, "provably in scope");
+
+        var legacyPrimary = original.Primary.Replace("PolicyGroups", "Groups")
+            .Replace(" Type=\"Device\"", "").Replace("<Groups>", "<Groups>\n  <!-- Imported group -->");
+        var legacy = original with { Primary = legacyPrimary };
+        var legacyCopy = ReviewedMediaProposal.Create(legacy, Bind(legacy, draft));
+        var legacyRoot = XDocument.Parse(legacy.Primary).Root!;
+        var convertedRoot = XDocument.Parse(legacyCopy.Copy.Primary).Root!;
+        Require(legacyCopy.Preview.Contains("PolicyGroups root in place of Groups") &&
+            legacy.Primary == legacyPrimary && legacyRoot.Name == "Groups" && convertedRoot.Name == "PolicyGroups" &&
+            (string?)convertedRoot.Elements().Last().Attribute("Type") == "Device",
+            "The proposal did not disclose and confine legacy Groups normalization to the detached copy.");
+        convertedRoot.Elements().Last().Remove();
+        convertedRoot.Name = "Groups";
+        Require(XNode.DeepEquals(legacyRoot, convertedRoot) &&
+            OfflinePolicies.Read(legacy).Export(DeviceControl.Desktop.Policies.PolicyFileFormat.WindowsXmlPair)[0]
+                .Text.StartsWith("<Groups>", StringComparison.Ordinal),
+            "Legacy normalization changed existing group nodes or general policy export.");
 
         var unrelatedGroup = new XElement(XDocument.Parse(original.Primary).Root!.Element("Group")!);
         unrelatedGroup.SetAttributeValue("Id", SecondWindowsId);
@@ -64,7 +83,7 @@ internal sealed partial class FixtureApp
         duplicate.Element("IncludedIdList")!.Element("GroupId")!.Value = SecondWindowsId;
         var siblings = original with
         {
-            Primary = original.Primary.Replace("</Groups>", unrelatedGroup + "</Groups>"),
+            Primary = original.Primary.Replace("</PolicyGroups>", unrelatedGroup + "</PolicyGroups>"),
             Secondary = original.Secondary.Replace("</PolicyRules>", duplicate + "</PolicyRules>")
         };
         var siblingsCopy = ReviewedMediaProposal.Create(siblings, Bind(siblings, draft)).Copy;
@@ -145,6 +164,64 @@ internal sealed partial class FixtureApp
             "Reopening the same saved project during preview wrote a policy.");
         window.RefreshContext();
 
+        // Save a conflicting rerun while the preview is visible. It has a changed query
+        // and changed media fields, so only the stable event key can link the two reviews.
+        await OpenReview();
+        preview = await OpenPreview();
+        var events = await HuntingQueries.Fixtures().RunAsync(HuntingPresets.PolicyImpact, CancellationToken.None);
+        var workflows = new OfflinePolicies(session);
+        var target = workflows.Targets(Platform.Windows).Single();
+        var source = events.Source with { Query = events.Source.Query with { Query = events.Source.Query.Query + "\n| take 10" } };
+        var changed = JsonNode.Parse(events.Rows[0].Raw.GetRawText())!;
+        changed["mediaSerialNumber"] = "RERUN4321";
+        changed["mediaVendorId"] = "9999";
+        changed["mediaInstanceId"] = draft.Identifier.Replace("SYNTHETIC1", "RERUN4321");
+        var rerunSelected = events.Rows[0] with { Source = source, Raw = JsonSerializer.SerializeToElement(changed) };
+        changed["deviceId"] = "conflicting-endpoint";
+        var collision = rerunSelected with { RowNumber = 4, Raw = JsonSerializer.SerializeToElement(changed) };
+        var rerun = events with { Source = source, Rows = Array.AsReadOnly(new[] { rerunSelected, collision }) };
+        var contradictory = DenyDraftPreview.Create(rerun, rerunSelected.RowNumber, target.Target, target.Rules.Single(),
+            DeniedOperation.Write);
+        Require(contradictory.MediaReview.Status == UsbStorReviewStatus.ConflictingObservations &&
+            workflows.SaveDraft(contradictory.Confirm(true), Platform.Windows), "The conflicting rerun was not recorded.");
+        var history = session.RequireProject();
+        var conflict = history.DenyDrafts[1];
+        Require(draft.Provenance.EventSha256 is { Length: 64 } && conflict.Provenance?.EventSha256 == draft.Provenance.EventSha256 &&
+            conflict.Provenance.EvidenceSha256 != draft.Provenance.EvidenceSha256 && conflict.Identifier != draft.Identifier,
+            "The event correlation did not survive the changed query and media fields.");
+        Click(preview, "Create working copy");
+        await WaitFor(() => !preview.IsVisible && Status(window, "saved review records conflicting"));
+        Require(session.RequireProject().Policies.SequenceEqual(project.Policies), "A conflict recorded during preview did not block the write.");
+
+        session.Save();
+        File.Copy(projectPath, Path.Combine(root, "conflicting-review-history.dcproject"));
+        session.Open(projectPath);
+        window.RefreshContext();
+        Require(session.RequireProject().DenyDrafts.SequenceEqual(history.DenyDrafts), "Conflict history did not survive reopen.");
+        await OpenReview();
+        await WaitFor(() => Status(window, "saved review records conflicting"));
+        Require(session.RequireProject().Policies.SequenceEqual(project.Policies), "Selecting the older review after reopen created a policy.");
+
+        // A different event and query still conflict when they refer to the same corroborated path.
+        var originalIdentity = JsonNode.Parse(events.Rows[0].Raw.GetRawText())!;
+        originalIdentity["reportId"] = 900;
+        var differentEvent = rerunSelected with { Raw = JsonSerializer.SerializeToElement(originalIdentity) };
+        originalIdentity["deviceId"] = "conflicting-endpoint";
+        var differentPeer = collision with { Raw = JsonSerializer.SerializeToElement(originalIdentity) };
+        session.Update(project);
+        var differentResult = rerun with { Rows = Array.AsReadOnly(new[] { differentEvent, differentPeer }) };
+        var differentReview = DenyDraftPreview.Create(differentResult, differentEvent.RowNumber, target.Target,
+            target.Rules.Single(), DeniedOperation.Write);
+        Require(workflows.SaveDraft(differentReview.Confirm(true), Platform.Windows), "The conflicting identity on a different event was not recorded.");
+        var otherConflict = session.RequireProject().DenyDrafts[1];
+        Require(otherConflict.Provenance?.EventSha256 != draft.Provenance.EventSha256 && otherConflict.Identifier == draft.Identifier,
+            "The cross-query collision fixture did not isolate the matching literal identity.");
+        await OpenReview();
+        await WaitFor(() => Status(window, "saved review records conflicting"));
+        Require(session.RequireProject().Policies.SequenceEqual(project.Policies), "A cross-query identity collision wrote a copy.");
+
+        session.Update(project);
+        session.Save();
         await OpenReview();
         preview = await OpenPreview();
         Click(preview, "Create working copy");
@@ -164,10 +241,12 @@ internal sealed partial class FixtureApp
         var added = groupsAfter.Elements().Last();
         var literalCriteria = added.Element("DescriptorIdList")!.Elements()
             .Select(element => (element.Name.LocalName, element.Value)).ToArray();
+        Require(groupsBefore.Name == "PolicyGroups" && groupsBefore.Elements().Single().Attribute("Type")?.Value == "Device" &&
+            groupsAfter.Name == "PolicyGroups" && added.Attribute("Type")?.Value == "Device",
+            "The sample and exported proposal must use the documented Windows group root and explicit Device type.");
         Require(literalCriteria.SequenceEqual(new[] { ("PrimaryId", "RemovableMediaDevices"),
             ("InstancePathId", draft.Identifier), ("VID_PID", "1234_ABCD"), ("SerialNumberId", "SYNTHETIC1") }) &&
             added.Element("MatchType")?.Value == "MatchAll", "The exception group added criteria or changed literal identity.");
-        var events = await HuntingQueries.Fixtures().RunAsync(HuntingPresets.PolicyImpact, CancellationToken.None);
         Require(Matches(events.Rows[0]) && !Matches(events.Rows[1]) &&
             events.Rows[0].Value("MediaVendorId") == events.Rows[1].Value("MediaVendorId") &&
             events.Rows[0].Value("MediaProductId") == events.Rows[1].Value("MediaProductId"),

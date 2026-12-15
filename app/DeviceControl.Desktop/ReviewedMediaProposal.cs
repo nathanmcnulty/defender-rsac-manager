@@ -8,6 +8,39 @@ namespace DeviceControl.Desktop;
 
 internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
 {
+    internal static void RequireUncontestedReview(Project project, ProjectDenyDraft selected)
+    {
+        if (!OfflinePolicies.HasReviewBinding(selected) ||
+            selected.Provenance is not { MediaEvidence: { } selectedMedia } proof)
+            return;
+
+        foreach (var other in project.DenyDrafts)
+        {
+            if (other == selected || other.PolicyId != selected.PolicyId || !Same(other.RuleId, selected.RuleId) ||
+                !Same(other.Operation, selected.Operation) || !OfflinePolicies.HasReviewBinding(other) ||
+                other.Provenance is not { MediaEvidence: { } otherMedia } otherProof ||
+                otherProof.PolicySha256 != proof.PolicySha256 ||
+                (otherMedia.ConflictingObservations <= 0 &&
+                 otherMedia.Status != nameof(UsbStorReviewStatus.SerialDisagreement)))
+                continue;
+
+            // The query-independent key covers reshaped results. The older digest and
+            // corroborated descriptors also cover existing locally bound reviews.
+            if ((proof.EventSha256 is not null && proof.EventSha256 == otherProof.EventSha256) ||
+                proof.EvidenceSha256 == otherProof.EvidenceSha256 ||
+                Same(selectedMedia.InstancePath, otherMedia.InstancePath) ||
+                otherMedia.ConflictingObservations > 0 && Same(selectedMedia.SerialNumber, otherMedia.SerialNumber) &&
+                Same(selectedMedia.VendorId, otherMedia.VendorId) && Same(selectedMedia.ProductId, otherMedia.ProductId))
+            {
+                throw new InvalidOperationException("A saved review records conflicting device identity for this event or device " +
+                    "on the current rule and operation. Investigate the conflicting evidence before proposing an exception.");
+            }
+        }
+
+        static bool Same(string? left, string? right) =>
+            !string.IsNullOrEmpty(left) && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static ReviewedMediaProposal Create(ProjectPolicy baseline, ProjectDenyDraft draft)
     {
         if (draft.PolicyId != baseline.Id || draft.Provenance?.PolicySha256 != OfflinePolicies.PolicyDigest(baseline))
@@ -62,6 +95,7 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
         if (diagnostics.Count > 0)
             throw new InvalidOperationException("Resolve Windows policy validation errors before proposing an exception.");
 
+        var normalizeGroupsRoot = sourceGroups.Root!.Name == "Groups";
         var groupId = Guid.NewGuid().ToString("B");
         var candidate = source.Edit((groups, rules) =>
         {
@@ -101,7 +135,9 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
                 throw new InvalidOperationException("Choose a rule whose included group matches only PrimaryId RemovableMediaDevices. " +
                     "The reviewed instance must be provably in scope before it can be excluded.");
 
-            groups.Root!.Add(new XElement("Group", new XAttribute("Id", groupId),
+            if (normalizeGroupsRoot)
+                groups.Root!.Name = "PolicyGroups";
+            groups.Root!.Add(new XElement("Group", new XAttribute("Id", groupId), new XAttribute("Type", "Device"),
                 new XElement("Name", "Reviewed removable-media instance"),
                 new XElement("MatchType", "MatchAll"),
                 new XElement("DescriptorIdList",
@@ -125,7 +161,8 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
             $"Source policy · {baseline.Name} ({baseline.Id})\n" +
             $"Affected rule · {draft.ObservedPolicyName} ({draft.RuleId})\n" +
             $"Reviewed operation · {draft.Operation}, AccessMask {mask} ({layers})\n\n" +
-            $"Add one MatchAll group and reference it in this rule’s ExcludedIdList. All four criteria must match.\n" +
+            (normalizeGroupsRoot ? "The working copy uses the Defender GPO PolicyGroups root in place of Groups. Existing group elements are preserved.\n\n" : "") +
+            "Add one Device group using MatchAll and reference it in this rule’s ExcludedIdList. All four criteria must match.\n" +
             $"PrimaryId · {WindowsInventoryMatch.PrimaryId}\nInstancePathId · {path}\n" +
             $"VID_PID · {vendorProduct.VendorProduct}\nSerialNumberId · {vendorProduct.SerialNumber}\n\n" +
             $"In the reviewed result, {evidence.RepeatedObservations} repeat observations on the same endpoint, " +
