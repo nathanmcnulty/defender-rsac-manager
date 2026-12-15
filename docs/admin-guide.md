@@ -1,9 +1,9 @@
 # Device Control Manager administrator guide
 
-This guide uses [Preview 2](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2)
-for the sample walkthrough. Use the portable app to edit local Device Control
-projects and practice with synthetic data. See the [release gates](release-gates.md)
-for the scope of lab verification.
+The portable installation steps below cover Preview 2. Use the
+[Preview 2 offline sample instructions](https://github.com/nathanmcnulty/defender-rsac-manager/blob/v0.1.0-preview.2/docs/admin-guide.md#try-the-offline-workflow)
+with that release. See the [release gates](release-gates.md) for the scope of
+lab verification.
 
 ## Verify and install a portable package
 
@@ -37,6 +37,9 @@ for the scope of signing, native installers, and cross-version updates.
 
 ## Try the offline workflow
 
+This five-step walkthrough requires a current-source build containing
+**Propose exception**.
+
 1. On the start screen, choose **Try the offline sample** and save it to a new
    local project file. Keep **Windows** selected. The sample includes the
    **Sample Windows policy** with the **Block media** Write deny rule.
@@ -48,6 +51,8 @@ for the scope of signing, native installers, and cross-version updates.
 3. Choose **Open target policy** to open its reviewed drafts in **Policies**.
    You can also select **Sample Windows policy** and choose **View reviewed
    drafts**. Select the current review and choose **Propose exception**.
+   You can also use **Tab** to focus the reviewed drafts list and the arrow keys
+   to select a review.
    Verify the source, rule, Write mask 18 (disk and file-system Write), and all
    four literal criteria. The sample matches `RemovableMediaDevices`,
    `USBSTOR\DISK&VEN_SYNTH&PROD_PRACTICE&REV_1.00\SYNTHETIC1&0`,
@@ -55,9 +60,10 @@ for the scope of signing, native installers, and cross-version updates.
    same VID/PID and a distinct path and serial ending in `SYNTHETIC2&0` and
    `SYNTHETIC2`. Review the returned observation counts and choose **Create working copy**.
 4. The comparison opens with **Sample Windows policy** selected as the baseline.
-   Check for one added group and one modified rule with the group in
-   `ExcludedIdList`. This exclusion changes the scope of that rule. Endpoint
-   policy may still deny Write. Close the comparison and **Save** to keep the
+   Check for one added group and one modified rule. Under the rule’s **After**
+   details, confirm that **Excluded groups** lists the new group. This is the
+   `ExcludedIdList` in the exported XML. Endpoint policy may still deny Write.
+   Close the comparison and **Save** to keep the
    copy. Reopen the project and select **Sample Windows policy (reviewed
    exception)** → **Compare**, then select the original baseline again.
 5. Choose **Export compared handoff** and pick a local parent folder.
