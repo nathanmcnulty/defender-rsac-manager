@@ -19,23 +19,36 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
             if (other == selected || other.PolicyId != selected.PolicyId || !Same(other.RuleId, selected.RuleId) ||
                 !Same(other.Operation, selected.Operation) || !OfflinePolicies.HasReviewBinding(other) ||
                 other.Provenance is not { MediaEvidence: { } otherMedia } otherProof ||
-                otherProof.PolicySha256 != proof.PolicySha256 ||
-                (otherMedia.ConflictingObservations <= 0 &&
-                 otherMedia.Status != nameof(UsbStorReviewStatus.SerialDisagreement)))
+                otherProof.PolicySha256 != proof.PolicySha256)
                 continue;
 
-            // The query-independent key covers reshaped results. The older digest and
-            // corroborated descriptors also cover existing locally bound reviews.
-            if ((proof.EventSha256 is not null && proof.EventSha256 == otherProof.EventSha256) ||
-                proof.EvidenceSha256 == otherProof.EvidenceSha256 ||
-                Same(selectedMedia.InstancePath, otherMedia.InstancePath) ||
-                otherMedia.ConflictingObservations > 0 && Same(selectedMedia.SerialNumber, otherMedia.SerialNumber) &&
-                Same(selectedMedia.VendorId, otherMedia.VendorId) && Same(selectedMedia.ProductId, otherMedia.ProductId))
-            {
-                throw new InvalidOperationException("A saved review records conflicting device identity for this event or device " +
-                    "on the current rule and operation. Investigate the conflicting evidence before proposing an exception.");
-            }
+            // A single returned result can corroborate a tuple that contradicts a different result for the same event.
+            var sameEvent = proof.EventSha256 is not null && proof.EventSha256 == otherProof.EventSha256;
+            var samePath = Same(selectedMedia.InstancePath, otherMedia.InstancePath);
+            var sameSerialAndModel = Same(selectedMedia.SerialNumber, otherMedia.SerialNumber) &&
+                Same(selectedMedia.VendorId, otherMedia.VendorId) && Same(selectedMedia.ProductId, otherMedia.ProductId);
+            if (sameEvent && !(samePath && sameSerialAndModel) &&
+                CompleteIdentity(selectedMedia) && CompleteIdentity(otherMedia))
+                throw ConflictingReview();
+
+            if (otherMedia.ConflictingObservations <= 0 &&
+                otherMedia.Status != nameof(UsbStorReviewStatus.SerialDisagreement))
+                continue;
+
+            // Also consider conflicts found within a result. The older digest and
+            // corroborated descriptors cover saved reviews without stable event keys.
+            if (sameEvent || proof.EvidenceSha256 == otherProof.EvidenceSha256 || samePath ||
+                otherMedia.ConflictingObservations > 0 && sameSerialAndModel)
+                throw ConflictingReview();
         }
+
+        static InvalidOperationException ConflictingReview() =>
+            new("A saved review records conflicting device identity for this event or device " +
+                "on the current rule and operation. Investigate the conflicting evidence before proposing an exception.");
+
+        static bool CompleteIdentity(DraftMediaEvidence media) =>
+            UsbStorReview.CheckIdentity(new(media.InstancePath, media.SerialNumber, media.VendorId, media.ProductId)) ==
+                UsbStorReviewStatus.Corroborated;
 
         static bool Same(string? left, string? right) =>
             !string.IsNullOrEmpty(left) && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);

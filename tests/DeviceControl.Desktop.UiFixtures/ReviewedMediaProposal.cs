@@ -220,6 +220,47 @@ internal sealed partial class FixtureApp
         await WaitFor(() => Status(window, "saved review records conflicting"));
         Require(session.RequireProject().Policies.SequenceEqual(project.Policies), "A cross-query identity collision wrote a copy.");
 
+        // Two individually corroborated reviews can contradict one another across result sets.
+        session.Update(project);
+        var repeatEvent = events.Rows[0] with { Source = source };
+        var repeatResult = rerun with { Rows = Array.AsReadOnly(new[] { repeatEvent }) };
+        var repeatedReview = DenyDraftPreview.Create(repeatResult, repeatEvent.RowNumber, target.Target,
+            target.Rules.Single(), DeniedOperation.Write);
+        Require(workflows.SaveDraft(repeatedReview.Confirm(true), Platform.Windows), "The repeat review was not recorded.");
+        for (int index = 0; index < 2; index++)
+        {
+            await OpenReview(index);
+            preview = await OpenPreview();
+            Click(preview, "Cancel");
+            await WaitFor(() => !preview.IsVisible);
+        }
+
+        session.Update(project);
+        var differentTupleResult = rerun with { Rows = Array.AsReadOnly(new[] { rerunSelected }) };
+        var differentTupleReview = DenyDraftPreview.Create(differentTupleResult, rerunSelected.RowNumber, target.Target,
+            target.Rules.Single(), DeniedOperation.Write);
+        Require(workflows.SaveDraft(differentTupleReview.Confirm(true), Platform.Windows), "The distinct tuple review was not recorded.");
+        var tupleHistory = session.RequireProject().DenyDrafts;
+        Require(tupleHistory.Length == 2 && tupleHistory.All(item => OfflinePolicies.HasReviewBinding(item) &&
+            item.Provenance is { MediaEvidence: { ConflictingObservations: 0, Status: nameof(UsbStorReviewStatus.Corroborated) } } &&
+            item.Provenance.EventSha256 == draft.Provenance.EventSha256) &&
+            tupleHistory[0].Identifier != tupleHistory[1].Identifier,
+            "The cross-result fixture must contain two bound, individually corroborated tuples for the same event.");
+        session.Save();
+        File.Copy(projectPath, Path.Combine(root, "contradictory-tuples.dcproject"));
+        session.Open(projectPath);
+        window.RefreshContext();
+        Require(session.RequireProject().DenyDrafts.SequenceEqual(tupleHistory), "The two corroborated reviews did not survive reopen.");
+        for (int index = 0; index < 2; index++)
+        {
+            window.Report("Checking saved review history");
+            await OpenReview(index);
+            await WaitFor(() => Status(window, "saved review records conflicting"));
+            Require(session.RequireProject().Policies.SequenceEqual(project.Policies) &&
+                !desktop.Windows.Any(dialog => dialog.Title == "Preview removable-media exception" && dialog.IsVisible),
+                "A corroborated review with a contradictory saved tuple reached the preview or wrote a policy.");
+        }
+
         session.Update(project);
         session.Save();
         await OpenReview();
@@ -303,11 +344,11 @@ internal sealed partial class FixtureApp
             return desktop.Windows.Single(candidate => candidate.Title == title && candidate.IsVisible);
         }
 
-        async Task OpenReview()
+        async Task OpenReview(int index = 0)
         {
             Click(window, "View reviewed drafts");
             var review = await Dialog("Local reviewed drafts");
-            review.GetVisualDescendants().OfType<ListBox>().Single().SelectedIndex = 0;
+            review.GetVisualDescendants().OfType<ListBox>().Single().SelectedIndex = index;
             Click(review, "Propose exception");
         }
 
