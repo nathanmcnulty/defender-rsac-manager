@@ -41,17 +41,24 @@ main, introduced at `219e3926c21a299e4205123b68326342b7376086`.
   [Core fixtures](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/49486346055) ·
   [Portable verification](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/49486345903)
 - **Native Windows parser.** Defender `MpCmdRun.exe -DeviceControl -TestPolicyXml`
-  on platform `4.18.26110.10` accepted all four synthetic XML files from the
-  final PR head. Each file was independently SHA-256 verified on Windows before
-  parsing. All four invocations exited 0, and neither groups file had a
-  dependency loop. The run stopped at parser validation.
+  on platform `4.18.26110.10` accepted all four synthetic XML files exported by
+  the focused UI fixture from a clean, detached rebuild of the exact final PR
+  head. Product smoke and recipient verification also passed on that rebuild.
+  Each file was independently SHA-256 verified on Windows after transfer and
+  before parsing. All four invocations exited 0, and both groups files passed
+  the dependency-loop check. No policy was applied.
 
 | Synthetic XML | SHA-256 |
 | --- | --- |
 | Baseline `Groups.xml` | `6db18c5ee863aad96839defc218441794b5ea99e52483b7f16b93f962b129c8e` |
 | Baseline `PolicyRules.xml` | `56f94268331a86dda56bfc1ccec149336ae4ad294e19b787cbaf27c7a1d0ad5a` |
-| Candidate `Groups.xml` | `942b8006bc53d0944599aef2b696ade0e85d7fc52a6c98f66f648c9bcf69ae76` |
-| Candidate `PolicyRules.xml` | `9eee01427d8b57561acf6a7b08b41df1b6ddcca7038ac8b7ce9a1c7aee85dd32` |
+| Candidate `Groups.xml` | `7f4a2d230315b7fced275e63ddc75a73b105759666b35afda1a005c80a5de07d` |
+| Candidate `PolicyRules.xml` | `e6e9c9180fc72102b0aef6b620e74a3857724d2040c85d1a96d2a532fbbdd4c4` |
+
+The rebuilt handoff's `manifest.json` records
+`appVersion` as `1.0.0+426a994dbe3b22f27950647a489766accb182d1b`.
+The manifest SHA-256 is
+`d90107d13e7acd3c1881eff9e0ce86f417a7b87976d32aad33c740f16fb25936`.
 
 **Native Windows endpoint enforcement remains open.** Use two same-model
 scratch USB drives with matching VID/PID and distinct serials and instance paths.
