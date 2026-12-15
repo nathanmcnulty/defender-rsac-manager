@@ -11,7 +11,7 @@ var edited = HuntingPresets.PolicyImpact with
 var body = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "policy-impact.json"));
 var fixture = new HuntingResponse(HttpStatusCode.OK, body, "synthetic-policy-impact", "fixture-1");
 var fallbackQuery = edited with { Query = edited.Query + "\n// fixture for model-only evidence" };
-var modelOnly = body.Replace("USBSTOR\\\\SYNTHETIC-1", "").Replace("\"SYNTHETIC\"", "\"\"");
+var modelOnly = body.Replace("USBSTOR\\\\DISK&VEN_SYNTHETIC&PROD_PRACTICE&REV_1.00\\\\SYNTHETIC-1&0", "").Replace("\"SYNTHETIC\"", "\"\"");
 var discoveryBody = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "discovery.json"));
 var emptyQuery = HuntingPresets.Discovery with { Query = HuntingPresets.Discovery.Query + "\n| take 0" };
 var transport = new FixtureHuntingTransport([(edited, fixture),

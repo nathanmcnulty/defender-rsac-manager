@@ -80,7 +80,7 @@ internal sealed class PoliciesView : UserControl
         ToolTip.SetTip(addInventoryGroup, "Add a removable-media group using an inventory device’s USB IDs and serial number.");
         export = Ui.Button("Export files", () => owner.Run(Export));
         handoff = Ui.Button("Export handoff", () => owner.Run(() => ExportHandoff()));
-        compare = Ui.Button("Compare", () => owner.Run(Compare));
+        compare = Ui.Button("Compare", () => owner.Run(() => Compare()));
         drafts = Ui.Button("View reviewed drafts", () => owner.Run(ViewDrafts));
         remove = Ui.Button("Remove invalid policy", () => owner.Run(RemoveInvalid));
         jumpToIssue = Ui.Button("Inspect affected item", JumpToIssue);
@@ -640,14 +640,14 @@ internal sealed class PoliciesView : UserControl
             .ToArray();
     }
 
-    private async Task Compare()
+    private async Task Compare(OfflinePolicies.PolicyChoice? baseline = null)
     {
         if (Choice is not { } candidate || editor is not { Report.CanExport: true } candidateEditor)
             return;
 
         var project = session.RequireProject();
         var openInstance = session.OpenInstance;
-        var choice = await PolicyComparisonWindow.Show(owner, candidate, candidateEditor, ComparisonBaselines());
+        var choice = await PolicyComparisonWindow.Show(owner, candidate, candidateEditor, ComparisonBaselines(), baseline);
         if (choice is null)
             return;
         if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Policy != candidate.Policy)
@@ -759,6 +759,8 @@ internal sealed class PoliciesView : UserControl
     {
         if (Choice is not { } choice)
             return;
+        var project = session.RequireProject();
+        var openInstance = session.OpenInstance;
         var current = OfflinePolicies.PolicyDigest(choice.Policy);
         string ReviewStatus(ProjectDenyDraft draft) => draft.Provenance switch
         {
@@ -767,7 +769,7 @@ internal sealed class PoliciesView : UserControl
             _ => "Stale review — policy changed"
         };
 
-        var reviews = session.RequireProject().DenyDrafts.Where(draft => draft.PolicyId == choice.Policy.Id).ToArray();
+        var reviews = project.DenyDrafts.Where(draft => draft.PolicyId == choice.Policy.Id).ToArray();
         var list = new ListBox
         {
             ItemsSource = reviews.Select(draft =>
@@ -804,9 +806,33 @@ internal sealed class PoliciesView : UserControl
         layout.Place(list, 1);
         var close = Ui.Button("Close", () => dialog.Close());
         close.IsCancel = true;
-        layout.Place(close, 2);
+        var propose = Ui.Button("Propose exception", () => dialog.Close(reviews[list.SelectedIndex]));
+        propose.IsEnabled = false;
+        list.SelectionChanged += (_, _) => propose.IsEnabled = list.SelectedIndex >= 0;
+        layout.Place(Ui.Actions(close, propose), 2);
         dialog.Opened += (_, _) => close.Focus();
-        await dialog.ShowDialog(owner);
+        var draft = await dialog.ShowDialog<ProjectDenyDraft?>(owner);
+        if (draft is null || !Current(draft))
+            return;
+        var proposal = ReviewedMediaProposal.Create(choice.Policy, draft);
+        if (!await Ui.Confirm(owner, "Preview removable-media exception", proposal.Preview, "Create working copy") ||
+            !Current(draft))
+            return;
+
+        session.Update(project with { Policies = project.Policies.Add(proposal.Copy) });
+        owner.RefreshContext();
+        Refresh(proposal.Copy.Id);
+        owner.Report("Exception working copy selected. Save the project to keep it.");
+        await Compare(choice);
+
+        bool Current(ProjectDenyDraft selected)
+        {
+            if (session.OpenInstance == openInstance && ReferenceEquals(session.Current, project) &&
+                Choice == choice && project.Policies.Contains(choice.Policy) && project.DenyDrafts.Contains(selected))
+                return true;
+            owner.Report("The project, source policy, or reviewed draft changed. Reopen the current reviewed draft.");
+            return false;
+        }
     }
 
     private sealed record ItemChoice(PolicyItem Item)

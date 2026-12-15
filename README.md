@@ -24,11 +24,11 @@ Download [SHA256SUMS][checksums] from the same [release][release], then follow t
 ## Try it offline
 
 Choose **Try the offline sample** to practice importing inventory, editing a
-policy, and reviewing a Hunting result with synthetic data. The preview covers
+policy, and proposing a reviewed removable-media exception with synthetic data. The preview covers
 local policy workflows and file export. Live Graph, Intune deployment, and
 endpoint enforcement have separate [qualification requirements](docs/release-gates.md).
 
-[Five-minute walkthrough](docs/admin-guide.md#try-the-offline-workflow) ·
+[Offline walkthrough](docs/admin-guide.md#try-the-offline-workflow) ·
 [Roadmap](docs/roadmap.md) ·
 [Report an issue](https://github.com/nathanmcnulty/defender-rsac-manager/issues/new/choose)
 
