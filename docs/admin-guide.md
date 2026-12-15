@@ -84,8 +84,10 @@ Use a disposable, isolated Windows Defender Device Control lab with removable
 media enabled, an Allow default, and two USB drives containing only scratch data.
 Use Device Manager to record the full device instance path of the matching drive
 and confirm the control drive has a different path. The bundled path is synthetic.
-For a physical lab, substitute the measured matching drive path in a lab-only
-copy of the synthetic event or use a reviewed lab event with that exact path.
+For a physical lab, substitute the measured matching drive path for the two
+`mediaInstanceId` values in [the offline fixture](../core/dotnet/DeviceControl.Hunting/tests/Fixtures/policy-impact.json)
+in a lab-only build. Then follow the offline walkthrough with that build. A fresh
+review of a real lab deny event with that exact path works as well.
 Leave the separate control drive outside the exclusion. Keep a snapshot for
 restoring policy and device state.
 
