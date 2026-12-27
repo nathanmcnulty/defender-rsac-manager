@@ -99,11 +99,13 @@ internal static class Ui
         EditFields(owner, title, fields.Select(field => new EditField(field.Label, field.Value)).ToArray());
 
     internal static Task<string[]?> EditFields(Window owner, string title, IReadOnlyList<EditField> fields,
-        string action = "Apply")
+        string action = "Apply", string? description = null)
     {
         var panel = Stack();
         panel.Margin = new Thickness(24);
         var body = Stack();
+        if (description is not null)
+            body.Children.Add(Text(description));
         panel.Children.Add(fields.Any(field => field.Assist is not null)
             ? new ScrollViewer
             {

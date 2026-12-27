@@ -365,6 +365,7 @@ internal sealed partial class FixtureApp : Application
                 report.Contains("Included group references changed (1 before, 1 after).", StringComparison.Ordinal) &&
                 !report.Contains("Excluded group references changed", StringComparison.Ordinal) &&
                 report.Contains("MpCmdRun.exe", StringComparison.Ordinal) &&
+                report.Contains("Groups.xml uses the legacy Groups root", StringComparison.Ordinal) &&
                 !report.Contains(baseline.Name, StringComparison.Ordinal) &&
                 !report.Contains("Synthetic Windows rule", StringComparison.Ordinal) &&
                 !report.Contains(FirstWindowsId, StringComparison.Ordinal) &&

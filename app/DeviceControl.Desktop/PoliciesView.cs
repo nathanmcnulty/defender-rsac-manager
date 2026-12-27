@@ -42,6 +42,7 @@ internal sealed class PoliciesView : UserControl
     private readonly Button starter;
     private readonly Button edit;
     private readonly Button workingCopy;
+    private readonly Button policyGroupsCopy;
     private readonly Button addInventoryGroup;
     private readonly Button export;
     private readonly Button handoff;
@@ -78,7 +79,10 @@ internal sealed class PoliciesView : UserControl
         starter = Ui.Button("Create Windows starter", () => owner.Run(CreateStarter));
         intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
-        workingCopy = Ui.Button("Create working copy", () => owner.Run(CreateWorkingCopy));
+        workingCopy = Ui.Button("Create working copy", () => owner.Run(() => CreateWorkingCopy()));
+        policyGroupsCopy = Ui.Button("Create PolicyGroups copy", () => owner.Run(() => CreateWorkingCopy(usePolicyGroups: true)));
+        policyGroupsCopy.Classes.Add("workspace-quiet");
+        policyGroupsCopy.IsVisible = false;
         ToolTip.SetTip(workingCopy, "Create an independent local policy to edit and compare with the original.");
         addInventoryGroup = Ui.Button("Create group from inventory", () => owner.Run(AddInventoryGroup));
         ToolTip.SetTip(addInventoryGroup, "Add a removable-media group using an inventory device’s USB IDs and serial number.");
@@ -140,7 +144,7 @@ internal sealed class PoliciesView : UserControl
         ScrollViewer.SetVerticalScrollBarVisibility(diagnostics, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(policyId, "Local policy ID");
         AutomationProperties.SetName(payload, "Policy item ID and contents");
-        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus, jumpToIssue), diagnostics), 3);
+        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus, jumpToIssue, policyGroupsCopy), diagnostics), 3);
         layout.Place(search, 4);
         var details = new Grid { ColumnDefinitions = new("2*,1,3*"), ColumnSpacing = 14 };
         details.Place(items, 0);
@@ -231,7 +235,8 @@ internal sealed class PoliciesView : UserControl
                 var report = editor.Report;
                 if (report.Diagnostics.Count == 0)
                     diagnosticStatus.Text = $"{report.Groups} {(report.Groups == 1 ? "group" : "groups")} · " +
-                        $"{report.Rules} {(report.Rules == 1 ? "rule" : "rules")} · Offline checks passed · Native validation pending";
+                        $"{report.Rules} {(report.Rules == 1 ? "rule" : "rules")} · Offline checks passed · Native validation pending" +
+                        (editor.UsesLegacyWindowsGroupsRoot ? " · Legacy Groups root" : "");
                 else
                 {
                     diagnosticStatus.Text = $"Export blocked · {report.Diagnostics.Count} offline checks need attention";
@@ -275,6 +280,7 @@ internal sealed class PoliciesView : UserControl
             editor?.Report.CanExport == true && session.Current is { Inventory.IsEmpty: false };
         handoff.IsEnabled = export.IsEnabled = editor?.Report.CanExport == true;
         workingCopy.IsEnabled = export.IsEnabled;
+        policyGroupsCopy.IsVisible = export.IsEnabled && editor?.UsesLegacyWindowsGroupsRoot == true;
         compare.IsEnabled = export.IsEnabled && ComparisonBaselines().Length > 0;
         ToolTip.SetTip(compare, compare.IsEnabled
             ? "Compare this policy with another policy in the project."
@@ -517,16 +523,21 @@ internal sealed class PoliciesView : UserControl
         owner.Report("Local label updated. Save the project to keep it. Exported policy contents are unchanged.");
     }
 
-    private async Task CreateWorkingCopy()
+    private async Task CreateWorkingCopy(bool usePolicyGroups = false)
     {
-        if (Choice is not { } choice || editor?.Report.CanExport != true)
+        if (Choice is not { } choice || editor is not { Report.CanExport: true } currentEditor ||
+            (usePolicyGroups && !currentEditor.UsesLegacyWindowsGroupsRoot))
             return;
         var project = session.RequireProject();
         var openInstance = session.OpenInstance;
         var policy = choice.Policy;
-        var values = await Ui.EditFields(owner, "Create policy working copy",
-            [new("Label for the local copy", $"{policy.Name.Trim()} (working copy)", RequiredMessage: "Enter a policy label.")],
-            action: "Create copy");
+        var copyLabel = usePolicyGroups ? "PolicyGroups copy" : "working copy";
+        var values = await Ui.EditFields(owner, usePolicyGroups ? "Create PolicyGroups copy" : "Create policy working copy",
+            [new("Label for the local copy", $"{policy.Name.Trim()} ({copyLabel})", RequiredMessage: "Enter a policy label.")],
+            action: "Create copy",
+            description: usePolicyGroups
+                ? "Use the PolicyGroups root documented for Group Policy. The copy keeps the group definitions and rules. Validate the exported files on your target Defender build."
+                : null);
         if (values is null)
             return;
         if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Choice != choice)
@@ -535,7 +546,11 @@ internal sealed class PoliciesView : UserControl
             return;
         }
 
-        var copy = policy with { Id = Guid.NewGuid(), Name = values[0] };
+        var copy = policy with
+        {
+            Id = Guid.NewGuid(), Name = values[0],
+            Primary = usePolicyGroups ? currentEditor.ExportNormalizedWindowsGroupsXml() : policy.Primary
+        };
         session.Update(project with { Policies = project.Policies.Add(copy) });
         owner.RefreshContext();
         Refresh(copy.Id);

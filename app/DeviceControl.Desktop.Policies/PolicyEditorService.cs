@@ -79,6 +79,16 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         Refresh(format);
     }
 
+    public bool UsesLegacyWindowsGroupsRoot => windows?.UsesLegacyGroupsRoot == true;
+
+    public string ExportNormalizedWindowsGroupsXml()
+    {
+        if (windows is not { UsesLegacyGroupsRoot: true } legacy || !Report.CanExport)
+            throw new InvalidOperationException("Select a valid Windows XML policy with a legacy Groups root.");
+
+        return legacy.Edit((groups, _) => groups.Root!.Name = "PolicyGroups").Export().GroupsXml;
+    }
+
     public IReadOnlyList<PolicyItem> Search(string? query)
     {
         var term = query?.Trim() ?? "";
