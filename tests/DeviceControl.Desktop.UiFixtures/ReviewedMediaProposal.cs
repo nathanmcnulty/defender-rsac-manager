@@ -282,6 +282,12 @@ internal sealed partial class FixtureApp
         var report = comparison.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Policy comparison").Text!;
         Require(report.Contains("Added · Group") && report.Contains("Modified · Rule") &&
             report.Contains(draft.Identifier), "Comparison did not show the literal group and modified rule.");
+        var changeSummary = comparison.GetVisualDescendants().OfType<TextBlock>()
+            .Single(label => label.Text == "Exported files differ · 1 added · 1 modified");
+        var exclusionLine = report.IndexOf("Excluded groups: (none) → ", StringComparison.Ordinal);
+        Require(!changeSummary.GetVisualAncestors().OfType<ScrollViewer>().Any() &&
+            exclusionLine >= 0 && exclusionLine < report.IndexOf("Full item details", StringComparison.Ordinal),
+            "The comparison hid the new exclusion below the full item details.");
         var current = session.RequireProject();
         var candidate = current.Policies.Single(policy => !project.Policies.Contains(policy));
         Require(candidate.Id != original.Id && current.Policies.Contains(original) &&
