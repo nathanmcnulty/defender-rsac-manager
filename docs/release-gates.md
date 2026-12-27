@@ -54,9 +54,11 @@ recipient verifier accepted both compared handoffs with their manifest digests
 pinned. The original XML was preserved. Cancelling Save a copy retained the
 pending edit, and retry saved it only to the copy.
 
-The Windows and macOS picker walkthroughs remain open. Lab validation of the
-earlier exact Windows exports and observed endpoint enforcement also remain
-open.
+The Windows and macOS picker walkthroughs remain open. The
+[hosted parser fixtures](../tools/windows-xml-qualification/packaged-b71eb2d)
+retain the two exact synthetic Linux exports for Windows XML parsing checks.
+Validation of exports produced by the signed Windows archive, earlier exact
+lab exports, and observed endpoint enforcement remain open.
 
 ## Guided Windows starter candidate
 
