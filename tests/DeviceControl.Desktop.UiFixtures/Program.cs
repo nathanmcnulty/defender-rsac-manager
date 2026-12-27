@@ -98,6 +98,8 @@ internal sealed partial class FixtureApp : Application
                         await ExercisePolicyWorkingCopy(desktop, window, pickers, root);
                         break;
                     case "--windows-starter":
+                        window.Width = 840;
+                        window.Height = 600;
                         await ExerciseWindowsStarter(desktop, window, pickers, root);
                         break;
                     case "--reviewed-media-proposal":

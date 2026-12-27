@@ -108,6 +108,9 @@ internal sealed partial class FixtureApp
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, PolicyHandoff.ManifestName)))!;
         Require((string?)manifest["baselineRevision"] == OfflinePolicies.PolicyDigest(baseline),
             "The handoff lost its starter baseline.");
+        Require(XNode.DeepEquals(XElement.Load(Path.Combine(folder, "Groups.xml")), XElement.Parse(narrowed.Primary)) &&
+            XNode.DeepEquals(XElement.Load(Path.Combine(folder, "PolicyRules.xml")), XElement.Parse(narrowed.Secondary!)),
+            "The exported XML did not match the reopened, narrowed policy.");
         Console.WriteLine($"DESKTOP_UI_OK Windows starter scope, cancellation, save and compared handoff. {folder}");
 
         async Task<Window> OpenDialog(string action, string title)
