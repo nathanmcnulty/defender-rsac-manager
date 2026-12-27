@@ -12,8 +12,8 @@ separate lab qualifications.
 | Gate | Evidence required | Status |
 | --- | --- | --- |
 | Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Avalonia selected. Comparable macOS total memory remains open. [Decision and evidence](desktop-framework.md) |
-| Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | See the [selected candidate](#guided-windows-starter-candidate) for exact archive digests and lifecycle results. |
-| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for the [selected candidate](#guided-windows-starter-candidate). Windows and macOS are pending for those archives. [Earlier picker evidence](#offline-policy-handoff-candidate) |
+| Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | See the [offline review candidate](#offline-review-candidate) for the latest archive digests and lifecycle results. |
+| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for the [earlier guided starter candidate](#guided-windows-starter-candidate). See the [offline review candidate](#offline-review-candidate) for the newer archives. [Earlier picker evidence](#offline-policy-handoff-candidate) |
 | Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Defender accepted the exact [reviewed exception pilot](#reviewed-exception-pilot) XML. Parsing the [guided starter](#guided-windows-starter-candidate) XML and observing endpoint enforcement remain open. |
 | macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | Open |
 | Graph authentication | Test browser authorization code with PKCE and loopback on all three OSes using the authorized tenant and the default Graph PowerShell client, Microsoft Graph Command Line Tools (14d82eec-204b-4c2f-b7e8-296a70dab67e). Check delegated scopes, MFA and Conditional Access. Record successful `form_post` evidence separately from whether Microsoft’s February 23, 2027 service enforcement was in effect. The announced browser response requirement applies to the default client; customer-owned registrations are excluded. If the direct gate fails, verify the process-scoped PowerShell 7 helper with Microsoft.Graph.Authentication 2.37 or later. | Open |
@@ -22,6 +22,32 @@ separate lab qualifications.
 | macOS Intune | Import a custom macOS configuration. Preview then create and update a disposable, unassigned configuration and verify read-back, including unrelated settings and scope tags. | Open |
 | Intune failure recovery | Verify shared-use warnings, stale-edit rejection, snapshots, stopping on partial failure, and reconciliation after uncertain create. Interrupt one multi-write run, reconcile which writes landed, exercise the documented recovery, and check resulting resources and references by read-back. Keep live write targets disposable. Read back assignments and require an empty collection before each live update and after each live creation, update, or recovery. Run Windows and macOS assigned-profile fixture updates with nonempty known assignments and assert identical before and after assignments. | Open |
 | Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | Preview 2 published. Native picker and lab qualifications for stable release remain separate. [Preview 2 evidence](#published-preview-2) |
+
+## Offline review candidate
+
+The newer staged product source is
+`b71eb2d644dd411e0a529da3407384c820147f29`. It includes the latest
+offline comparison, handoff report and explicit legacy Groups working
+copy. The earlier guided Windows starter candidate remains recorded below.
+Preview 2 is still the published download.
+
+[Core fixtures](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52079646978)
+and [hosted portable verification](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52079748133)
+passed on all three platforms. The [Windows signing run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52079964169)
+built the pinned product from workflow commit
+`c6a547b51c38745c44a7e33298e7fa00db0450c3`, verified 12 timestamped
+Authenticode signatures and exercised the repacked signed archive.
+
+| Archive | SHA-256 | Native cross-version replacement |
+| --- | --- | --- |
+| Linux x64 | `2411c7685a8354910a286ad22a45a904ea3a3e7b19a2aa5b645990bdb7a84190` | Passed from pinned .NET 8 and the earlier guided starter candidate |
+| Windows x64, signed | `826753f8d5a72b71f38aa240b23477dc5180c1712f7ef0ecedc0ece66dab3cda` | Pinned .NET 8 archive verification passed, with native replacement pending |
+| macOS arm64, unsigned and unnotarized | `359bf445d8426642b12b84c23e153fa84b2b313478a6b0edafbe2a5b8ae0ef0c` | Passed from Preview 3. Pinned .NET 8 archive verification passed, with that native replacement pending |
+
+The Linux and macOS native replacement runs preserved the project and lock
+bytes through reopen and removal. Selected-archive native picker results
+are still pending. Lab validation of the earlier exact
+Windows exports and observed endpoint enforcement remain open.
 
 ## Guided Windows starter candidate
 
