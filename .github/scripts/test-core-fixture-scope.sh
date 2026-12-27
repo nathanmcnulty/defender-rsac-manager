@@ -49,6 +49,8 @@ for directory in '' core/ core/dotnet/ tests/; do
     assert_scope "$directory$config" "$core_shared"
   done
 done
+mkdir -p tools/mac-plist-qualification
+assert_scope tools/mac-plist-qualification/verify-exports.py 'suites=Formats'
 assert_scope tests/DeviceControl.Graph/fixture 'suites=Graph'
 assert_scope core/dotnet/DeviceControl.Hunting/source 'suites=Hunting'
 assert_scope core/dotnet/DeviceControl.Intune.Bridge/fixture 'suites=Intune Intune.Adapters Intune.Bridge'

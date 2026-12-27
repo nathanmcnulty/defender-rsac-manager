@@ -25,7 +25,10 @@ def defender_payload(profile):
 
 
 def verify_pair(directory, name):
-    profile = plistlib.loads((directory / f"{name}.mobileconfig").read_bytes(), fmt=plistlib.FMT_XML)
+    data = (directory / f"{name}.mobileconfig").read_bytes()
+    if not data.startswith(b"<?xml "):
+        raise ValueError(f"{name}: expected an XML declaration at byte zero")
+    profile = plistlib.loads(data)
     payload = defender_payload(profile)
     policy = payload["deviceControl"].pop("policy")
     if not isinstance(policy, str) or policy.encode("utf-8") != (directory / f"{name}.json").read_bytes():

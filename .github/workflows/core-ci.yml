@@ -99,3 +99,11 @@ jobs:
               dotnet run --project "$project" --configuration Release --no-build
             fi
           done
+      - name: Check synthetic plist interoperability
+        if: runner.os == 'macOS' && contains(needs.scope.outputs.suites, 'Formats')
+        shell: bash
+        env:
+          HOSTED_RUNNER: ${{ runner.environment }}
+        run: |
+          python3 tools/mac-plist-qualification/test-verify-exports.py
+          bash tools/mac-plist-qualification/test-hosted-plist.sh
