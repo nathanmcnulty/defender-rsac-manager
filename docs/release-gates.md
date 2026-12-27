@@ -23,6 +23,49 @@ separate lab qualifications.
 | Intune failure recovery | Verify shared-use warnings, stale-edit rejection, snapshots, stopping on partial failure, and reconciliation after uncertain create. Interrupt one multi-write run, reconcile which writes landed, exercise the documented recovery, and check resulting resources and references by read-back. Keep live write targets disposable. Read back assignments and require an empty collection before each live update and after each live creation, update, or recovery. Run Windows and macOS assigned-profile fixture updates with nonempty known assignments and assert identical before and after assignments. | Open |
 | Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | Preview 2 published. Native picker and lab qualifications for stable release remain separate. [Preview 2 evidence](#published-preview-2) |
 
+## Guided Windows starter candidate
+
+The locally staged candidate uses product source
+`99df86bbc8ef76b9e882af743a62fc9fe7d9bd72`. The Windows signer ran from workflow
+commit `a74a96fec5b2b965c73e83e2ce127f3481a69b0d` and built that pinned product
+source. Preview 3 remains a separate draft from `4e5a91f8`.
+
+[Full core fixtures](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52069584100) passed
+on Windows, macOS, and Linux. [Portable verification](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52069581294)
+passed hosted smoke and same-archive lifecycle on all three platforms.
+[Windows signing](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52070056097)
+then verified timestamped Authenticode on 12 allowlisted binaries and
+exercised the repacked signed Windows archive.
+
+| Selected archive | SHA-256 | Native cross-version replacement |
+| --- | --- | --- |
+| Linux x64 | `93a045f29b1a964b1d48288e3b769d0f28a10fb742f4d8c7400d09a98f8e1205` | Passed from pinned .NET 8 and Preview 3 |
+| Windows x64, signed | `f6256e127cae1615a0d0c46e5e8b3b4e319542f1124bf03227a86555a39c3740` | Passed from pinned .NET 8 using a bounded normal-startup retry |
+| macOS arm64, unsigned and unnotarized | `a422262bd08bb92f6f8392391582d7bce4c3695187189ebafaf71aef87adc30d` | Passed from the exact Preview 3 ZIP |
+
+Each selected archive matched its build receipt and full installed
+inventory. In each native replacement, both versions completed the same six
+smoke markers and preserved the project and lock bytes through removal.
+The stock Windows verifier timed out on baseline startup, as did the first
+normal warmup. The normal-startup retry passed from the same install path.
+The Mac's Preview 3 inventory was computed from the ZIP pinned by the draft
+asset digest. The pinned .NET 8 Mac upgrade is open because the Actions
+artifact expired and the retained baseline is on another host.
+[.NET 8 baseline pins](../packaging/upgrade-pins.json)
+
+**Release gates still open for this candidate**
+
+- Record native picker workflows on the selected downloads. Hosted and
+  cross-version smoke checks do not exercise the real file pickers. Preview 3
+  picker evidence remains scoped to that draft’s archives.
+- Record the selected Mac archive’s distribution trust status. Developer ID
+  signing and notarization have yet to be qualified.
+- Run the [Windows native parser](#native-validation) on both starter XML files
+  using an authorized elevated lab token. The lab generated and hashed the
+  starter pair from the shared generator, but the available token lacked
+  elevation. Parser results for the reviewed exception pilot below cover a
+  different XML files. Endpoint enforcement requires its own lab evidence.
+
 ## Reviewed exception pilot
 
 This entry covers the reviewed removable-media exception workflow on current
