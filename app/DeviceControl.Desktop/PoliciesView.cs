@@ -862,7 +862,8 @@ internal sealed class PoliciesView : UserControl
             return;
         ReviewedMediaProposal.RequireUncontestedReview(project, draft);
         var proposal = ReviewedMediaProposal.Create(choice.Policy, draft);
-        if (!await Ui.Confirm(owner, "Preview removable-media exception", proposal.Preview, "Create working copy") ||
+        if (!await Ui.Confirm(owner, "Preview removable-media exception", proposal.Preview,
+            "Create working copy", summary: proposal.Summary) ||
             !Current(draft, checkHistory: true))
             return;
 

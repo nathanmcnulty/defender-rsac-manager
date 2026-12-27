@@ -6,7 +6,7 @@ using DeviceControl.Projects;
 
 namespace DeviceControl.Desktop;
 
-internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
+internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview, string Summary)
 {
     internal static void RequireUncontestedReview(Project project, ProjectDenyDraft selected)
     {
@@ -177,12 +177,12 @@ internal sealed record ReviewedMediaProposal(ProjectPolicy Copy, string Preview)
             (normalizeGroupsRoot ? "The working copy uses the Defender GPO PolicyGroups root in place of Groups. Existing group elements are preserved.\n\n" : "") +
             "Add one Device group using MatchAll and reference it in this rule’s ExcludedIdList. All four criteria must match.\n" +
             $"PrimaryId · {WindowsInventoryMatch.PrimaryId}\nInstancePathId · {path}\n" +
-            $"VID_PID · {vendorProduct.VendorProduct}\nSerialNumberId · {vendorProduct.SerialNumber}\n\n" +
-            $"In the reviewed result, {evidence.RepeatedObservations} repeat observations on the same endpoint, " +
+            $"VID_PID · {vendorProduct.VendorProduct}\nSerialNumberId · {vendorProduct.SerialNumber}",
+            "This creates a separate working copy with one changed rule.\n" +
+            $"Reviewed result: {evidence.RepeatedObservations} repeat observations on the same endpoint, " +
             $"{evidence.SameModelObservations} distinct-identity same-model observations, " +
-            $"{evidence.ConflictingObservations} conflicting observations, and {evidence.IncompleteObservations} incomplete observations. " +
-            "Cloned or reused hardware IDs can still match.\n\n" +
-            "This changes one rule in a separate local working copy. Other rules or default enforcement may still deny the operation.");
+            $"{evidence.ConflictingObservations} conflicts, {evidence.IncompleteObservations} incomplete.\n" +
+            "Cloned or reused hardware IDs can still match. Other rules or default enforcement may still deny the operation.");
     }
 
     private static bool SupportedDocument(XDocument document, XName childName) =>
