@@ -125,7 +125,7 @@ internal sealed class OfflinePolicies(ProjectSession session)
     internal static string PolicyDigest(ProjectPolicy policy) =>
         Digest(policy.Platform.ToString(), policy.Format, policy.Primary, policy.Secondary);
 
-    private static string EvidenceDigest(HuntingRow row)
+    internal static string EvidenceDigest(HuntingRow row)
     {
         var query = row.Source.Query;
         var timestamp = row.Value("Timestamp");
