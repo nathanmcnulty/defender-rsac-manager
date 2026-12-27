@@ -96,7 +96,7 @@ public static class PickerWindows
         }
     }
 
-    function Find-Control($Root, $Type, [string[]]$Names, [string]$Id) {
+    function Get-VisibleControls($Root, $Type) {
         $condition = [Windows.Automation.AndCondition]::new(
             [Windows.Automation.PropertyCondition]::new(
                 [Windows.Automation.AutomationElement]::ControlTypeProperty, $Type),
@@ -106,11 +106,82 @@ public static class PickerWindows
         $controls = $Root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
         foreach ($control in $controls) {
             $state = $control.Current
-            if ($state.ProcessId -eq $AppId -and $state.IsEnabled -and -not $state.IsOffscreen -and
-                (!$Names -or $state.Name -cin $Names) -and (!$Id -or $state.AutomationId -ceq $Id)) {
+            if ($state.ProcessId -eq $AppId -and $state.IsEnabled -and -not $state.IsOffscreen) {
+                $control
+            }
+        }
+    }
+
+    function Find-Control($Root, $Type, [string[]]$Names, [string]$Id) {
+        foreach ($control in (Get-VisibleControls $Root $Type)) {
+            $state = $control.Current
+            if ((!$Names -or $state.Name -cin $Names) -and (!$Id -or $state.AutomationId -ceq $Id)) {
                 return $control
             }
         }
+    }
+
+    function Select-FilenameEdit($Candidates) {
+        $matchesById = @{}
+        foreach ($candidate in $Candidates) {
+            if ($candidate.Writable -and ($candidate.StandardId -or $candidate.StandardHost -or $candidate.FilenameLabel)) {
+                $matchesById[$candidate.RuntimeId] = $candidate
+            }
+        }
+        if ($matchesById.Count -eq 1) { return $matchesById.Values | Select-Object -First 1 }
+    }
+
+    function Get-FilenameEdit($Dialog, [IntPtr]$DialogHandle) {
+        if (-not [PickerWindows]::IsOwnedBy($DialogHandle, $mainHandle, $AppId)) { throw 'Ownership changed' }
+        $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+        $dialogId = $Dialog.GetRuntimeId() -join ','
+        $candidates = @(
+            foreach ($edit in (Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Edit))) {
+                $state = $edit.Current
+                $standardHost = $false
+                $insideDialog = $false
+                $parent = $walker.GetParent($edit)
+                for ($depth = 0; $parent -and $depth -lt 32; $depth++) {
+                    $parentState = $parent.Current
+                    if ($parentState.ProcessId -ne $AppId) { break }
+                    if (($parent.GetRuntimeId() -join ',') -ceq $dialogId) {
+                        $insideDialog = $true
+                        break
+                    }
+                    if ($parentState.AutomationId -cin @('FileNameControlHost', '1148')) {
+                        $standardHost = $true
+                    }
+                    $parent = $walker.GetParent($parent)
+                }
+                if (-not $insideDialog) { continue }
+                $runtimeId = $edit.GetRuntimeId() -join ','
+                if (-not $runtimeId) { continue }
+                $label = $state.LabeledBy
+                $filenameLabel = $state.Name -ceq 'File name:'
+                if ($label -and $label.Current.ProcessId -eq $AppId) {
+                    $filenameLabel = $filenameLabel -or $label.Current.Name -ceq 'File name:'
+                }
+                $value = $null
+                $writable = $edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value) -and
+                    -not $value.Current.IsReadOnly
+                [pscustomobject]@{
+                    RuntimeId = $runtimeId
+                    StandardId = $state.AutomationId -ceq '1001'
+                    StandardHost = $standardHost
+                    FilenameLabel = $filenameLabel
+                    Writable = $writable
+                    Element = $edit
+                }
+            }
+        )
+        $script:filenameCounts = 'edits={0} id1001={1} host={2} label={3} writable={4}' -f
+            $candidates.Count,
+            @($candidates | Where-Object StandardId).Count,
+            @($candidates | Where-Object StandardHost).Count,
+            @($candidates | Where-Object FilenameLabel).Count,
+            @($candidates | Where-Object Writable).Count
+        $match = Select-FilenameEdit $candidates
+        if ($match) { return $match.Element }
     }
 
     function Get-Pattern($Control, $Pattern) {
@@ -155,9 +226,14 @@ public static class PickerWindows
         Write-Output "$script:stage`: passed"
 
         $script:stage = "native $Verb filename edit discovery"
-        $filename = Wait-For {
-            $combo = Find-Control $dialog ([Windows.Automation.ControlType]::ComboBox) -Id '1148'
-            if ($combo) { Find-Control $combo ([Windows.Automation.ControlType]::Edit) }
+        $script:filenameCounts = $null
+        try {
+            $filename = Wait-For { Get-FilenameEdit $dialog $dialogHandle }
+        } catch {
+            if ($script:filenameCounts) {
+                Write-Output "$script:stage structural counts: $script:filenameCounts"
+            }
+            throw
         }
         Write-Output "$script:stage`: passed"
 
