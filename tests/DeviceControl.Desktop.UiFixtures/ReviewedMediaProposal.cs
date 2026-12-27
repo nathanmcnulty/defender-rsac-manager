@@ -339,6 +339,12 @@ internal sealed partial class FixtureApp
         await WaitFor(() => Status(window, "Verified policy handoff saved"));
         var folder = Directory.GetDirectories(parent).Single();
         Require(File.Exists(Path.Combine(folder, PolicyHandoff.ManifestName)), "Explicit handoff did not publish a completion manifest.");
+        var handoffReport = File.ReadAllText(Path.Combine(folder, PolicyHandoff.ReportName));
+        Require(handoffReport.Contains("Excluded group references changed (0 before, 1 after).", StringComparison.Ordinal) &&
+            !handoffReport.Contains("Included group references changed", StringComparison.Ordinal) &&
+            !handoffReport.Contains(draft.Identifier, StringComparison.Ordinal) &&
+            !handoffReport.Contains("SYNTHETIC1", StringComparison.Ordinal),
+            "The recipient report did not explain the new exclusion without revealing the device identity.");
         window.Session.Save();
         window.Session.Open(projectPath);
         window.RefreshContext();
