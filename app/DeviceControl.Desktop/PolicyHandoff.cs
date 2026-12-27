@@ -21,7 +21,7 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
 
         var payloads = editor.Export(format);
         var revision = OfflinePolicies.PolicyDigest(policy);
-        var files = payloads.Append(new PolicyFile(ReportName, Review(editor.Report, revision, comparison, baselineDigest))).ToArray();
+        var files = payloads.Append(new PolicyFile(ReportName, Review(editor.Report, revision, comparison, baselineDigest, editor.UsesLegacyWindowsGroupsRoot))).ToArray();
         var manifest = new Manifest(1, CurrentVersion(), editor.Platform.ToString(), format.ToString(), revision,
             baselineDigest, files.Select(file => new ManifestFile(file.Name, Hash(Encoding.UTF8.GetBytes(file.Text)))).ToArray());
         var manifestText = JsonSerializer.Serialize(manifest, ManifestOptions) + Environment.NewLine;
@@ -96,7 +96,8 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
 
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private static string Review(PolicyReport report, string revision, PolicyComparison? comparison, string? baselineDigest)
+    private static string Review(PolicyReport report, string revision, PolicyComparison? comparison, string? baselineDigest,
+        bool usesLegacyGroupsRoot)
     {
         var lines = new List<string>
         {
@@ -105,12 +106,13 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
             $"- Platform and format: {report.Platform} · {report.Format}",
             $"- Policy revision: `{revision}`",
             $"- Configured policy: {report.Groups} group(s) and {report.Rules} rule(s)",
-            "- Offline checks passed. Native parsing and endpoint behavior still require validation.",
-            "",
-            "## Comparison",
-            ""
+            "- Offline checks passed. Native parsing and endpoint behavior still require validation."
         };
 
+        if (usesLegacyGroupsRoot)
+            lines.Add("- Groups.xml uses the legacy Groups root. Microsoft documents PolicyGroups for Group Policy. Check parser compatibility on your target Defender build.");
+
+        lines.AddRange(["", "## Comparison", ""]);
         if (baselineDigest is not null)
         {
             lines.Add($"Baseline revision: `{baselineDigest}`.");

@@ -267,6 +267,10 @@ Available in current source after Preview 2.
    contents as the original. Reviewed Hunting drafts stay with the original.
    Select **Cancel** to leave the project as it was. Save the project to keep
    the copy. This action is entirely local.
+   If the inspector shows **Legacy Groups root**, use **Create PolicyGroups
+   copy** to adopt the root documented for Group Policy. The original stays
+   in the project, and the copy keeps the same group definitions and Rules
+   XML. Validate the export against the Defender version you plan to use.
 3. Use **Edit selected item** to add or remove included and excluded groups
    by name. The advanced ID fields remain available for direct edits.
 4. With the working copy selected, choose **Compare** and select the original

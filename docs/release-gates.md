@@ -70,6 +70,15 @@ The starter hashes in the run identify that newly generated pair. Parsing
 the previously retained Windows lab exports remains open.
 [Hosted parser results and exact fixture hashes](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52077367362)
 
+Two follow-up runs on Defender `4.18.26100.4` accepted both the identical
+legacy `Groups` fixture and the `PolicyGroups` variant, which changed only
+the root element. Both Groups results reported no dependency loop. The same
+legacy file was rejected by `4.18.26110.10` in the run above. Neither
+follow-up used that newer platform build, so the root-only change has yet
+to be checked on it.
+[First root comparison](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52078661413) ·
+[Second root comparison](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52078786231)
+
 **Release gates still open for this candidate**
 
 - Record native picker workflows on the selected Windows x64 and macOS arm64

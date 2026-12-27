@@ -52,6 +52,8 @@ public sealed class WindowsPolicy
         return Import(groups, rules);
     }
 
+    public bool UsesLegacyGroupsRoot => groups.Root!.Name == "Groups";
+
     public (XDocument Groups, XDocument Rules) Snapshot() => (new(groups), new(rules));
 
     /// <summary>Apply edits to detached documents. Returns a new policy only if validation succeeds.</summary>

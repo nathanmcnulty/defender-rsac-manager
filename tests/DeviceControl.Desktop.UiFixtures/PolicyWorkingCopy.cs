@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -93,6 +94,29 @@ internal sealed partial class FixtureApp
         Require(edited.Primary.Contains("Edited working group", StringComparison.Ordinal) &&
             window.Session.RequireProject().Policies.Single(policy => policy.Id == windows.Id) == windows,
             "Editing the working copy changed the original or failed to change the copy.");
+
+        SelectPolicy(windows);
+        Require(Status(window, "Legacy Groups root"), "The legacy Groups warning was missing.");
+        Click(window, "Create PolicyGroups copy");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Create PolicyGroups copy"));
+        var conversionDialog = desktop.Windows.Single(candidate => candidate.Title == "Create PolicyGroups copy");
+        Click(conversionDialog, "Cancel");
+        await WaitFor(() => !conversionDialog.IsVisible);
+        Require(window.Session.RequireProject().Policies.Count(policy => policy.Name.Contains("PolicyGroups copy")) == 0,
+            "Cancelling the conversion created a copy.");
+        Click(window, "Create PolicyGroups copy");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Create PolicyGroups copy"));
+        conversionDialog = desktop.Windows.Single(candidate => candidate.Title == "Create PolicyGroups copy");
+        Click(conversionDialog, "Create copy");
+        await WaitFor(() => chooser.SelectedItem is OfflinePolicies.PolicyChoice choice && choice.Policy.Name == "Windows original (PolicyGroups copy)");
+        var converted = ((OfflinePolicies.PolicyChoice)chooser.SelectedItem!).Policy;
+        var originalGroups = XDocument.Parse(windows.Primary);
+        originalGroups.Root!.Name = "PolicyGroups";
+        Require(converted.Id != windows.Id && converted.Secondary == windows.Secondary &&
+            XNode.DeepEquals(originalGroups, XDocument.Parse(converted.Primary)) &&
+            window.Session.RequireProject().Policies.Single(policy => policy.Id == windows.Id) == windows &&
+            !Status(window, "Legacy Groups root"),
+            "Conversion changed the original, Rules XML, or group contents beyond the root.");
 
         window.SelectPlatform(Platform.MacOS);
         await Copy(macJson);
