@@ -1,12 +1,16 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Get-HostedXmlResult.ps1')
 
-$success = @('DC policy groups parsing succeeded', 'Groups verified with success')
+$success = @('DC policy groups parsing succeeded', 'Groups verified with success', 'Has Group Dependency Loop: no')
 $rulesSuccess = @('DC policy rules parsing succeeded', 'Rules verified with success')
 $cli = 'ERROR: Invalid command line argument: -TestPolicyXml'
 $policy = 'Policy value is not supported in C:\private\Groups.xml (0x80070057)'
 $cases = @(
     @{ Name = 'successful parser'; Status = 0; Lines = $success; Expected = 'Passed' }
+    @{ Name = 'group graph result missing'; Status = 0; Lines = $success[0..1]; Expected = 'Unconfirmed' }
+    @{ Name = 'group cycle reported'; Status = 0; Lines = $success[0..1] + @('Has Group Dependency Loop: yes'); Expected = 'Unconfirmed' }
+    @{ Name = 'conflicting group graph results'; Status = 0; Lines = $success + @('Has Group Dependency Loop: yes'); Expected = 'Unconfirmed' }
+    @{ Name = 'successful rules parser'; Status = 0; Mode = '-Rules'; Lines = $rulesSuccess; Expected = 'Passed' }
     @{ Name = 'CLI rejects switch'; Status = 1; Lines = @($cli, '0x80070057'); Expected = 'CliRejected' }
     @{ Name = 'CLI lacks parser command'; Status = 1; Lines = @('TestPolicyXml is not supported.'); Expected = 'CliRejected' }
     @{ Name = 'policy rejected'; Status = 1; Lines = @($policy); Expected = 'Unconfirmed' }

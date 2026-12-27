@@ -13,9 +13,11 @@ function Get-HostedXmlResult([int] $Status, [string] $Mode, [object[]] $Output) 
     $rejected = @($lines -match $cliRejection)
     $other = @($lines | Where-Object { $_ -notmatch $cliRejection -and $_ -notmatch '^0x[0-9a-f]{8}$' })
 
+    $validGroupGraph = $kind -ne 'Groups' -or
+        ('Has Group Dependency Loop: no' -in $lines -and 'Has Group Dependency Loop: yes' -notin $lines)
     $outcome = 'Unconfirmed'
     if ($Status -eq 0 -and $markers[0] -in $lines -and $markers[1] -in $lines -and
-        !$rejected.Count -and !($lines -match $parseFailure)) {
+        $validGroupGraph -and !$rejected.Count -and !($lines -match $parseFailure)) {
         $outcome = 'Passed'
     } elseif ($Status -ne 0 -and $rejected.Count -and !$other.Count) {
         # Skip only when the transcript gives a clear CLI rejection without competing evidence.
