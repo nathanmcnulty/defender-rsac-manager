@@ -54,11 +54,15 @@ recipient verifier accepted both compared handoffs with their manifest digests
 pinned. The original XML was preserved. Cancelling Save a copy retained the
 pending edit, and retry saved it only to the copy.
 
-The Windows and macOS picker walkthroughs remain open. The
-[hosted parser fixtures](../tools/windows-xml-qualification/packaged-b71eb2d)
-retain the two exact synthetic Linux exports for Windows XML parsing checks.
-Validation of exports produced by the signed Windows archive, earlier exact
-lab exports, and observed endpoint enforcement remain open.
+Defender `4.18.26100.4` accepted all four XML files from the two exact
+[packaged Linux handoffs](../tools/windows-xml-qualification/packaged-b71eb2d).
+Each parser invocation exited 0, and both Groups files reported no dependency
+loop. The hosted job verified all four file digests before running the parser.
+[Hosted native parser run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52082040148)
+
+The Windows and macOS picker walkthroughs remain open. Validation of exports
+produced by the signed Windows archive, earlier exact lab exports, and observed
+endpoint enforcement also remain open.
 
 ## Guided Windows starter candidate
 
