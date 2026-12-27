@@ -113,8 +113,8 @@ replacement and removal.
 Use **Sign Windows desktop candidate** in GitHub Actions and dispatch from
 `main` as `nathanmcnulty`. The workflow and verifier come from the exact
 dispatch commit. The product checkout is pinned separately to
-the `APPROVED_SOURCE_SHA` recorded in the workflow. The pin for the current
-offline handoff candidate is `4e5a91f8b9570dee7f437684cbda5c0b8ee256d4`. To sign another source commit, review a change
+the `APPROVED_SOURCE_SHA` recorded in the workflow. To sign another source
+commit, review a change
 to `APPROVED_SOURCE_SHA` and land it on canonical `main` before dispatching.
 
 The signing job uses the `artifact-signing` GitHub environment. Restrict its
@@ -231,10 +231,20 @@ portable smoke result. The `assets/` subdirectory contains the archives, combine
 and native smoke as separate steps for the selected candidate. Review the
 notes against the exact receipts before publication.
 
+The sibling `upgrade-evidence/<rid>/` directory retains each unmodified build
+manifest and a single-archive `SHA256SUMS`. Keep the complete draft directory
+in durable release storage before the Actions artifacts expire. Attach only
+the selected files from `assets/` to the release draft. To qualify a later
+upgrade, gather the retained archive from `assets/` and the two files from
+`upgrade-evidence/<rid>/` into one directory per build and platform. Record
+the baseline source and checksum in the [upgrade pins](upgrade-pins.json)
+before using it as a pinned baseline.
+
 To build the portable release archives through GitHub Actions, select the
 **Desktop portable verification** workflow on the intended source ref and
 enable **Upload the tested portable archives as Actions artifacts**. Successful
 platform jobs upload the archive, manifest and checksums. On a public
-repository the opted-in workflow artifacts are available through the run.
+repository the opted-in workflow artifacts are available through the run
+until they expire.
 Use the release assembler to verify the exact archives before attaching them
 to a draft release.
