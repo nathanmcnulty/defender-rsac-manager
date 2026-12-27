@@ -40,14 +40,18 @@ Authenticode signatures and exercised the repacked signed archive.
 
 | Archive | SHA-256 | Native cross-version replacement |
 | --- | --- | --- |
-| Linux x64 | `2411c7685a8354910a286ad22a45a904ea3a3e7b19a2aa5b645990bdb7a84190` | Passed from pinned .NET 8 and the earlier guided starter candidate |
+| Linux x64 | `2411c7685a8354910a286ad22a45a904ea3a3e7b19a2aa5b645990bdb7a84190` | Passed from published Preview 2, pinned .NET 8 and the earlier guided starter candidate |
 | Windows x64, signed | `826753f8d5a72b71f38aa240b23477dc5180c1712f7ef0ecedc0ece66dab3cda` | Passed from signed Preview 2 on hosted Windows. Pinned .NET 8 archive verification passed, with that native replacement pending |
-| macOS arm64, unsigned and unnotarized | `359bf445d8426642b12b84c23e153fa84b2b313478a6b0edafbe2a5b8ae0ef0c` | Passed from Preview 3. Pinned .NET 8 archive verification passed, with that native replacement pending |
+| macOS arm64, unsigned and unnotarized | `359bf445d8426642b12b84c23e153fa84b2b313478a6b0edafbe2a5b8ae0ef0c` | Passed from published Preview 2 and Preview 3. Pinned .NET 8 archive verification passed, with that native replacement pending |
 
-The Linux and macOS native replacement runs preserved the project and lock
-bytes through reopen and removal. The [hosted Windows replacement](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52083008030)
-used both exact signed archives, passed all six smoke markers before and
-after replacement, and preserved the project and lock through removal.
+The native upgrades from [published Preview 2](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2)
+used its pinned archives from source
+`30bb3beab2a8e4afa12ab6e05c99e396eeff71cf`. The Linux x64 run used an
+isolated X11 display, the macOS arm64 run used a native Mac host, and the
+[hosted Windows run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52083008030)
+used both exact signed archives. All three passed the six smoke markers
+before and after same-path replacement and preserved the external project
+and lock bytes through reopen and removal.
 
 The selected Linux archive passed a native GTK walkthrough on an isolated X11
 display. It covered selective CSV import, project save and reopen, legacy XML
