@@ -926,7 +926,7 @@ internal sealed partial class FixtureApp : Application
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         const string intuneContextChanged = "Project or platform changed. Open the Intune preview again.";
         const string macPath = "/v1.0/deviceManagement/deviceConfigurations/mac-fixture";
-        var originalXml = "\uFEFF<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
+        var originalXml = "\uFEFF" +
             profile.Export().Replace("<plist", "<!-- Preserve this fixture comment -->\r\n<plist", StringComparison.Ordinal);
         var utf16Input = At("Utf16Source.mobileconfig");
         File.WriteAllText(utf16Input, originalXml[1..].Replace("utf-8", "utf-16", StringComparison.Ordinal), Encoding.Unicode);
