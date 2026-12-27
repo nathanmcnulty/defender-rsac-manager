@@ -1,0 +1,44 @@
+name: Hosted Windows native project picker pilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  project-picker:
+    if: github.repository == 'nathanmcnulty/defender-rsac-manager' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Retrieve exact signed candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = Join-Path $env:RUNNER_TEMP 'native-picker-candidate'
+          gh run download 52079964169 --repo $env:GITHUB_REPOSITORY `
+            --name desktop-product-win-x64-signed-b71eb2d644dd411e0a529da3407384c820147f29-attempt-1 `
+            --dir $candidate *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'signed artifact download: failed' }
+          Write-Output 'signed artifact download: passed'
+      - name: Qualify native project pickers
+        shell: pwsh
+        run: python packaging/qualify_native_picker.py (Join-Path $env:RUNNER_TEMP 'native-picker-candidate')
+      - name: Remove downloaded candidate
+        if: always()
+        shell: pwsh
+        run: |
+          $candidate = Join-Path $env:RUNNER_TEMP 'native-picker-candidate'
+          if (Test-Path -LiteralPath $candidate) {
+            Remove-Item -LiteralPath $candidate -Recurse -Force -ErrorAction Stop
+          }
