@@ -66,9 +66,22 @@ Each parser invocation exited 0, and both Groups files reported no dependency
 loop. The hosted job verified all four file digests before running the parser.
 [Hosted native parser run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52082040148)
 
-The Windows and macOS picker walkthroughs remain open. Validation of exports
-produced by the signed Windows archive, earlier exact lab exports, and observed
-endpoint enforcement also remain open.
+The terminal hosted Windows picker pilot used
+`DeviceControl.Desktop-win-x64.zip` from the
+[signed Windows x64 artifact](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52079964169/artifacts/17964600745)
+for source `b71eb2d644dd411e0a529da3407384c820147f29`, with SHA-256
+`826753f8d5a72b71f38aa240b23477dc5180c1712f7ef0ecedc0ece66dab3cda`. The
+pilot verified the complete installed inventory before launch and reached the
+app-owned native Save dialog. UI Automation found one visible File name label
+and four edits, two writable, with zero row edits, row ComboBoxes, or vertically
+overlapping controls. The run stopped at filename discovery before the sample
+was saved or reopened. [Terminal hosted run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52091265909)
+
+Windows native picker qualification remains pending an operator walkthrough on
+an authorized Windows desktop using the exact signed archive. The macOS picker
+walkthrough also remains open. Validation of exports produced by the signed
+Windows archive, earlier exact lab exports, and observed endpoint enforcement
+also remain open.
 
 ## Guided Windows starter candidate
 
