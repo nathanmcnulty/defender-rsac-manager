@@ -22,6 +22,7 @@ try {
         [System.Windows.Point].Assembly.Location
     ) -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Automation;
@@ -31,11 +32,32 @@ public static class PickerWindows
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 
-    [DllImport("user32.dll")]
-    public static extern IntPtr GetWindow(IntPtr window, uint command);
+    private const uint GW_OWNER = 4;
+    private delegate bool WindowCallback(IntPtr window, IntPtr parameter);
 
     [DllImport("user32.dll")]
-    public static extern IntPtr GetLastActivePopup(IntPtr window);
+    private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumThreadWindows(uint thread, WindowCallback callback, IntPtr parameter);
+
+    public static bool IsOwnedBy(IntPtr window, IntPtr owner, int process)
+    {
+        return window != owner && BelongsTo(window, process) &&
+            BelongsTo(owner, process) && GetWindow(window, GW_OWNER) == owner;
+    }
+
+    public static IntPtr[] FindOwnedWindows(uint thread, IntPtr owner, int process)
+    {
+        var windows = new List<IntPtr>();
+        EnumThreadWindows(thread, (window, parameter) =>
+        {
+            if (IsOwnedBy(window, owner, process))
+                windows.Add(window);
+            return true;
+        }, IntPtr.Zero);
+        return windows.ToArray();
+    }
 
     public static bool BelongsTo(IntPtr window, int process)
     {
@@ -91,35 +113,82 @@ public static class PickerWindows
         }
     }
 
+    function Get-Pattern($Control, $Pattern) {
+        if ($app.HasExited -or $Control.Current.ProcessId -ne $AppId) { throw 'Ownership changed' }
+        $value = $null
+        if (-not $Control.TryGetCurrentPattern($Pattern, [ref]$value)) { throw 'Pattern unavailable' }
+        return $value
+    }
+
     function Start-Button($Button) {
-        if ($app.HasExited -or $Button.Current.ProcessId -ne $AppId) { throw 'Ownership changed' }
-        [PickerWindows]::InvokeAsync($Button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern))
+        [PickerWindows]::InvokeAsync((Get-Pattern $Button ([Windows.Automation.InvokePattern]::Pattern)))
     }
 
     function Complete-Button($Invocation) {
         if (-not $Invocation.Wait(3000)) { throw 'Button invocation timed out' }
     }
 
-    function Use-Picker([string]$Title, [string]$Verb) {
+    function Use-Picker([string]$Title, [string]$Verb, $Launcher) {
+        $script:stage = "native $Verb owned dialog"
         $dialog = Wait-For {
-            $popup = [PickerWindows]::GetLastActivePopup($mainHandle)
-            if ($popup -eq $mainHandle -or
-                [PickerWindows]::GetWindow($popup, 4) -ne $mainHandle) { return }
-            $element = Get-OwnedElement $popup
-            if ($element -and $element.Current.ClassName -ceq '#32770' -and
-                $element.Current.Name -ceq $Title -and -not $element.Current.IsOffscreen) {
-                return $element
+            if ($Launcher.IsFaulted -or $Launcher.IsCanceled) {
+                $script:stage = "native $Verb launcher invocation"
+                throw 'Launcher invocation failed'
             }
+            $app.Refresh()
+            $dialogs = @(
+                foreach ($thread in $app.Threads) {
+                    foreach ($handle in [PickerWindows]::FindOwnedWindows($thread.Id, $mainHandle, $AppId)) {
+                        if (-not [PickerWindows]::IsOwnedBy($handle, $mainHandle, $AppId)) { continue }
+                        $element = Get-OwnedElement $handle
+                        if ($element -and $element.Current.ClassName -ceq '#32770' -and
+                            $element.Current.Name -ceq $Title -and -not $element.Current.IsOffscreen) {
+                            $element
+                        }
+                    }
+                }
+            )
+            if ($dialogs.Count -gt 1) { throw 'Ambiguous owned dialog' }
+            if ($dialogs.Count -eq 1) { return $dialogs[0] }
         }
+        $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
+        Write-Output "$script:stage`: passed"
+
+        $script:stage = "native $Verb filename edit discovery"
         $filename = Wait-For {
             $combo = Find-Control $dialog ([Windows.Automation.ControlType]::ComboBox) -Id '1148'
             if ($combo) { Find-Control $combo ([Windows.Automation.ControlType]::Edit) }
         }
+        Write-Output "$script:stage`: passed"
+
+        $script:stage = "native $Verb filename ValuePattern"
+        $value = Get-Pattern $filename ([Windows.Automation.ValuePattern]::Pattern)
+        if ($value.Current.IsReadOnly) { throw 'Filename edit is read-only' }
+        Write-Output "$script:stage`: passed"
+
+        $script:stage = "native $Verb filename entry"
+        if (-not [PickerWindows]::IsOwnedBy($dialogHandle, $mainHandle, $AppId)) { throw 'Ownership changed' }
+        $value.SetValue($ProjectPath)
+        Write-Output "$script:stage`: passed"
+
+        $script:stage = "native $Verb accept button discovery"
         $accept = Wait-For {
             Find-Control $dialog ([Windows.Automation.ControlType]::Button) -Names @($Verb, "&$Verb") -Id '1'
         }
-        $filename.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($ProjectPath)
-        Complete-Button (Start-Button $accept)
+        Write-Output "$script:stage`: passed"
+
+        $script:stage = "native $Verb accept button InvokePattern"
+        $pattern = Get-Pattern $accept ([Windows.Automation.InvokePattern]::Pattern)
+        Write-Output "$script:stage`: passed"
+
+        $script:stage = "native $Verb accept button invocation"
+        if (-not [PickerWindows]::IsOwnedBy($dialogHandle, $mainHandle, $AppId)) { throw 'Ownership changed' }
+        Complete-Button ([PickerWindows]::InvokeAsync($pattern))
+        Write-Output "$script:stage`: passed"
+
+        $script:stage = "native $Verb launcher invocation"
+        Complete-Button $Launcher
+        Write-Output "$script:stage`: passed"
     }
 
     $stage = 'owned packaged app window'
@@ -130,13 +199,21 @@ public static class PickerWindows
     $mainHandle = [IntPtr]$main.Current.NativeWindowHandle
     Write-Output "$stage`: passed"
 
-    $stage = 'native Save picker'
+    $stage = 'offline sample control discovery'
     $sample = Wait-For {
         Find-Control $main ([Windows.Automation.ControlType]::Button) -Names 'Try the offline sample'
     }
-    $invocation = Start-Button $sample
-    Use-Picker 'Save the offline sample' 'Save'
-    Complete-Button $invocation
+    Write-Output "$stage`: passed"
+
+    $stage = 'offline sample control InvokePattern'
+    $pattern = Get-Pattern $sample ([Windows.Automation.InvokePattern]::Pattern)
+    Write-Output "$stage`: passed"
+
+    $stage = 'native Save launcher invocation'
+    $invocation = [PickerWindows]::InvokeAsync($pattern)
+    Use-Picker 'Save the offline sample' 'Save' $invocation
+
+    $stage = 'synthetic project file creation'
     Wait-For {
         if (Test-Path -LiteralPath $ProjectPath -PathType Leaf) { return $true }
     } | Out-Null
@@ -158,8 +235,8 @@ public static class PickerWindows
         Find-Control $main ([Windows.Automation.ControlType]::Button) -Names @('_Open project', 'Open project')
     }
     $invocation = Start-Button $open
-    Use-Picker 'Open local project' 'Open'
-    Complete-Button $invocation
+    Use-Picker 'Open local project' 'Open' $invocation
+    $stage = 'reopened project status'
     $status = "Opened $([IO.Path]::GetFileName($ProjectPath)) $([char]0x00B7) Project format 2"
     Wait-For {
         Find-Control $main ([Windows.Automation.ControlType]::Text) -Names $status
