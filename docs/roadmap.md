@@ -9,83 +9,54 @@ that workflow from the quickstart, without a tenant sign-in or help from the
 maintainer. The original policy remains recoverable after edits, failed
 exports, and upgrades.
 
-## Starting point
+## Available today
 
 [Preview 2](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2)
-ships signed Windows x64 and portable Linux x64 and macOS arm64 archives.
-The macOS preview is unsigned and unnotarized. [PR 60](https://github.com/nathanmcnulty/defender-rsac-manager/pull/60)
-added GUI walkthrough improvements after Preview 2.
+is the public download. It ships a timestamp-signed Windows x64 archive and
+portable Linux x64 and macOS arm64 archives. Its macOS build is unsigned and
+unnotarized. Start with the [release download and sample](../README.md#download-preview-2).
 
-Astra 6.3 reviewed the tree at `f23b094d873ddcb112272c16d18d568ae38b4a73`,
-the test coverage, actual GUI screenshots, and retained release evidence.
-The review found a gap in the sample itself. Adding Sample USB to an inventory
-group leaves the example policy targeting all removable media. The desktop
-also calls policies “Valid” after structural or schema checks. The UI should
-make it easy to tell which group controls policy matching, which checks have
-run, and what a local Hunting draft records.
+The current source includes the readable policy inspector, item-level
+diagnostics, named group editing, and explicit baseline comparison. It can
+export policy files with a review report and checksums for independent
+verification. The Windows workflow also supports separate policy working
+copies, explicit inventory-to-policy group creation, and a narrowly scoped
+proposal from eligible Hunting evidence. Try the
+[current-source walkthrough](admin-guide.md#try-the-offline-workflow).
 
-## First, fix the download and quickstart pages
+## Next release — Qualify offline review and handoff
 
-Give visitors a direct download link, a platform and signing table, actual
-screenshots, and a five-minute walkthrough for the published build. Identify
-features that have landed only on main. Explain project format 3 compatibility
-and the distinction between inventory, policy groups, and reviewed drafts.
-Provide a brief way to report issues using sanitized examples.
-
-**Done when** a new user can pick the right archive, understand its trust
-status, and complete the published sample using one guide.
-
-## Next milestone — Offline policy review and handoff
-
-| Work | Acceptance criteria |
+| Remaining work | Acceptance criteria |
 | --- | --- |
-| Readable inspector | Show match conditions, named include and exclude groups, actions, and supported operations in plain language. Mark unknown constructs clearly and keep the source and IDs available. |
-| Actionable validation | Use “Offline checks passed.” Show blocking errors, warnings, and native checks still to run. A diagnostic identifies the affected item and points to what the user can inspect or correct. |
-| Clear edits and comparison | Let users pick groups by name and keep GUID entry for advanced use. Compare the edited policy with an explicit baseline. Show changed references and behavior while preserving unrelated fields, IDs, and ordering. Cancellation leaves the project intact. |
-| One export handoff | Export the matched policy files together with a readable change report and a manifest containing file checksums, platform, application version, and policy revision. Verify the files and publish the manifest last. The report includes native validation instructions and excludes raw Hunting rows, inventory, and tenant metadata by default. |
-| Clear path from a draft | Link a reviewed draft to its target policy and show freshness. Keep the distinction between reviewed evidence and a change to the policy visible. |
+| macOS portable walkthrough | Run the exact candidate archive through native pickers. Map and selectively apply a CSV, save and reopen a project, edit and compare a supported policy, export and verify its handoff, and exercise cancellation and recovery from a save conflict. |
+| Package trust | Record source, archive hashes, and signing status for each published artifact. Qualify Developer ID signing, notarization, and the downloaded archive on a clean Mac before claiming those properties. |
+| Quickstart and release notes | Point downloads and the sample to the same release. Describe supported platforms, project compatibility, verified workflows, and remaining lab checks. Have a first-time operator follow the instructions. |
 
-**Milestone test.** An administrator imports an existing Windows XML pair or
-supported macOS policy, explains its scope, changes one supported reference,
-checks the diff, and hands another administrator a verifiable package. The
-receiver can identify the intended change and run the vendor validation from
-the supplied instructions. Test canceled edits, stale baselines, and failed
-exports as part of that walkthrough.
+Record enforcement evidence separately from offline checks and native parsing.
+Defender accepted the four Windows baseline and candidate XML files in the
+reviewed exception pilot. The two-drive Windows enforcement check and native
+macOS policy application and enforcement remain open.
+[Release gates and evidence](release-gates.md)
 
-Reuse the .NET 10/Avalonia architecture, existing format validators, project
-store, and safe file publication. Build typed summaries and comparison over the
-format snapshots. A user-selected baseline or imported session snapshot keeps
-this slice compatible with the existing project format.
+## Next product milestone — Qualify guided Windows authoring
 
-## Qualify the stable offline release alongside that work
+A new administrator should be able to start with a small, explicit removable
+media policy, review its scope, and hand it off without writing XML first.
+Use the existing policy inspector, working copy, comparison, and handoff.
 
-- Exercise the exact downloadable build on Windows x64, macOS arm64 and Linux
-  x64. Include real native pickers, keyboard navigation, compact and scaled
-  windows, save-conflict recovery, upgrade and removal. Ask a first-time user
-  to follow the quickstart and record where they get stuck.
-- Retain Windows Authenticode signing and verify the signing workflow's source
-  pin. Complete Apple Developer ID signing and notarization, then test the
-  downloaded package on a clean Mac. Verify each manifest's source commit and
-  every platform archive's checksum before publishing.
-- Validate representative exported Windows XML, macOS JSON, and mobileconfig
-  files with the appropriate vendor tools. Record native parsing, profile
-  application, and observed allow and deny behavior as separate results.
-  Label enforcement claims with the disposable lab evidence that supports them.
-  Publish a release-specific support and evidence table. [Release gates](release-gates.md)
+- The first template previews the targeted device class, rule action, and
+  affected operations before creating a local policy.
+  [Create a Windows starter](admin-guide.md#start-a-windows-policy-without-xml)
+- Reuse the existing inventory-to-policy group flow so the operator can
+  deliberately narrow the scope. Show the resulting criteria before saving.
+- Preserve the starter as a comparison baseline and export the edited copy
+  with a review report and a verifiable manifest.
 
-## Then build guided authoring and reviewed exceptions
-
-Start with a small set of supported Windows removable-media templates.
-Let users explicitly convert selected inventory into a policy group after
-they inspect the resulting match criteria. Call out when choosing a model
-or omitting a serial broadens scope. Turn an eligible Hunting review into
-a proposed change on a separate policy copy, with stale-review checks and
-the same diff and export workflow. Add macOS-specific creation separately
-using its supported matches and profile formats.
-
-**Done when** an administrator can prepare, reopen, compare, and natively
-validate one narrow exception. Ambiguous or unsupported cases remain available
-for inspection and review.
+**Done when** a first-time operator creates a starter, narrows it in a copy,
+reopens the project, compares the two policies, and verifies the exported
+handoff offline. Run native parser checks separately before qualifying the
+template for a Windows pilot. Build macOS authoring separately after validating
+the supported match criteria and profile formats.
 
 ## Later, qualify live read-only integration
 

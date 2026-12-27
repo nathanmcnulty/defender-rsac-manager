@@ -97,6 +97,9 @@ internal sealed partial class FixtureApp : Application
                         await ExerciseInventoryPolicyGroup(desktop, window, pickers, root);
                         await ExercisePolicyWorkingCopy(desktop, window, pickers, root);
                         break;
+                    case "--windows-starter":
+                        await ExerciseWindowsStarter(desktop, window, pickers, root);
+                        break;
                     case "--reviewed-media-proposal":
                         window.Width = 840;
                         window.Height = 600;
@@ -137,6 +140,7 @@ internal sealed partial class FixtureApp : Application
                         await ExercisePolicySelection(desktop, window, pickers, root);
                         await ExerciseInventoryPolicyGroup(desktop, window, pickers, root);
                         await ExercisePolicyWorkingCopy(desktop, window, pickers, root);
+                        await ExerciseWindowsStarter(desktop, window, pickers, root);
                         await ExerciseProjectOpen(desktop, window, pickers, root);
                         await ExerciseProjectCreate(desktop, window, pickers, root);
                         await ExerciseSaveCopy(window, pickers, root);
@@ -156,7 +160,7 @@ internal sealed partial class FixtureApp : Application
             }
             finally
             {
-                if (desktop.Args?.FirstOrDefault() != "--reviewed-media-proposal")
+                if (desktop.Args?.FirstOrDefault() is not ("--reviewed-media-proposal" or "--windows-starter"))
                     Directory.Delete(root, recursive: true);
                 desktop.Shutdown(exitCode);
             }
@@ -677,8 +681,8 @@ internal sealed partial class FixtureApp : Application
             .Single(control => AutomationProperties.GetName(control) == "Policy import format");
         Require(importFormat.ItemTemplate?.Build(PolicyFileFormat.WindowsXmlPair) is
             TextBlock { Text: "Windows XML (Groups and PolicyRules)" } &&
-            Status(window, "Choose an import format, then select Import policy."),
-            "The empty policy view did not explain the Windows XML import.");
+            Status(window, "Import a policy or create a Windows starter for removable media."),
+            "The empty policy view did not explain the Windows authoring options.");
         var workflows = new OfflinePolicies(window.Session);
         workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Synthetic Windows", WindowsGroups, WindowsRules);
         var profile = MacMobileConfig.Create(MacPolicy.Import(MacJson), "example.synthetic.ui", "Synthetic macOS");

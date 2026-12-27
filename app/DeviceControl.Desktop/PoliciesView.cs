@@ -39,6 +39,7 @@ internal sealed class PoliciesView : UserControl
     private readonly SelectableTextBlock policyId = new() { Focusable = true, FontSize = 13 };
     private readonly Button label;
     private readonly Button import;
+    private readonly Button starter;
     private readonly Button edit;
     private readonly Button workingCopy;
     private readonly Button addInventoryGroup;
@@ -74,6 +75,7 @@ internal sealed class PoliciesView : UserControl
         label = Ui.Button("Edit label", () => owner.Run(EditLabel));
         label.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom;
         import = Ui.Button("Import policy", () => owner.Run(Import));
+        starter = Ui.Button("Create Windows starter", () => owner.Run(CreateStarter));
         intune = Ui.Button("Preview Intune fixture (offline)", () => owner.Run(PreviewIntune));
         edit = Ui.Button("Edit selected item", () => owner.Run(Edit));
         workingCopy = Ui.Button("Create working copy", () => owner.Run(CreateWorkingCopy));
@@ -112,7 +114,7 @@ internal sealed class PoliciesView : UserControl
             return row;
         });
         handoff.Classes.Add("workspace-primary");
-        foreach (var button in new[] { label, import, edit, workingCopy, export, compare, drafts, intune, remove })
+        foreach (var button in new[] { label, import, starter, edit, workingCopy, export, compare, drafts, intune, remove })
             button.Classes.Add("workspace-quiet");
         payload.FontFamily = new FontFamily("monospace");
         payload.FontSize = 13;
@@ -124,7 +126,7 @@ internal sealed class PoliciesView : UserControl
         selectors.Place(label, 0, 1);
         selectors.Place(Ui.Stack(Ui.Text("Import format"), formats), 0, 2);
         layout.Place(selectors, 1);
-        layout.Place(Ui.Actions(handoff, compare, workingCopy, export, import, addInventoryGroup, drafts, intune, remove), 2);
+        layout.Place(Ui.Actions(handoff, compare, workingCopy, export, import, starter, addInventoryGroup, drafts, intune, remove), 2);
         AutomationProperties.SetName(policies, "Project policy");
         AutomationProperties.SetName(formats, "Policy import format");
         formats.ItemTemplate = new FuncDataTemplate<PolicyFileFormat>((format, _) => Ui.Text(format switch
@@ -265,6 +267,8 @@ internal sealed class PoliciesView : UserControl
         policies.IsEnabled = policies.ItemCount > 0;
         search.IsEnabled = editor is not null;
         import.IsEnabled = formats.IsEnabled && formats.SelectedItem is PolicyFileFormat;
+        starter.IsVisible = owner.ActivePlatform == Platform.Windows;
+        starter.IsEnabled = session.Current is not null;
         edit.IsEnabled = selectedDetail?.CanEdit == true;
         edit.IsVisible = selectedDetail is not null;
         addInventoryGroup.IsVisible = Policy is { Platform: Platform.Windows } &&
@@ -313,7 +317,9 @@ internal sealed class PoliciesView : UserControl
     private string EmptyPolicyGuidance() =>
         session.Current is null ? "Open or create a project to import a policy." :
         owner.ActivePlatform is null ? "Choose the policy’s platform to see its import formats." :
-        policies.ItemCount == 0 ? "Choose an import format, then select Import policy." :
+        policies.ItemCount == 0 ? owner.ActivePlatform == Platform.Windows
+            ? "Import a policy or create a Windows starter for removable media."
+            : "Choose an import format, then select Import policy." :
         "Select a project policy to view its groups and rules.";
 
     private async Task PreviewIntune()
@@ -392,6 +398,31 @@ internal sealed class PoliciesView : UserControl
             FileTypeFilter = [new FilePickerFileType("Intune fixture JSON") { Patterns = ["*.json"] }]
         });
         return files.Count == 0 ? null : await files[0].OpenReadAsync();
+    }
+
+    private async Task CreateStarter()
+    {
+        if (session.Current is not { } project || owner.ActivePlatform != Platform.Windows)
+            return;
+        var openInstance = session.OpenInstance;
+        if (!await Ui.Confirm(owner, "Windows starter policy",
+                "Block writing to removable media. This rule matches the entire removable-media device class " +
+                "and denies device and file-system writes. It adds no rules for read or execute. " +
+                "Other policies and endpoint defaults still apply.\n\n" +
+                "The starter is added to this project only. Review and narrow its scope before handing it off for a pilot.",
+                "Create starter"))
+            return;
+        if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) ||
+            owner.ActivePlatform != Platform.Windows)
+        {
+            owner.Report("The project or platform changed. Start again in the Windows workspace.");
+            return;
+        }
+
+        var policy = workflows.CreateWindowsStarter();
+        owner.RefreshContext();
+        Refresh(policy.Id);
+        owner.Report("Windows starter selected. Save the project to keep it, or create a working copy to refine its scope.");
     }
 
     private async Task Import()

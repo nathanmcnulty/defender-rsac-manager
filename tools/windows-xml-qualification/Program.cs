@@ -28,7 +28,14 @@ const string rules = """
     </PolicyRules>
     """;
 
-var exported = WindowsPolicy.Import(groups, rules).Export();
 var directory = Directory.CreateDirectory(args.Single()).FullName;
-File.WriteAllText(Path.Combine(directory, "Groups.xml"), exported.GroupsXml);
-File.WriteAllText(Path.Combine(directory, "PolicyRules.xml"), exported.RulesXml);
+WritePair(WindowsPolicy.Import(groups, rules), directory);
+WritePair(WindowsPolicy.CreateRemovableMediaWriteBlock(),
+    Directory.CreateDirectory(Path.Combine(directory, "starter")).FullName);
+
+static void WritePair(WindowsPolicy policy, string directory)
+{
+    var exported = policy.Export();
+    File.WriteAllText(Path.Combine(directory, "Groups.xml"), exported.GroupsXml);
+    File.WriteAllText(Path.Combine(directory, "PolicyRules.xml"), exported.RulesXml);
+}

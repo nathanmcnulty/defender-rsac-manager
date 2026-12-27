@@ -17,7 +17,7 @@ if ($LASTEXITCODE -ne 0 -or $commit -ne $env:GITHUB_SHA) {
 }
 Write-Evidence "Commit: $commit"
 Write-Evidence "Runner: windows-2025, image $env:ImageVersion"
-Write-Evidence 'Fixture: tools/windows-xml-qualification/Program.cs, WindowsPolicy.Import(groups, rules).Export()'
+Write-Evidence 'Fixture: tools/windows-xml-qualification/Program.cs, legacy round trip and WindowsPolicy.CreateRemovableMediaWriteBlock().Export()'
 
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -53,7 +53,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture export failed.' }
 
 $allPassed = $true
 $cliRejectedCount = 0
-$fixtures = [ordered]@{ 'Groups.xml' = '-Groups'; 'PolicyRules.xml' = '-Rules' }
+$fixtures = [ordered]@{
+    'Groups.xml' = '-Groups'
+    'PolicyRules.xml' = '-Rules'
+    'starter/Groups.xml' = '-Groups'
+    'starter/PolicyRules.xml' = '-Rules'
+}
 foreach ($file in $fixtures.Keys) {
     $path = Join-Path $directory $file
     Write-Evidence "$file SHA-256: $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)"
@@ -77,9 +82,9 @@ foreach ($file in $fixtures.Keys) {
 }
 
 if ($allPassed) {
-    Write-Evidence 'PASSED: hosted native parser validated both synthetic exports. Endpoint enforcement and lab qualification remain open.'
+    Write-Evidence 'PASSED: hosted native parser validated both synthetic policy pairs. Endpoint enforcement and lab qualification remain open.'
 } elseif ($cliRejectedCount -eq $fixtures.Count) {
-    Write-Evidence 'SKIPPED: the hosted MpCmdRun rejected the parser command for both exports.'
+    Write-Evidence 'SKIPPED: the hosted MpCmdRun rejected the parser command for all synthetic exports.'
 } else {
     Write-Evidence 'UNCONFIRMED: expected native validation evidence is missing for at least one export.'
     exit 1
