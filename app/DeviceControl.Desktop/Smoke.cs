@@ -171,18 +171,29 @@ internal static class Smoke
         var reopenedTarget = policies.Targets(Platform.Windows).Single();
         Require(draft.PolicyId == storedWindows.Id && draft.RuleId == RuleId &&
             reopenedTarget.Rules.Single().Id == draft.RuleId && draft.Operation == "Write" &&
+            draft.ObservedPolicyName == "Block media" && draft.Source == deny.Source.Name &&
+            draft.IdentifierKind == nameof(IdentifierKind.InstancePath) && draft.Product is null &&
             draft.RowNumber == deny.RowNumber && draft.MissingIdentifiers == 1,
             "Hunting draft evidence or its target references changed.");
-        // The pinned older build counted the same-model row as an identifier match.
-        // Its saved review predates corroborated media evidence and review bindings.
-        var legacyDraft = reopeningExistingProject &&
-            draft.Provenance is null or { MediaEvidence: null, ReviewBindingSha256: null };
-        Require(legacyDraft
-            ? draft.OtherMatches == 1
-            : draft.OtherMatches == 0 &&
-              draft.Provenance?.MediaEvidence is { SameModelObservations: 1, IncompleteObservations: 1 } &&
-              OfflinePolicies.HasReviewBinding(draft),
-            "Hunting draft match evidence changed.");
+        var policyDigest = OfflinePolicies.PolicyDigest(storedWindows);
+        var evidenceDigest = OfflinePolicies.EvidenceDigest(deny);
+        // Earlier fixtures contain a second observation of the selected device.
+        // The .NET 8 project has no provenance. Preview 3 records policy and event evidence digests.
+        var legacyProvenance = (session.FormatVersion, draft.Provenance) switch
+        {
+            (2, null) => true,
+            (3, { MediaEvidence: null, ReviewBindingSha256: null, EventSha256: null } proof) =>
+                proof.PolicySha256 == policyDigest && proof.EvidenceSha256 == evidenceDigest,
+            _ => false
+        };
+        var legacyReview = reopeningExistingProject && legacyProvenance &&
+            draft.Identifier == @"USBSTOR\SYNTHETIC-1" && draft.OtherMatches == 1;
+        var currentReview = draft.Identifier == deny.Value("MediaInstanceId") && draft.OtherMatches == 0 &&
+            draft.Provenance is { MediaEvidence: { SameModelObservations: 1, IncompleteObservations: 1 } } current &&
+            current.PolicySha256 == policyDigest && current.EvidenceSha256 == evidenceDigest &&
+            OfflinePolicies.HasReviewBinding(draft);
+        Require(legacyReview || currentReview,
+            $"Unexpected Hunting draft evidence after reopen (project format {session.FormatVersion}, matches {draft.OtherMatches}).");
         await CheckView<HuntingEditor>(window, 2);
         Marker("Hunting");
 
