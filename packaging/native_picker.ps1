@@ -151,14 +151,36 @@ public static class PickerWindows
             $Inner.Top -ge $Outer.Top -and $Inner.Bottom -le $Outer.Bottom
     }
 
-    function Test-FilenameRow($DialogBounds, $LabelBounds, $EditBounds) {
+    function Get-VerticalOverlap($First, $Second) {
+        return [Math]::Max(0, [Math]::Min($First.Bottom, $Second.Bottom) - [Math]::Max($First.Top, $Second.Top))
+    }
+
+    function Test-FilenameRow($DialogBounds, $LabelBounds, $ControlBounds) {
         if (-not (Test-ContainedBounds $DialogBounds $LabelBounds) -or
-            -not (Test-ContainedBounds $DialogBounds $EditBounds)) { return $false }
-        $labelMiddle = $LabelBounds.Top + $LabelBounds.Height / 2
-        $editMiddle = $EditBounds.Top + $EditBounds.Height / 2
-        return $EditBounds.Left -ge $LabelBounds.Right -and
-            $labelMiddle -gt $EditBounds.Top -and $labelMiddle -lt $EditBounds.Bottom -and
-            $editMiddle -gt $LabelBounds.Top -and $editMiddle -lt $LabelBounds.Bottom
+            -not (Test-ContainedBounds $DialogBounds $ControlBounds)) { return $false }
+        $shorterHeight = [Math]::Min($LabelBounds.Height, $ControlBounds.Height)
+        return $ControlBounds.Left -ge $LabelBounds.Right -and
+            (Get-VerticalOverlap $LabelBounds $ControlBounds) -gt $shorterHeight / 2
+    }
+
+    function Get-LogicalFilenameCandidates($Candidates) {
+        foreach ($candidate in $Candidates) {
+            if (-not $candidate.IsCombo) {
+                $candidate
+                continue
+            }
+            if (-not $candidate.Writable -or -not $candidate.Contained) { continue }
+            $rowEdits = @($Candidates | Where-Object {
+                -not $_.IsCombo -and $_.FilenameRow -and $_.ComboId -ceq $candidate.RuntimeId
+            } | Sort-Object RuntimeId -Unique)
+            if ($rowEdits.Count -gt 1) { throw 'Ambiguous filename row edits for ComboBox' }
+            if ($rowEdits.Count -eq 1) {
+                # The edit and its nearest ComboBox are two representations of the same field.
+                if ($rowEdits[0].Writable) { continue }
+                $candidate.FilenameRow = $true
+            }
+            if ($candidate.FilenameRow) { $candidate }
+        }
     }
 
     function Get-FilenameCandidates($Dialog, [IntPtr]$DialogHandle, [string]$Verb) {
@@ -183,25 +205,32 @@ public static class PickerWindows
         $labelBounds = $null
         if ($labelsById.Count -eq 1 -and $labelsWithoutId -eq 0) { $labelBounds = $labelsById.Values | Select-Object -First 1 }
 
-        $edits = @(
+        $controls = @(
             Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Edit)
             Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Document) |
                 Where-Object { $_.Current.ClassName -ceq 'Edit' }
+            Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::ComboBox)
         )
         $candidates = @(
-            foreach ($edit in $edits) {
-                $state = $edit.Current
+            foreach ($control in $controls) {
+                $state = $control.Current
+                $isCombo = $state.ControlType -eq [Windows.Automation.ControlType]::ComboBox
+                $comboId = $null
                 $comboParent = $false
                 $nativeEditChain = $false
                 $standardHost = $false
                 $insideDialog = $false
-                $parent = $walker.GetParent($edit)
+                $parent = $walker.GetParent($control)
                 for ($depth = 0; $parent -and $depth -lt 32; $depth++) {
                     $parentState = $parent.Current
                     if ($parentState.ProcessId -ne $AppId) { break }
                     if (($parent.GetRuntimeId() -join ',') -ceq $dialogId) {
                         $insideDialog = $true
                         break
+                    }
+                    if (-not $isCombo -and $null -eq $comboId -and
+                        $parentState.ControlType -eq [Windows.Automation.ControlType]::ComboBox) {
+                        $comboId = $parent.GetRuntimeId() -join ','
                     }
                     if ($parentState.AutomationId -cin @('FileNameControlHost', '1148')) {
                         $standardHost = $true
@@ -214,47 +243,59 @@ public static class PickerWindows
                     $parent = $walker.GetParent($parent)
                 }
                 if (-not $insideDialog) { continue }
-                $runtimeId = $edit.GetRuntimeId() -join ','
+                $runtimeId = $control.GetRuntimeId() -join ','
                 if (-not $runtimeId) { continue }
                 $label = $state.LabeledBy
-                $filenameLabel = Test-FilenameLabel $state.Name
-                if ($label -and $label.Current.ProcessId -eq $AppId -and -not $label.Current.IsOffscreen) {
+                $filenameLabel = -not $isCombo -and (Test-FilenameLabel $state.Name)
+                if (-not $isCombo -and $label -and $label.Current.ProcessId -eq $AppId -and
+                    -not $label.Current.IsOffscreen) {
                     $filenameLabel = $filenameLabel -or (Test-FilenameLabel $label.Current.Name)
                 }
                 $value = $null
-                $writable = $edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value) -and
+                $writable = $control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value) -and
                     -not $value.Current.IsReadOnly
                 $syntheticSavePrefill = $false
-                if ($writable -and $Verb -ceq 'Save') {
+                if (-not $isCombo -and $writable -and $Verb -ceq 'Save') {
                     # Compare the pinned app's synthetic suggestion in memory. Retain only the match bit.
                     $syntheticSavePrefill = Test-SyntheticSavePrefill $Verb $value.Current.Value
                 }
                 [pscustomobject]@{
                     RuntimeId = $runtimeId
-                    StandardId = $state.AutomationId -ceq '1001'
-                    StandardHost = $standardHost
+                    IsCombo = $isCombo
+                    ComboId = $comboId
+                    Contained = Test-ContainedBounds $dialogBounds $state.BoundingRectangle
+                    VerticalOverlap = $null -ne $labelBounds -and
+                        (Get-VerticalOverlap $labelBounds $state.BoundingRectangle) -gt 0
+                    StandardId = -not $isCombo -and $state.AutomationId -ceq '1001'
+                    StandardHost = -not $isCombo -and $standardHost
                     FilenameLabel = $filenameLabel
-                    NativeEditChain = $nativeEditChain
+                    NativeEditChain = -not $isCombo -and $nativeEditChain
                     SyntheticSavePrefill = $syntheticSavePrefill
                     FilenameRow = $null -ne $labelBounds -and
                         (Test-FilenameRow $dialogBounds $labelBounds $state.BoundingRectangle)
                     Writable = $writable
-                    Element = $edit
+                    Element = $control
                 }
             }
         )
-        $script:filenameCounts = 'edits={0} id1001={1} host={2} label={3} writable={4} nativeEditChain={5} syntheticSavePrefill={6} filenameStaticLabels={7} writableFilenameRow={8}' -f
-            $candidates.Count,
-            @($candidates | Where-Object StandardId).Count,
-            @($candidates | Where-Object StandardHost).Count,
-            @($candidates | Where-Object FilenameLabel).Count,
-            @($candidates | Where-Object Writable).Count,
-            @($candidates | Where-Object NativeEditChain).Count,
-            @($candidates | Where-Object SyntheticSavePrefill).Count,
+        $edits = @($candidates | Where-Object { -not $_.IsCombo })
+        $rowEdits = @($edits | Where-Object FilenameRow)
+        $rowCombos = @($candidates | Where-Object { $_.IsCombo -and $_.FilenameRow })
+        $script:filenameCounts = 'edits={0} id1001={1} host={2} label={3} writable={4} nativeEditChain={5} syntheticSavePrefill={6} filenameStaticLabels={7} rowEdits={8} writableRowEdits={9} overlapControls={10} rowComboBoxes={11} writableRowComboBoxes={12}' -f
+            $edits.Count,
+            @($edits | Where-Object StandardId).Count,
+            @($edits | Where-Object StandardHost).Count,
+            @($edits | Where-Object FilenameLabel).Count,
+            @($edits | Where-Object Writable).Count,
+            @($edits | Where-Object NativeEditChain).Count,
+            @($edits | Where-Object SyntheticSavePrefill).Count,
             ($labelsById.Count + $labelsWithoutId),
-            @($candidates | Where-Object { $_.FilenameRow -and $_.Writable } |
-                Select-Object -ExpandProperty RuntimeId -Unique).Count
-        $candidates
+            $rowEdits.Count,
+            @($rowEdits | Where-Object Writable).Count,
+            @($candidates | Where-Object VerticalOverlap).Count,
+            $rowCombos.Count,
+            @($rowCombos | Where-Object Writable).Count
+        Get-LogicalFilenameCandidates $candidates
     }
 
     function Get-Pattern($Control, $Pattern) {

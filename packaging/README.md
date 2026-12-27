@@ -277,7 +277,9 @@ it through the native project picker. It checks the reopened status, sample
 JSON, and byte preservation. CSV pickers, other picker paths, and office endpoints
 remain outside this pilot.
 
-The filename resolver also checks for one visible File name label and one
-writable edit to its right on the same row inside the verified dialog.
-The pilot sets the selected edit through UI Automation's ValuePattern.
-Discovery failures report only allowlisted counts.
+The filename resolver checks for one visible File name label and a unique
+writable control to its right inside the verified dialog. A row match overlaps
+more than half the height of the shorter of the label and control. A row edit
+can identify its nearest ComboBox in the same dialog if that ComboBox provides
+the writable ValuePattern. The pilot prefers a writable edit when both
+representations are available. Discovery failures report only allowlisted counts.

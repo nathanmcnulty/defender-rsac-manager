@@ -9,7 +9,7 @@ if ($errors) { throw ($errors -join [Environment]::NewLine) }
 $selectors = $driver.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-        $node.Name -in @('Select-FilenameEdit', 'Test-FilenameLabel', 'Test-ContainedBounds', 'Test-FilenameRow', 'Test-SyntheticSavePrefill')
+        $node.Name -in @('Select-FilenameEdit', 'Test-FilenameLabel', 'Test-ContainedBounds', 'Get-VerticalOverlap', 'Test-FilenameRow', 'Get-LogicalFilenameCandidates', 'Test-SyntheticSavePrefill')
 }, $true)
 foreach ($selector in $selectors) {
     . ([scriptblock]::Create($selector.Extent.Text))
@@ -18,6 +18,9 @@ foreach ($selector in $selectors) {
 function New-Candidate([string]$Id, [string]$Signal, [bool]$Writable = $true) {
     [pscustomobject]@{
         RuntimeId = $Id
+        IsCombo = $false
+        ComboId = $null
+        Contained = $true
         StandardId = $Signal -eq 'id'
         StandardHost = $Signal -eq 'host'
         FilenameLabel = $Signal -eq 'label'
@@ -107,4 +110,36 @@ foreach ($otherRect in @(
 )) {
     if (Test-FilenameRow $dialog $label $otherRect) { throw 'Unsafe filename row geometry matched' }
 }
+if (-not (Test-FilenameRow $dialog $label (New-Rect 175 389 280 22))) {
+    throw 'Majority overlap with offset centers should match'
+}
+if (Test-FilenameRow $dialog $label (New-Rect 175 390 280 18)) {
+    throw 'Exactly half overlap must fail'
+}
+
+$combo = New-Candidate 'combo' 'row'
+$combo.IsCombo = $true
+$edit = New-Candidate 'edit' 'row'
+$edit.ComboId = $combo.RuntimeId
+Assert-Selection @(Get-LogicalFilenameCandidates @($combo)) 'combo' 'direct filename row ComboBox'
+Assert-Selection @(Get-LogicalFilenameCandidates @($combo, $edit)) 'edit' 'linked writable edit preferred'
+$combo.FilenameRow = $false
+$edit.Writable = $false
+Assert-Selection @(Get-LogicalFilenameCandidates @($combo, $edit)) 'combo' 'linked ComboBox with positive child row evidence'
+$combo.FilenameRow = $false
+Assert-Selection @(Get-LogicalFilenameCandidates @($combo)) '' 'no fallback without row evidence'
+$combo.Contained = $false
+Assert-Selection @(Get-LogicalFilenameCandidates @($combo, $edit)) '' 'noncontained ComboBox rejected'
+$combo.Contained = $true
+$anotherEdit = New-Candidate 'second-edit' 'row'
+$anotherEdit.ComboId = $combo.RuntimeId
+$ambiguous = $false
+try {
+    $null = Get-LogicalFilenameCandidates @($combo, $edit, $anotherEdit)
+} catch {
+    if ($_.Exception.Message -ne 'Ambiguous filename row edits for ComboBox') { throw }
+    $ambiguous = $true
+}
+if (-not $ambiguous) { throw 'Ambiguous ComboBox descendants accepted' }
+
 Write-Output 'Filename selector fixtures passed'
