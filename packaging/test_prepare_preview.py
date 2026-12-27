@@ -52,7 +52,13 @@ class PreparePreviewTests(unittest.TestCase):
             staged = assets / archive["archive"]
             self.assertEqual(staged.read_bytes(), (self.root / staged.name).read_bytes())
             self.assertEqual(archive["sha256"], sha256(staged))
-            self.assertEqual(archive["build_manifest_sha256"], sha256(self.root / f"{archive['rid']}.json"))
+            evidence = self.output / "upgrade-evidence" / archive["rid"]
+            manifest = evidence / "manifest.json"
+            self.assertEqual({path.name for path in evidence.iterdir()}, {"manifest.json", "SHA256SUMS"})
+            self.assertEqual(manifest.read_bytes(), (self.root / f"{archive['rid']}.json").read_bytes())
+            self.assertEqual(archive["build_manifest_sha256"], sha256(manifest))
+            self.assertEqual((evidence / "SHA256SUMS").read_text(encoding="ascii"),
+                             f"{archive['sha256']}  {staged.name}\n")
         self.assertIn("## Artifact verification",
                       (self.output / "release-notes.md").read_text(encoding="utf-8"))
 
@@ -93,6 +99,7 @@ class PreparePreviewTests(unittest.TestCase):
         def fail_assets(source, target):
             if target == self.output / "assets":
                 self.assertTrue((self.output / "release-notes.md").is_file())
+                self.assertTrue((self.output / "upgrade-evidence" / "win-x64" / "manifest.json").is_file())
                 raise OSError("Asset move failed")
             return rename(source, target)
 

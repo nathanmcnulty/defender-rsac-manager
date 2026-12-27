@@ -57,6 +57,7 @@ def prepare(archives, receipts, pins, source_sha, tag, notes, output):
         staging = Path(temporary)
         assets = staging / "assets"
         assets.mkdir()
+        evidence = staging / "upgrade-evidence"
         inventory = []
         checksums = []
         for rid, name in ARCHIVES.items():
@@ -69,12 +70,18 @@ def prepare(archives, receipts, pins, source_sha, tag, notes, output):
             if sha256(snapshot) != digest:
                 raise ValueError(f"{name}: archive does not match its independent SHA-256 pin")
             size = snapshot.stat().st_size
-            receipt_digest = verify_receipt(receipts[rid], rid, name, source_sha, digest, size)
+            platform_evidence = evidence / rid
+            platform_evidence.mkdir(parents=True)
+            manifest = platform_evidence / "manifest.json"
+            shutil.copyfile(receipts[rid], manifest)
+            receipt_digest = verify_receipt(manifest, rid, name, source_sha, digest, size)
+            checksum = f"{digest}  {name}\n"
+            (platform_evidence / "SHA256SUMS").write_text(checksum, encoding="ascii")
             inventory.append({
                 "rid": rid, "archive": name, "sha256": digest,
                 "archive_size_bytes": size, "build_manifest_sha256": receipt_digest,
             })
-            checksums.append(f"{digest}  {name}\n")
+            checksums.append(checksum)
         (assets / "SHA256SUMS").write_text("".join(checksums), encoding="ascii")
         (assets / "artifact-inventory.json").write_text(json.dumps({
             "status": "draft", "proposed_tag": tag, "source_sha_from_build_receipts": source_sha,
@@ -89,6 +96,7 @@ def prepare(archives, receipts, pins, source_sha, tag, notes, output):
         output.mkdir(mode=0o700)
         try:
             (staging / "release-notes.md").rename(output / "release-notes.md")
+            evidence.rename(output / evidence.name)
             assets.rename(output / "assets")
         except OSError:
             shutil.rmtree(output)
