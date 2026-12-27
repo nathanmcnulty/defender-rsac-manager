@@ -277,12 +277,7 @@ it through the native project picker. It checks the reopened status, sample
 JSON, and byte preservation. CSV pickers, other picker paths, and office endpoints
 remain outside this pilot.
 
-When filename metadata yields no match, the hosted pilot can use one Alt+N
-mnemonic to move to the File name edit. Win32 checks verify the exact dialog is
-foreground and that its GUI thread has focus inside the dialog. If focus starts
-on an eligible edit, the pilot uses SetFocus on the uniquely identified Cancel
-button and verifies that focus moved before sending the mnemonic. The mnemonic
-must move UI Automation focus to a previously discovered writable edit in that
-dialog. The path itself is set through UI Automation's ValuePattern.
-[Microsoft Open and Save As shortcuts](https://support.microsoft.com/en-us/accessibility/visio/keyboard-shortcuts-for-visio)
-[Win32 GetGUIThreadInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo)
+The filename resolver also checks for one visible File name label and one
+writable edit to its right on the same row inside the verified dialog.
+The pilot sets the selected edit through UI Automation's ValuePattern.
+Discovery failures report only allowlisted counts.
