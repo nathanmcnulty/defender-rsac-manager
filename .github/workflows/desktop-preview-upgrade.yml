@@ -1,0 +1,55 @@
+name: Hosted Windows preview upgrade
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-replacement:
+    if: github.repository == 'nathanmcnulty/defender-rsac-manager' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env:
+      PRODUCT_SOURCE: b71eb2d644dd411e0a529da3407384c820147f29
+      SIGNED_RUN: '52079964169'
+      SIGNED_SHA256: 826753f8d5a72b71f38aa240b23477dc5180c1712f7ef0ecedc0ece66dab3cda
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Run upgrade verifier unit tests
+        run: python -m unittest discover -s packaging -v
+      - name: Retrieve published baseline and exact signed candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'desktop-preview-upgrade'
+          $baseline = Join-Path $root 'baseline'
+          $candidate = Join-Path $root 'candidate'
+          New-Item -ItemType Directory $baseline, $candidate | Out-Null
+          gh release download v0.1.0-preview.2 --repo $env:GITHUB_REPOSITORY `
+            --pattern DeviceControl.Desktop-win-x64.zip --dir $baseline
+          gh run download $env:SIGNED_RUN --repo $env:GITHUB_REPOSITORY `
+            --name "desktop-product-win-x64-signed-$env:PRODUCT_SOURCE-attempt-1" --dir $candidate
+      - name: Verify native replacement and external project preservation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'desktop-preview-upgrade'
+          $baseline = Join-Path $root 'baseline/DeviceControl.Desktop-win-x64.zip'
+          $candidate = Join-Path $root 'candidate'
+          $result = python packaging/verify_upgrade.py win-x64 $baseline $candidate --windows-preview-2 `
+            --candidate-source-sha $env:PRODUCT_SOURCE --candidate-sha256 $env:SIGNED_SHA256
+          $result
+          @('## Windows portable upgrade', '', '```json') + $result + @('```') |
+            Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

@@ -339,6 +339,28 @@ class UpgradeTests(unittest.TestCase):
             with self.subTest(options=options), self.assertRaisesRegex(RuntimeError, error):
                 self.run_candidate("--verify-only", candidate_options=options)
 
+    def test_windows_preview_2_baseline_uses_the_independent_release_pin(self):
+        directory, pin = self.later
+        archive = self.earlier[0] / "DeviceControl.Desktop-win-x64.zip"
+        baseline = {"tag": "v0.1.0-preview.2", "source_sha": "a" * 40,
+                    "sha256": {RID: sha256(archive)}}
+        options = ["--windows-preview-2", "--verify-only",
+                   "--candidate-source-sha", pin["source_sha"],
+                   "--candidate-sha256", pin["sha256"][RID]]
+        with patch("verify_upgrade.WINDOWS_PREVIEW_2", baseline), patch("verify_upgrade.verify_lifecycle") as launch:
+            receipt = self.run_cli(*options, directories=(archive, directory))
+            self.assertIsNone(receipt["lifecycle"])
+            self.assertEqual(receipt["artifacts"]["baseline"], {
+                "release_tag": "v0.1.0-preview.2", "source_sha": "a" * 40,
+                "sha256": baseline["sha256"][RID],
+            })
+            launch.assert_not_called()
+            archive.write_bytes(b"substituted archive")
+            with patch("verify_upgrade.inspect_payload") as inspect:
+                with self.assertRaisesRegex(RuntimeError, "Published Preview 2 baseline SHA-256 mismatch"):
+                    self.run_cli(*options, directories=(archive, directory))
+            inspect.assert_not_called()
+
     def test_candidate_verify_only_checks_macos_inventories_on_another_host(self):
         rid = "osx-arm64"
         entry = Path("DeviceControl.Desktop.app", "Contents", "MacOS", "DeviceControl.Desktop")
