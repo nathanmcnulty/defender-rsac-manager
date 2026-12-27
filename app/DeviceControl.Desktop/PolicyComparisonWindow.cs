@@ -87,7 +87,7 @@ internal static class PolicyComparisonWindow
         return comparison.OrderChanged ? $"{summary} · Item order changed" : summary;
     }
 
-    private static string Format(PolicyComparison comparison)
+    internal static string Format(PolicyComparison comparison)
     {
         if (!comparison.FilesDiffer)
             return "The exported policy files match.";
@@ -138,18 +138,29 @@ internal static class PolicyComparisonWindow
         var current = after.Inspection.ToLookup(field => field.Label, StringComparer.Ordinal);
         foreach (var label in previous.Select(group => group.Key).Union(current.Select(group => group.Key), StringComparer.Ordinal))
         {
-            if (!previous[label].SequenceEqual(current[label]))
-                lines.Add($"  {label}: {FieldValues(previous[label])} → {FieldValues(current[label])}");
+            var oldFields = previous[label].ToArray();
+            var newFields = current[label].ToArray();
+            if (!oldFields.SequenceEqual(newFields))
+            {
+                var repeated = oldFields.Length > 1 || newFields.Length > 1;
+                lines.Add($"  {label}: {FieldValues(oldFields, repeated)} → {FieldValues(newFields, repeated)}");
+            }
         }
         if (lines.Count == firstField)
-            lines.Add("  Source differs. Review the original fields for this item.");
+            lines.Add(before.Inspection.SequenceEqual(after.Inspection)
+                ? "  Source differs. Review the original fields for this item."
+                : "  Inspected fields appear in a different order.");
         lines.Add("");
     }
 
-    private static string FieldValues(IEnumerable<PolicyInspectionField> fields) =>
-        string.Join(" / ", fields.Select(field => field.IsWarning
-            ? $"{field.Value.ReplaceLineEndings(" / ")} (review source)"
-            : field.Value.ReplaceLineEndings(" / ")).DefaultIfEmpty("(none)"));
+    private static string FieldValues(IReadOnlyList<PolicyInspectionField> fields, bool repeated) =>
+        string.Join(" / ", fields.Select((field, index) =>
+        {
+            var value = field.Value.ReplaceLineEndings(" / ");
+            var position = repeated ? $"[{index + 1}] " : "";
+            var warning = field.IsWarning ? " (review source)" : "";
+            return $"{position}{value}{warning}";
+        }).DefaultIfEmpty("(none)"));
 
     private static void AddFields(List<string> lines, string title, IReadOnlyList<PolicyInspectionField> fields)
     {
