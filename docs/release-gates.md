@@ -53,18 +53,27 @@ asset digest. The pinned .NET 8 Mac upgrade is open because the Actions
 artifact expired and the retained baseline is on another host.
 [.NET 8 baseline pins](../packaging/upgrade-pins.json)
 
+The selected Linux x64 archive passed a GUI walkthrough using native GTK
+dialogs on a private X11 display. The run covered selective CSV import,
+project save and reopen, and native folder export for both a narrowed Windows
+starter and a reviewed exception. The recipient verifier accepted all three
+files in each handoff. After a simulated save conflict, cancelling **Save a
+copy** kept the unsaved edit available. Retrying saved it to a new project
+and preserved the conflicted original byte-for-byte.
+
 **Release gates still open for this candidate**
 
-- Record native picker workflows on the selected downloads. Hosted and
-  cross-version smoke checks do not exercise the real file pickers. Preview 3
-  picker evidence remains scoped to that draft’s archives.
+- Record native picker workflows on the selected Windows x64 and macOS arm64
+  downloads. Hosted and cross-version smoke checks do not exercise the real
+  file pickers. Preview 3 picker evidence remains scoped to that draft’s
+  archives.
 - Record the selected Mac archive’s distribution trust status. Developer ID
   signing and notarization have yet to be qualified.
 - Run the [Windows native parser](#native-validation) on both starter XML files
   using an authorized elevated lab token. The lab generated and hashed the
   starter pair from the shared generator, but the available token lacked
   elevation. Parser results for the reviewed exception pilot below cover a
-  different XML files. Endpoint enforcement requires its own lab evidence.
+  different XML pair. Endpoint enforcement requires its own lab evidence.
 
 ## Reviewed exception pilot
 
