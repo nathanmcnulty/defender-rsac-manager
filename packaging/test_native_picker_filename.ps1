@@ -9,7 +9,7 @@ if ($errors) { throw ($errors -join [Environment]::NewLine) }
 $selectors = $driver.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-        $node.Name -in @('Select-FilenameEdit', 'Select-MnemonicFilenameEdit', 'Find-EligibleFocusedEdit', 'Test-SyntheticSavePrefill')
+        $node.Name -in @('Select-FilenameEdit', 'Test-FilenameLabel', 'Test-ContainedBounds', 'Test-FilenameRow', 'Test-SyntheticSavePrefill')
 }, $true)
 foreach ($selector in $selectors) {
     . ([scriptblock]::Create($selector.Extent.Text))
@@ -23,6 +23,7 @@ function New-Candidate([string]$Id, [string]$Signal, [bool]$Writable = $true) {
         FilenameLabel = $Signal -eq 'label'
         NativeEditChain = $Signal -eq 'native'
         SyntheticSavePrefill = $Signal -eq 'prefill'
+        FilenameRow = $Signal -eq 'row'
         Writable = $Writable
     }
 }
@@ -70,14 +71,40 @@ foreach ($suggestion in @('Offline sample.dcproject', 'Offline sample')) {
 foreach ($otherValue in @('', 'Offline sample.dcproject.bak', 'offline sample', ' Offline sample', '.\Offline sample.dcproject')) {
     if (Test-SyntheticSavePrefill 'Save' $otherValue) { throw 'Inexact suggestion matched' }
 }
-$focus = Select-MnemonicFilenameEdit @($id, $unrelated) 'previous' '4'
-if ($focus.RuntimeId -cne '4') { throw 'Changed focus did not select the eligible edit' }
-if (Select-MnemonicFilenameEdit @($id, $unrelated) '4' '4') { throw 'Unchanged focus was accepted' }
-if (Select-MnemonicFilenameEdit @($id) 'previous' 'outside') { throw 'Unknown focus was accepted' }
-if (Select-MnemonicFilenameEdit @($readonly) 'previous' '5') { throw 'Read-only focus was accepted' }
-if (Select-MnemonicFilenameEdit @($id) '' '1') { throw 'Missing baseline focus was accepted' }
-if (-not (Find-EligibleFocusedEdit @($id, $unrelated) '1')) { throw 'Initially focused eligible edit missed' }
-if (Find-EligibleFocusedEdit @($id, $readonly) '5') { throw 'Read-only edit requires no focus reset' }
-if (Find-EligibleFocusedEdit @($id) 'cancel') { throw 'Non-edit focus requires no focus reset' }
-if (-not (Select-MnemonicFilenameEdit @($id) 'cancel' '1')) { throw 'Reset baseline did not allow the original edit' }
+$row = New-Candidate '9' 'row'
+Assert-Selection @($row, $unrelated) '9' 'unique writable edit on filename row'
+Assert-Selection @((New-Candidate '9' 'row' $false), $unrelated) '' 'read-only row edit'
+Assert-Ambiguous @($row, (New-Candidate '10' 'row'))
+Assert-Ambiguous @($row, $id)
+
+foreach ($label in @('File name:', 'File name', '&File name:', 'File &name:')) {
+    if (-not (Test-FilenameLabel $label)) { throw 'Exact normalized filename label missed' }
+}
+foreach ($otherLabel in @('', 'File names:', 'File type:', 'Your File name:')) {
+    if (Test-FilenameLabel $otherLabel) { throw 'Unrelated filename label matched' }
+}
+
+function New-Rect($Left, $Top, $Width, $Height) {
+    [pscustomobject]@{
+        Left = $Left; Right = $Left + $Width
+        Top = $Top; Bottom = $Top + $Height
+        Width = $Width; Height = $Height
+    }
+}
+
+$dialog = New-Rect 100 100 500 400
+$label = New-Rect 120 400 50 16
+if (-not (Test-FilenameRow $dialog $label (New-Rect 175 396 280 24))) {
+    throw 'Writable edit geometry on the filename row missed'
+}
+foreach ($otherRect in @(
+    (New-Rect 175 421 280 24)
+    (New-Rect 110 396 40 24)
+    (New-Rect 155 396 280 24)
+    (New-Rect 175 396 430 24)
+    (New-Rect 175 396 0 24)
+    (New-Rect 175 414 280 24)
+)) {
+    if (Test-FilenameRow $dialog $label $otherRect) { throw 'Unsafe filename row geometry matched' }
+}
 Write-Output 'Filename selector fixtures passed'
