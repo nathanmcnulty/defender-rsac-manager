@@ -186,10 +186,11 @@ public class PolicyTests
         var xml = Fixture("demo.mobileconfig").Replace("<key>dlp</key>",
             "<key>futurePreference</key><dict><key>flag</key><true/></dict><key>dlp</key>");
         var profile = MacMobileConfig.Import(xml);
-        AssertXmlEqual(xml, profile.Export());
+        Assert.Equal(xml, profile.Export());
 
         var updated = profile.EditPolicy(p => p["rules"]![0]!["name"] = "Changed <&>");
         var output = updated.Export();
+        Assert.StartsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>", output);
         var reimported = MacMobileConfig.Import(output);
         Assert.Equal("Changed <&>", reimported.Policy.Snapshot()["rules"]![0]!["name"]!.GetValue<string>());
 
@@ -206,10 +207,9 @@ public class PolicyTests
     [InlineData("UTF-8", "UTF-8")]
     public void MobileConfigExportDeclaresTheEmittedEncoding(string inputEncoding, string expectedEncoding)
     {
-        var profile = MacMobileConfig.Create(MacPolicy.Import(Fixture("deny_removable_media_except_kingston.json")),
-            "org.example.device-control", "Test café");
+        var xml = Fixture("demo.mobileconfig").Replace("Microsoft Defender settings", "Test café", StringComparison.Ordinal);
         var declaration = $"<?xml version='1.0' encoding = '{inputEncoding}' standalone='yes'?>";
-        var body = "\r\n<!-- preserve whitespace -->\r\n" + profile.Export();
+        var body = "\r\n<!-- preserve whitespace -->\r\n" + xml[(xml.IndexOf("?>", StringComparison.Ordinal) + 2)..];
         var exported = MacMobileConfig.Import("\uFEFF" + declaration + body).Export();
         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(exported));
 
@@ -225,7 +225,10 @@ public class PolicyTests
         var policy = MacPolicy.Import(Fixture("deny_removable_media_except_kingston.json"));
         var profile = MacMobileConfig.Create(policy, "org.example.device-control", "Test & Sample");
         var xml = profile.Export();
+        Assert.StartsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>", xml);
         var document = XDocument.Parse(xml);
+        Assert.Equal("-//Apple//DTD PLIST 1.0//EN", document.DocumentType?.PublicId);
+        Assert.Equal("http://www.apple.com/DTDs/PropertyList-1.0.dtd", document.DocumentType?.SystemId);
         var feature = document.Descendants("string").Single(value => value.Value == "DC_in_dlp");
         Assert.Equal("enabled", feature.ElementsAfterSelf().Single(e => e.Name == "string").Value);
         var uuids = document.Descendants("key").Where(k => k.Value == "PayloadUUID")

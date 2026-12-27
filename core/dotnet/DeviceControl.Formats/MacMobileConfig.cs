@@ -71,7 +71,10 @@ public sealed class MacMobileConfig
     {
         PolicyValidationException.ThrowIfInvalid(Validate());
         if (source is null)
-            return PolicyXml.Write(profile);
+        {
+            // Exported profiles are written as UTF-8. Put the declaration before any preserved whitespace.
+            return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + PolicyXml.Write(profile);
+        }
 
         var encoding = profile.Declaration?.Encoding;
         if (string.IsNullOrEmpty(encoding) || encoding.Equals("utf-8", StringComparison.OrdinalIgnoreCase))
