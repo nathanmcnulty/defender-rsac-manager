@@ -10,6 +10,7 @@ using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
 using DeviceControl.Desktop;
 using DeviceControl.Desktop.Hunting;
+using DeviceControl.Desktop.Policies;
 using DeviceControl.Hunting;
 using DeviceControl.Projects;
 
@@ -18,6 +19,22 @@ internal sealed partial class FixtureApp
     private static async Task ExerciseReviewedMediaProposal(IClassicDesktopStyleApplicationLifetime desktop,
         MainWindow window, ScriptedPicker pickers, string root, string projectPath)
     {
+        PolicyInspectionField allowRead = new("Allow", "Read");
+        PolicyInspectionField allowWrite = new("Allow", "Write");
+        PolicyInspectionField denyExecute = new("Deny", "Execute");
+        var item = new PolicyItem(PolicyItemKind.Rule, 0, FirstWindowsId, "Entry order fixture");
+        var before = new PolicyDetail(item, false, null, null, "before", [allowRead, denyExecute, allowWrite]);
+        string FormatChange(params PolicyInspectionField[] inspection) =>
+            PolicyComparisonWindow.Format(new([new(PolicyChangeKind.Modified, before,
+                before with { Payload = "after", Inspection = inspection })], false, true));
+        Require(FormatChange(allowWrite, denyExecute, allowRead).Contains(
+                "Allow: [1] Read / [2] Write → [1] Write / [2] Read", StringComparison.Ordinal) &&
+            FormatChange(allowRead, allowWrite, denyExecute).Contains(
+                "Inspected fields appear in a different order.", StringComparison.Ordinal) &&
+            FormatChange(allowRead, denyExecute, allowWrite).Contains(
+                "Source differs. Review the original fields", StringComparison.Ordinal),
+            "Comparison did not distinguish repeated values, relative field order and source-only changes.");
+
         var session = window.Session;
         var project = session.RequireProject();
         var draft = project.DenyDrafts.Single();
@@ -282,6 +299,12 @@ internal sealed partial class FixtureApp
         var report = comparison.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Policy comparison").Text!;
         Require(report.Contains("Added · Group") && report.Contains("Modified · Rule") &&
             report.Contains(draft.Identifier), "Comparison did not show the literal group and modified rule.");
+        var changeSummary = comparison.GetVisualDescendants().OfType<TextBlock>()
+            .Single(label => label.Text == "Exported files differ · 1 added · 1 modified");
+        var exclusionLine = report.IndexOf("Excluded groups: (none) → ", StringComparison.Ordinal);
+        Require(!changeSummary.GetVisualAncestors().OfType<ScrollViewer>().Any() &&
+            exclusionLine >= 0 && exclusionLine < report.IndexOf("Full item details", StringComparison.Ordinal),
+            "The comparison hid the new exclusion below the full item details.");
         var current = session.RequireProject();
         var candidate = current.Policies.Single(policy => !project.Policies.Contains(policy));
         Require(candidate.Id != original.Id && current.Policies.Contains(original) &&
