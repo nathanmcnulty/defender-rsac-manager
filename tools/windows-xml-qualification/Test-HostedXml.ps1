@@ -50,6 +50,22 @@ $directory = Join-Path $env:RUNNER_TEMP ('device-control-xml-' + [guid]::NewGuid
 dotnet run --project (Join-Path $PSScriptRoot 'ExportFixture.csproj') --configuration Release -- $directory
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture export failed.' }
 
+$packagedHashes = [ordered]@{
+    'legacy-copy/Groups.xml' = 'a5272a831da32dd89417327e038926405b5ea5c981294957b2c2d9a3d7a871a7'
+    'legacy-copy/PolicyRules.xml' = '56f94268331a86dda56bfc1ccec149336ae4ad294e19b787cbaf27c7a1d0ad5a'
+    'reviewed-exception/Groups.xml' = '144621ac64fcce6126762c5b4c87a66dc071a8d0c1ddfc875dca6e99f7c5dd11'
+    'reviewed-exception/PolicyRules.xml' = '57f793d8f4baff75a58684daf5718472b863653f23ac872890f3c9c107e79305'
+}
+$packagedName = 'packaged-b71eb2d'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot $packagedName) -Destination $directory -Recurse
+foreach ($file in $packagedHashes.Keys) {
+    $path = Join-Path (Join-Path $directory $packagedName) $file
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $packagedHashes[$file]) {
+        throw "Packaged fixture does not match its retained export hash: $file"
+    }
+}
+Write-Evidence 'Packaged fixture source: b71eb2d644dd411e0a529da3407384c820147f29, Linux native handoffs'
+
 $allPassed = $true
 $cliRejectedCount = 0
 $fixtures = [ordered]@{
@@ -58,6 +74,9 @@ $fixtures = [ordered]@{
     'modern-root/Groups.xml' = '-Groups'
     'starter/Groups.xml' = '-Groups'
     'starter/PolicyRules.xml' = '-Rules'
+}
+foreach ($file in $packagedHashes.Keys) {
+    $fixtures["$packagedName/$file"] = if ($file.EndsWith('/Groups.xml')) { '-Groups' } else { '-Rules' }
 }
 foreach ($file in $fixtures.Keys) {
     $path = Join-Path $directory $file
