@@ -18,6 +18,40 @@ public sealed class WindowsPolicy
     public static WindowsPolicy Import(string groupsXml, string rulesXml) =>
         new(PolicyXml.Parse(groupsXml), PolicyXml.Parse(rulesXml));
 
+    public static WindowsPolicy CreateRemovableMediaWriteBlock()
+    {
+        var groupId = Guid.NewGuid().ToString("B");
+        // Device write (2) and file-system write (16).
+        const int denyWriteMask = 2 | 16;
+        var groups = $"""
+            <PolicyGroups>
+              <Group Id="{groupId}" Type="Device">
+                <Name>All removable media</Name>
+                <MatchType>MatchAny</MatchType>
+                <DescriptorIdList>
+                  <PrimaryId>RemovableMediaDevices</PrimaryId>
+                </DescriptorIdList>
+              </Group>
+            </PolicyGroups>
+            """;
+        var rules = $"""
+            <PolicyRules>
+              <PolicyRule Id="{Guid.NewGuid():B}">
+                <Name>Block writes to removable media</Name>
+                <IncludedIdList>
+                  <GroupId>{groupId}</GroupId>
+                </IncludedIdList>
+                <Entry Id="{Guid.NewGuid():B}">
+                  <Type>Deny</Type>
+                  <Options>0</Options>
+                  <AccessMask>{denyWriteMask}</AccessMask>
+                </Entry>
+              </PolicyRule>
+            </PolicyRules>
+            """;
+        return Import(groups, rules);
+    }
+
     public (XDocument Groups, XDocument Rules) Snapshot() => (new(groups), new(rules));
 
     /// <summary>Apply edits to detached documents. Returns a new policy only if validation succeeds.</summary>

@@ -221,6 +221,24 @@ new pair using the [native lab procedure](release-gates.md#native-validation).
 See the [export rollback details](../app/DeviceControl.Desktop/README.md#native-ui-regression-harness)
 for how the app handles occupied destinations.
 
+## Start a Windows policy without XML
+
+In current-source builds, open or create a project, switch to **Windows**, and
+choose **Policies → Create Windows starter**. Review the scope before choosing
+**Create starter**. The template denies device and file-system writes across
+the removable-media class. It adds no read or execute rule. The endpoint’s
+other policies and default behavior still apply.
+
+To narrow the rule to a specific drive, keep the starter as a baseline and
+choose **Create working copy**. In the copy, create an inventory-backed group
+for the drive and replace **All removable media** in the rule’s included groups
+with the new group. Save, compare the copy against the starter, and export a
+compared handoff. Use the lab steps in the report before applying a policy.
+
+See [Microsoft’s device control policy reference](https://learn.microsoft.com/en-us/defender-endpoint/device-control-policies)
+and the [GPO group examples](https://github.com/microsoft/mdatp-devicecontrol/tree/main/windows/device/Group%20Policy)
+for the Windows group, rule, and access-mask conventions.
+
 ## Create a Windows policy group from inventory
 
 In current-source builds, open a Windows policy that passes offline checks and

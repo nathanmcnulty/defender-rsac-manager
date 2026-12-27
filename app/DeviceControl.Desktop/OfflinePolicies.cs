@@ -57,6 +57,12 @@ internal sealed class OfflinePolicies(ProjectSession session)
         return policy;
     }
 
+    internal ProjectPolicy CreateWindowsStarter()
+    {
+        var (groups, rules) = WindowsPolicy.CreateRemovableMediaWriteBlock().Export();
+        return Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Removable media write block", groups, rules);
+    }
+
     internal void Edit(ProjectPolicy policy, PolicyItem item, PolicyEdit edit)
     {
         var project = session.RequireProject();
