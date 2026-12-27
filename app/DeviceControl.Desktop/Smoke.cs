@@ -98,7 +98,8 @@ internal static class Smoke
         var media = MappingInput.FromHunting(DevicePlatform.Windows, deny).ToPeripheralCandidate()
             ?? throw new InvalidOperationException("Hunting fixture did not produce a Windows inventory candidate.");
 
-        if (!File.Exists(file))
+        var reopeningExistingProject = File.Exists(file);
+        if (!reopeningExistingProject)
         {
             Require(!Directory.EnumerateFileSystemEntries(root).Any(), "The smoke project directory must be dedicated and empty on first launch.");
             session.Create(file, ProjectName);
@@ -170,10 +171,18 @@ internal static class Smoke
         var reopenedTarget = policies.Targets(Platform.Windows).Single();
         Require(draft.PolicyId == storedWindows.Id && draft.RuleId == RuleId &&
             reopenedTarget.Rules.Single().Id == draft.RuleId && draft.Operation == "Write" &&
-            draft.RowNumber == deny.RowNumber && draft.OtherMatches == 0 && draft.MissingIdentifiers == 1 &&
-            draft.Provenance?.MediaEvidence is { SameModelObservations: 1, IncompleteObservations: 1 } &&
-            OfflinePolicies.HasReviewBinding(draft),
+            draft.RowNumber == deny.RowNumber && draft.MissingIdentifiers == 1,
             "Hunting draft evidence or its target references changed.");
+        // The pinned older build counted the same-model row as an identifier match.
+        // Its saved review predates corroborated media evidence and review bindings.
+        var legacyDraft = reopeningExistingProject &&
+            draft.Provenance is null or { MediaEvidence: null, ReviewBindingSha256: null };
+        Require(legacyDraft
+            ? draft.OtherMatches == 1
+            : draft.OtherMatches == 0 &&
+              draft.Provenance?.MediaEvidence is { SameModelObservations: 1, IncompleteObservations: 1 } &&
+              OfflinePolicies.HasReviewBinding(draft),
+            "Hunting draft match evidence changed.");
         await CheckView<HuntingEditor>(window, 2);
         Marker("Hunting");
 
