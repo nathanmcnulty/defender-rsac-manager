@@ -15,7 +15,7 @@ separate lab qualifications.
 | Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | See the [offline review candidate](#offline-review-candidate) for the latest archive digests and lifecycle results. |
 | Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for the [offline review candidate](#offline-review-candidate). Its Windows and macOS picker walkthroughs remain open. [Earlier picker evidence](#offline-policy-handoff-candidate) |
 | Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Defender accepted the exact [reviewed exception pilot](#reviewed-exception-pilot) XML. Parsing the [guided starter](#guided-windows-starter-candidate) XML and observing endpoint enforcement remain open. |
-| macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | Open |
+| macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | The selected Linux package passed independent schema and XML plist checks of its exported macOS formats. Native macOS checks, profile application, and enforcement remain open. |
 | Graph authentication | Test browser authorization code with PKCE and loopback on all three OSes using the authorized tenant and the default Graph PowerShell client, Microsoft Graph Command Line Tools (14d82eec-204b-4c2f-b7e8-296a70dab67e). Check delegated scopes, MFA and Conditional Access. Record successful `form_post` evidence separately from whether Microsoft’s February 23, 2027 service enforcement was in effect. The announced browser response requirement applies to the default client; customer-owned registrations are excluded. If the direct gate fails, verify the process-scoped PowerShell 7 helper with Microsoft.Graph.Authentication 2.37 or later. | Open |
 | Live hunting and exception draft | Execute the Graph v1 hunting presets in the lab, and record a known lab deny event. Require the applicable preset and its exported CSV to contain that event’s device, operation and rule, then convert the same row to a local draft with a target, affected deny rule, operation, specific identifier and wider-match confirmation. | Open |
 | Windows Intune | Import native Windows profiles and reusable groups. Preview then create and update disposable, unassigned resources and verify read-back. Check both clone-for-profile and in-place behavior. | Open |
@@ -59,6 +59,23 @@ import, an explicit PolicyGroups working copy, and a reviewed exception. The
 recipient verifier accepted both compared handoffs with their manifest digests
 pinned. The original XML was preserved. Cancelling Save a copy retained the
 pending edit, and retry saved it only to the copy.
+
+On the same selected Linux archive, a separate GTK walkthrough imported
+synthetic macOS v2 JSON and an XML mobileconfig, edited a rule name in each
+working copy, compared each copy against its original, and exported both
+compared handoffs. Reopening the saved project preserved both originals
+byte-for-byte and retained the two edited copies. The recipient verifier
+validated both handoffs against independently computed manifest digests.
+
+Ajv 8.20.0 validated the standalone and embedded JSON against the
+[pinned Microsoft Draft 2019-09 schema](https://github.com/microsoft/mdatp-devicecontrol/blob/ae2e00ee7f12e024f931357b6e5a22bf589c4053/macOS/policy/device_control_policy_schema.json).
+Python plistlib parsed the original exported bytes in explicit XML mode and
+confirmed that unrelated profile settings and the sibling payload were
+preserved. On Python 3.13, automatic plist detection rejected this edited
+export's leading newline and DOCTYPE without a preceding XML declaration.
+The walkthrough establishes Linux GTK and offline format evidence. The
+selected macOS archive's native pickers, Apple plist validation, profile
+application, and enforcement remain open.
 
 Defender `4.18.26100.4` accepted all four XML files from the two exact
 [packaged Linux handoffs](../tools/windows-xml-qualification/packaged-b71eb2d).
