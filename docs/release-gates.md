@@ -13,7 +13,7 @@ separate lab qualifications.
 | --- | --- | --- |
 | Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Avalonia selected. Comparable macOS total memory remains open. [Decision and evidence](desktop-framework.md) |
 | Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | See the [offline review candidate](#offline-review-candidate) for the latest archive digests and lifecycle results. |
-| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for the [earlier guided starter candidate](#guided-windows-starter-candidate). See the [offline review candidate](#offline-review-candidate) for the newer archives. [Earlier picker evidence](#offline-policy-handoff-candidate) |
+| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for the [offline review candidate](#offline-review-candidate). Its Windows and macOS picker walkthroughs remain open. [Earlier picker evidence](#offline-policy-handoff-candidate) |
 | Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Defender accepted the exact [reviewed exception pilot](#reviewed-exception-pilot) XML. Parsing the [guided starter](#guided-windows-starter-candidate) XML and observing endpoint enforcement remain open. |
 | macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | Open |
 | Graph authentication | Test browser authorization code with PKCE and loopback on all three OSes using the authorized tenant and the default Graph PowerShell client, Microsoft Graph Command Line Tools (14d82eec-204b-4c2f-b7e8-296a70dab67e). Check delegated scopes, MFA and Conditional Access. Record successful `form_post` evidence separately from whether Microsoft’s February 23, 2027 service enforcement was in effect. The announced browser response requirement applies to the default client; customer-owned registrations are excluded. If the direct gate fails, verify the process-scoped PowerShell 7 helper with Microsoft.Graph.Authentication 2.37 or later. | Open |
@@ -45,9 +45,18 @@ Authenticode signatures and exercised the repacked signed archive.
 | macOS arm64, unsigned and unnotarized | `359bf445d8426642b12b84c23e153fa84b2b313478a6b0edafbe2a5b8ae0ef0c` | Passed from Preview 3. Pinned .NET 8 archive verification passed, with that native replacement pending |
 
 The Linux and macOS native replacement runs preserved the project and lock
-bytes through reopen and removal. Selected-archive native picker results
-are still pending. Lab validation of the earlier exact
-Windows exports and observed endpoint enforcement remain open.
+bytes through reopen and removal.
+
+The selected Linux archive passed a native GTK walkthrough on an isolated X11
+display. It covered selective CSV import, project save and reopen, legacy XML
+import, an explicit PolicyGroups working copy, and a reviewed exception. The
+recipient verifier accepted both compared handoffs with their manifest digests
+pinned. The original XML was preserved. Cancelling Save a copy retained the
+pending edit, and retry saved it only to the copy.
+
+The Windows and macOS picker walkthroughs remain open. Lab validation of the
+earlier exact Windows exports and observed endpoint enforcement also remain
+open.
 
 ## Guided Windows starter candidate
 
