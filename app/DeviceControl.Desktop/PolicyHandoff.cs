@@ -21,7 +21,7 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
 
         var payloads = editor.Export(format);
         var revision = OfflinePolicies.PolicyDigest(policy);
-        var files = payloads.Append(new PolicyFile(ReportName, Review(editor.Report, revision, comparison))).ToArray();
+        var files = payloads.Append(new PolicyFile(ReportName, Review(editor.Report, revision, comparison, baselineDigest))).ToArray();
         var manifest = new Manifest(1, CurrentVersion(), editor.Platform.ToString(), format.ToString(), revision,
             baselineDigest, files.Select(file => new ManifestFile(file.Name, Hash(Encoding.UTF8.GetBytes(file.Text)))).ToArray());
         var manifestText = JsonSerializer.Serialize(manifest, ManifestOptions) + Environment.NewLine;
@@ -96,7 +96,7 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
 
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private static string Review(PolicyReport report, string revision, PolicyComparison? comparison)
+    private static string Review(PolicyReport report, string revision, PolicyComparison? comparison, string? baselineDigest)
     {
         var lines = new List<string>
         {
@@ -111,6 +111,11 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
             ""
         };
 
+        if (baselineDigest is not null)
+        {
+            lines.Add($"Baseline revision: `{baselineDigest}`.");
+            lines.Add("");
+        }
         if (comparison is null)
             lines.Add("No baseline was selected for this handoff.");
         else if (!comparison.FilesDiffer)
@@ -122,12 +127,15 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
                 lines.Add($"- {change.Kind} {change.Item.Kind} `{Guid.Parse(change.Item.Id):D}`");
                 if (change.Before is not { } before || change.After is not { } after)
                     continue;
+                var firstDetail = lines.Count;
                 if (before.Item.Name != after.Item.Name)
                     lines.Add("  - Name changed.");
-                if (before.Include != after.Include || before.Exclude != after.Exclude)
-                    lines.Add("  - Included or excluded group references changed.");
+                AddReferenceChange(lines, "Included", before.Include, after.Include);
+                AddReferenceChange(lines, "Excluded", before.Exclude, after.Exclude);
                 if (!before.Inspection.SequenceEqual(after.Inspection))
                     lines.Add("  - Configured details changed.");
+                if (lines.Count == firstDetail)
+                    lines.Add("  - Source changed outside the inspected fields.");
             }
             if (comparison.OrderChanged)
                 lines.Add("- The order of existing groups or rules changed.");
@@ -147,6 +155,21 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
             "",
             "The report omits project inventory, Hunting results, and project labels. Policy files contain their original identifiers and values."]);
         return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+    }
+
+    private static void AddReferenceChange(List<string> lines, string kind, string? before, string? after)
+    {
+        if (before == after)
+            return;
+        if (before is null || after is null)
+        {
+            lines.Add($"  - {kind} group reference structure changed. Review the policy source.");
+            return;
+        }
+
+        var beforeCount = PolicyEditorService.ParseGroupReferences(before).Length;
+        var afterCount = PolicyEditorService.ParseGroupReferences(after).Length;
+        lines.Add($"  - {kind} group references changed ({beforeCount} before, {afterCount} after).");
     }
 
     private static string NativeChecks(PolicyFileFormat format) => format switch

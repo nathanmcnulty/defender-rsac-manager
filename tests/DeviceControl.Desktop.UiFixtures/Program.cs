@@ -361,8 +361,14 @@ internal sealed partial class FixtureApp : Application
                     StringComparison.OrdinalIgnoreCase), "A manifest checksum did not match the final file bytes.");
             }
             var report = File.ReadAllText(Path.Combine(folder, PolicyHandoff.ReportName));
-            Require(report.Contains("Included or excluded group references changed.", StringComparison.Ordinal) &&
-                report.Contains("MpCmdRun.exe", StringComparison.Ordinal) && !report.Contains(baseline.Name, StringComparison.Ordinal),
+            Require(report.Contains($"Baseline revision: `{OfflinePolicies.PolicyDigest(baseline)}`.", StringComparison.Ordinal) &&
+                report.Contains("Included group references changed (1 before, 1 after).", StringComparison.Ordinal) &&
+                !report.Contains("Excluded group references changed", StringComparison.Ordinal) &&
+                report.Contains("MpCmdRun.exe", StringComparison.Ordinal) &&
+                !report.Contains(baseline.Name, StringComparison.Ordinal) &&
+                !report.Contains("Synthetic Windows rule", StringComparison.Ordinal) &&
+                !report.Contains(FirstWindowsId, StringComparison.Ordinal) &&
+                !report.Contains(SecondWindowsId, StringComparison.Ordinal),
                 "The report lost useful review guidance or included a project label.");
 
             var corrupted = new PolicyHandoff(new PolicyExport((source, target) =>

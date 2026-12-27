@@ -274,8 +274,9 @@ Available in current source after Preview 2.
    the differences before choosing **Export compared handoff**. For an export
    without a baseline, choose **Export handoff** from the Policies view.
 5. Choose a parent folder. The app creates a new handoff folder with the
-   policy files, `Review.md`, and `manifest.json`. Follow the native
-   validation steps in the report. If the app reports an incomplete handoff,
+   policy files, `Review.md`, and `manifest.json`. A compared report
+   identifies the baseline revision and summarizes changed group references.
+   Follow the native validation steps in the report. If the app reports an incomplete handoff,
    start a fresh export.
 
 From a source checkout with Python 3.9 or later, run the
