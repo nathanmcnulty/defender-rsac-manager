@@ -29,7 +29,10 @@ const string rules = """
     """;
 
 var directory = Directory.CreateDirectory(args.Single()).FullName;
-WritePair(WindowsPolicy.Import(groups, rules), directory);
+var legacy = WindowsPolicy.Import(groups, rules);
+WritePair(legacy, directory);
+var modernRoot = legacy.Edit((document, _) => document.Root!.Name = "PolicyGroups");
+WritePair(modernRoot, Directory.CreateDirectory(Path.Combine(directory, "modern-root")).FullName);
 WritePair(WindowsPolicy.CreateRemovableMediaWriteBlock(),
     Directory.CreateDirectory(Path.Combine(directory, "starter")).FullName);
 

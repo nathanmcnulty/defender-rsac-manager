@@ -17,7 +17,7 @@ if ($LASTEXITCODE -ne 0 -or $commit -ne $env:GITHUB_SHA) {
 }
 Write-Evidence "Commit: $commit"
 Write-Evidence "Runner: windows-2025, image $env:ImageVersion"
-Write-Evidence 'Fixture: tools/windows-xml-qualification/Program.cs, legacy round trip and WindowsPolicy.CreateRemovableMediaWriteBlock().Export()'
+Write-Evidence 'Fixture: tools/windows-xml-qualification/Program.cs, legacy round trip, root-only PolicyGroups variant, and write-block starter'
 
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -55,6 +55,7 @@ $cliRejectedCount = 0
 $fixtures = [ordered]@{
     'Groups.xml' = '-Groups'
     'PolicyRules.xml' = '-Rules'
+    'modern-root/Groups.xml' = '-Groups'
     'starter/Groups.xml' = '-Groups'
     'starter/PolicyRules.xml' = '-Rules'
 }
@@ -73,6 +74,7 @@ foreach ($file in $fixtures.Keys) {
 
     Write-Evidence "$file MpCmdRun exit status: $status"
     $result = Get-HostedXmlResult -Status $status -Mode $mode -Output $output
+    Write-Evidence "$file parser result: $($result.Outcome)"
     foreach ($line in $result.Diagnostics) { Write-Evidence "$file diagnostic: $line" }
     if ($result.Outcome -eq 'CliRejected') { $cliRejectedCount++ }
     if ($result.Outcome -ne 'Passed') {
@@ -81,7 +83,7 @@ foreach ($file in $fixtures.Keys) {
 }
 
 if ($allPassed) {
-    Write-Evidence 'PASSED: hosted native parser validated both synthetic policy pairs. Endpoint enforcement and lab qualification remain open.'
+    Write-Evidence 'PASSED: hosted native parser validated all synthetic XML inputs. Endpoint enforcement and lab qualification remain open.'
 } elseif ($cliRejectedCount -eq $fixtures.Count) {
     Write-Evidence 'SKIPPED: the hosted MpCmdRun rejected the parser command for all synthetic exports.'
 } else {
