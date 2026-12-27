@@ -61,6 +61,15 @@ files in each handoff. After a simulated save conflict, cancelling **Save a
 copy** kept the unsaved edit available. Retrying saved it to a new project
 and preserved the conflicted original byte-for-byte.
 
+The starter generator and policy format sources match the staged product
+source. A hosted Windows run at `40cf47f` generated a fresh starter pair
+and Defender `4.18.26110.10` accepted both files. Groups reported no
+dependency loop. The overall run failed because the separate legacy
+`Groups` root fixture returned `0x80070057`. Its Rules XML passed.
+The starter hashes in the run identify that newly generated pair. Parsing
+the previously retained Windows lab exports remains open.
+[Hosted parser results and exact fixture hashes](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52077367362)
+
 **Release gates still open for this candidate**
 
 - Record native picker workflows on the selected Windows x64 and macOS arm64
