@@ -263,3 +263,16 @@ repository the opted-in workflow artifacts are available through the run
 until they expire.
 Use the release assembler to verify the exact archives before attaching them
 to a draft release.
+
+### Hosted Windows native project picker pilot
+
+Manually dispatch **Hosted Windows native project picker pilot** from canonical
+`main`. It downloads the pinned signed Windows candidate and compares the full
+extracted inventory before launching. The pilot requires an interactive runner
+session. UI Automation targets the launched process and its owned native dialogs.
+The workflow reports named pass/fail checks and removes its temporary files.
+
+The pilot covers saving the synthetic offline sample, closing it, and reopening
+it through the native project picker. It checks the reopened status, sample
+JSON, and byte preservation. CSV pickers, other picker paths, and office endpoints
+remain outside this pilot.
