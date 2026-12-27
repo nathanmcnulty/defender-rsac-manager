@@ -15,6 +15,11 @@ from zipfile import ZipFile
 from desktop import PLATFORMS, PRODUCT, sha256, tree_fingerprint, verify_bundle_links, verify_lifecycle
 
 PINS = Path(__file__).with_name("upgrade-pins.json")
+WINDOWS_PREVIEW_2 = {
+    "tag": "v0.1.0-preview.2",
+    "source_sha": "30bb3beab2a8e4afa12ab6e05c99e396eeff71cf",
+    "sha256": {"win-x64": "23a94ad68b63ea2c831d214e2c1744690aa5011a003f0040d7084266aa9a327f"},
+}
 
 
 def verify_artifact(directory, pin, rid, staging, *, full_payload=False, include_links=False):
@@ -89,30 +94,45 @@ def inspect_payload(snapshot, rid, entry, expected, *, full_payload, links=None)
         name.removeprefix(prefix): digest for name, digest in inventory.items()
         if name.startswith(prefix)
     }
-    if actual != expected:
+    if expected is not None and actual != expected:
         scope = "candidate extraction-root" if full_payload else "historical executable-root"
         raise RuntimeError(f"{snapshot.name}: archive differs from {scope} inventory")
     return inventory
 
 
 def verify_candidate(args, baseline_pin, candidate_pin, temp):
-    baseline, digest, entry, legacy_payload = verify_artifact(
-        args.earlier.resolve(), baseline_pin, args.rid, temp / "baseline-archive"
-    )
+    if "tag" in baseline_pin:
+        if args.rid != "win-x64":
+            raise RuntimeError("The published Preview 2 baseline is pinned only for Windows x64")
+        baseline = temp / args.earlier.name
+        shutil.copyfile(args.earlier, baseline)
+        digest = baseline_pin["sha256"][args.rid]
+        if sha256(baseline) != digest:
+            raise RuntimeError("Published Preview 2 baseline SHA-256 mismatch")
+        app = PRODUCT.stem
+        entry = Path(app, f"{app}.exe")
+        # The trusted archive digest covers every file. Derive the comparison
+        # inventory only after matching the independently pinned release digest.
+        baseline_payload = inspect_payload(baseline, args.rid, entry, None, full_payload=True)
+        baseline_reference = {"release_tag": baseline_pin["tag"]}
+    else:
+        baseline, digest, entry, legacy_payload = verify_artifact(
+            args.earlier.resolve(), baseline_pin, args.rid, temp / "baseline-archive"
+        )
+        baseline_payload = inspect_payload(baseline, args.rid, entry, legacy_payload, full_payload=False)
+        baseline_reference = {"run_id": baseline_pin["run_id"]}
     candidate, candidate_digest, candidate_entry, candidate_payload, links = verify_artifact(
         args.later.resolve(), candidate_pin, args.rid, temp / "candidate-archive",
         full_payload=True, include_links=True,
     )
     if entry != candidate_entry:
         raise RuntimeError("Replacement uses a different archive entrypoint")
-    baseline_payload = inspect_payload(baseline, args.rid, entry, legacy_payload, full_payload=False)
     inspect_payload(candidate, args.rid, entry, candidate_payload, full_payload=True, links=links)
 
     receipt = {
         "rid": args.rid,
         "artifacts": {
-            "baseline": {"source_sha": baseline_pin["source_sha"], "run_id": baseline_pin["run_id"],
-                         "sha256": digest},
+            "baseline": {"source_sha": baseline_pin["source_sha"], **baseline_reference, "sha256": digest},
             "candidate": {"source_sha": candidate_pin["source_sha"], "sha256": candidate_digest},
         },
         "lifecycle": None,
@@ -135,9 +155,13 @@ def main():
     parser.add_argument("later", type=Path, help="artifact directory from run 46733211210 (candidate mode: candidate)")
     parser.add_argument("--candidate-source-sha", help="independently known full candidate commit SHA")
     parser.add_argument("--candidate-sha256", help="independently known candidate archive SHA-256")
+    parser.add_argument("--windows-preview-2", action="store_true",
+                        help="use the published Windows x64 Preview 2 ZIP as the earlier argument")
     parser.add_argument("--verify-only", action="store_true", help="verify without launching")
     args = parser.parse_args()
     candidate_mode = args.candidate_source_sha is not None or args.candidate_sha256 is not None
+    if args.windows_preview_2 and (not candidate_mode or args.rid != "win-x64"):
+        parser.error("--windows-preview-2 requires Windows x64 candidate mode")
     if candidate_mode:
         if not re.fullmatch(r"[0-9a-fA-F]{40}", args.candidate_source_sha or "") or not re.fullmatch(
             r"[0-9a-fA-F]{64}", args.candidate_sha256 or ""
@@ -156,7 +180,7 @@ def main():
 
     pins = json.loads(PINS.read_text(encoding="utf-8"))
     if candidate_mode:
-        baseline_pin = pins["later"]
+        baseline_pin = WINDOWS_PREVIEW_2 if args.windows_preview_2 else pins["later"]
         if (candidate_pin["source_sha"] == baseline_pin["source_sha"]
                 or candidate_pin["sha256"][args.rid] == baseline_pin["sha256"][args.rid]):
             parser.error("Candidate source SHA and archive digest must differ from the baseline")

@@ -108,6 +108,21 @@ native extractions before the first launch, then runs product smoke across
 the replacement and verifies that the external project and lock survive
 replacement and removal.
 
+### Check the signed Windows candidate against the public Preview 2 archive
+
+The manual **Hosted Windows preview upgrade** workflow downloads the published
+Windows x64 Preview 2 ZIP and the pinned signed candidate from its signing run.
+It verifies the public baseline ZIP against a pinned release digest and derives
+its file inventory from those bytes. The candidate uses its signed build
+manifest and independently pinned archive digest. The workflow reports native
+replacement and project preservation. Native picker and enforcement checks
+have separate evidence.
+
+To verify both archives locally, pass the Preview 2 ZIP as the earlier
+argument and the candidate artifact directory as the later argument. Include
+`--windows-preview-2` and both candidate pin options. Use `--verify-only`
+for archive checks without a Windows desktop.
+
 ## Windows Artifact Signing candidate
 
 Use **Sign Windows desktop candidate** in GitHub Actions and dispatch from
