@@ -227,11 +227,16 @@ public static class PickerWindows
         if ($matchesById.Count -eq 1) { return $matchesById.Values | Select-Object -First 1 }
     }
 
-    function Select-MnemonicFilenameEdit($Candidates, [string]$BeforeId, [string]$FocusedId) {
-        if (-not $BeforeId -or -not $FocusedId -or $BeforeId -ceq $FocusedId) { return }
+    function Find-EligibleFocusedEdit($Candidates, [string]$FocusedId) {
+        if (-not $FocusedId) { return }
         foreach ($candidate in $Candidates) {
             if ($candidate.Writable -and $candidate.RuntimeId -ceq $FocusedId) { return $candidate }
         }
+    }
+
+    function Select-MnemonicFilenameEdit($Candidates, [string]$BeforeId, [string]$FocusedId) {
+        if (-not $BeforeId -or $BeforeId -ceq $FocusedId) { return }
+        Find-EligibleFocusedEdit $Candidates $FocusedId
     }
 
     function Get-FilenameCandidates($Dialog, [IntPtr]$DialogHandle, [string]$Verb) {
@@ -325,7 +330,33 @@ public static class PickerWindows
         # Microsoft documents Alt+N as File name focus in Open and Save As.
         # The chord is attempted once, only in the foreground owned dialog.
         $beforeId = Get-DialogFocusedId $DialogHandle
-        if (-not $beforeId -or -not [PickerWindows]::SendFilenameMnemonic($DialogHandle, $mainHandle, $AppId)) {
+        if (Find-EligibleFocusedEdit $Candidates $beforeId) {
+            # Move off an initially focused edit without invoking a dialog action.
+            $cancelButtons = @(
+                Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Button) |
+                    Where-Object {
+                        $_.Current.AutomationId -ceq '2' -and $_.Current.Name -cin @('Cancel', '&Cancel')
+                    }
+            )
+            if ($cancelButtons.Count -ne 1) { throw 'Unique dialog Cancel button unavailable' }
+            $cancel = $cancelButtons[0]
+            $cancelId = $cancel.GetRuntimeId() -join ','
+            if (-not $cancelId -or $cancelId -ceq $beforeId -or
+                $cancel.Current.ProcessId -ne $AppId -or
+                (Get-DialogFocusedId $DialogHandle) -cne $beforeId) {
+                throw 'Cannot establish a safe focus baseline'
+            }
+            $cancel.SetFocus()
+            $focusUntil = [Math]::Min(70, $deadline.Elapsed.TotalSeconds + 2)
+            do {
+                $beforeId = Get-DialogFocusedId $DialogHandle
+                if ($beforeId -ceq $cancelId) { break }
+                Start-Sleep -Milliseconds 100
+            } while ($deadline.Elapsed.TotalSeconds -lt $focusUntil)
+            if ($beforeId -cne $cancelId) { throw 'Dialog Cancel button did not receive focus' }
+        }
+        if (-not $beforeId -or (Get-DialogFocusedId $DialogHandle) -cne $beforeId -or
+            -not [PickerWindows]::SendFilenameMnemonic($DialogHandle, $mainHandle, $AppId)) {
             throw 'Filename focus mnemonic unavailable'
         }
         $until = [Math]::Min(70, $deadline.Elapsed.TotalSeconds + 2)

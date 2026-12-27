@@ -9,7 +9,7 @@ if ($errors) { throw ($errors -join [Environment]::NewLine) }
 $selectors = $driver.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-        $node.Name -in @('Select-FilenameEdit', 'Select-MnemonicFilenameEdit', 'Test-SyntheticSavePrefill')
+        $node.Name -in @('Select-FilenameEdit', 'Select-MnemonicFilenameEdit', 'Find-EligibleFocusedEdit', 'Test-SyntheticSavePrefill')
 }, $true)
 foreach ($selector in $selectors) {
     . ([scriptblock]::Create($selector.Extent.Text))
@@ -76,4 +76,8 @@ if (Select-MnemonicFilenameEdit @($id, $unrelated) '4' '4') { throw 'Unchanged f
 if (Select-MnemonicFilenameEdit @($id) 'previous' 'outside') { throw 'Unknown focus was accepted' }
 if (Select-MnemonicFilenameEdit @($readonly) 'previous' '5') { throw 'Read-only focus was accepted' }
 if (Select-MnemonicFilenameEdit @($id) '' '1') { throw 'Missing baseline focus was accepted' }
+if (-not (Find-EligibleFocusedEdit @($id, $unrelated) '1')) { throw 'Initially focused eligible edit missed' }
+if (Find-EligibleFocusedEdit @($id, $readonly) '5') { throw 'Read-only edit requires no focus reset' }
+if (Find-EligibleFocusedEdit @($id) 'cancel') { throw 'Non-edit focus requires no focus reset' }
+if (-not (Select-MnemonicFilenameEdit @($id) 'cancel' '1')) { throw 'Reset baseline did not allow the original edit' }
 Write-Output 'Filename selector fixtures passed'
