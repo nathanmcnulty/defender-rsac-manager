@@ -6,12 +6,14 @@ $driver = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot 'native_picker.ps1'), [ref]$tokens, [ref]$errors
 )
 if ($errors) { throw ($errors -join [Environment]::NewLine) }
-$selector = $driver.Find({
+$selectors = $driver.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-        $node.Name -eq 'Select-FilenameEdit'
+        $node.Name -in @('Select-FilenameEdit', 'Test-SyntheticSavePrefill')
 }, $true)
-. ([scriptblock]::Create($selector.Extent.Text))
+foreach ($selector in $selectors) {
+    . ([scriptblock]::Create($selector.Extent.Text))
+}
 
 function New-Candidate([string]$Id, [string]$Signal, [bool]$Writable = $true) {
     [pscustomobject]@{
@@ -19,6 +21,8 @@ function New-Candidate([string]$Id, [string]$Signal, [bool]$Writable = $true) {
         StandardId = $Signal -eq 'id'
         StandardHost = $Signal -eq 'host'
         FilenameLabel = $Signal -eq 'label'
+        NativeEditChain = $Signal -eq 'native'
+        SyntheticSavePrefill = $Signal -eq 'prefill'
         Writable = $Writable
     }
 }
@@ -41,4 +45,20 @@ Assert-Selection @($readonly, $unrelated) '' 'no writable match'
 Assert-Selection @($readonly, $label) '3' 'read-only edit excluded'
 Assert-Selection @($id, (New-Candidate '1' 'host')) '1' 'duplicate runtime ID'
 Assert-Selection @($id, $hostMatch) '' 'conflicting targets'
+$prefill = New-Candidate '6' 'prefill'
+$nativeChain = New-Candidate '7' 'native'
+Assert-Selection @($prefill, $unrelated) '6' 'synthetic Save prefill'
+Assert-Selection @($nativeChain, $unrelated) '7' 'standard native edit chain'
+Assert-Selection @($prefill, $nativeChain) '' 'conflicting additional signals'
+Assert-Selection @((New-Candidate '8' 'prefill' $false), $unrelated) '' 'read-only synthetic match'
+$duplicate = Select-FilenameEdit @($prefill, (New-Candidate '6' 'native'))
+if (-not $duplicate.SyntheticSavePrefill) { throw 'Synthetic match flag lost on deduplication' }
+
+foreach ($suggestion in @('Offline sample.dcproject', 'Offline sample')) {
+    if (-not (Test-SyntheticSavePrefill 'Save' $suggestion)) { throw 'Synthetic suggestion missed' }
+    if (Test-SyntheticSavePrefill 'Open' $suggestion) { throw 'Prefill matcher must be Save-only' }
+}
+foreach ($otherValue in @('', 'Offline sample.dcproject.bak', 'offline sample', ' Offline sample', '.\Offline sample.dcproject')) {
+    if (Test-SyntheticSavePrefill 'Save' $otherValue) { throw 'Inexact suggestion matched' }
+}
 Write-Output 'Filename selector fixtures passed'

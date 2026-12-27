@@ -121,23 +121,38 @@ public static class PickerWindows
         }
     }
 
+    function Test-SyntheticSavePrefill([string]$Verb, [string]$Value) {
+        return $Verb -ceq 'Save' -and $Value -cin @('Offline sample.dcproject', 'Offline sample')
+    }
+
     function Select-FilenameEdit($Candidates) {
         $matchesById = @{}
         foreach ($candidate in $Candidates) {
-            if ($candidate.Writable -and ($candidate.StandardId -or $candidate.StandardHost -or $candidate.FilenameLabel)) {
-                $matchesById[$candidate.RuntimeId] = $candidate
+            if ($candidate.Writable -and ($candidate.StandardId -or $candidate.StandardHost -or
+                $candidate.FilenameLabel -or $candidate.NativeEditChain -or $candidate.SyntheticSavePrefill)) {
+                if (-not $matchesById.ContainsKey($candidate.RuntimeId) -or $candidate.SyntheticSavePrefill) {
+                    $matchesById[$candidate.RuntimeId] = $candidate
+                }
             }
         }
         if ($matchesById.Count -eq 1) { return $matchesById.Values | Select-Object -First 1 }
     }
 
-    function Get-FilenameEdit($Dialog, [IntPtr]$DialogHandle) {
+    function Get-FilenameEdit($Dialog, [IntPtr]$DialogHandle, [string]$Verb) {
         if (-not [PickerWindows]::IsOwnedBy($DialogHandle, $mainHandle, $AppId)) { throw 'Ownership changed' }
         $walker = [Windows.Automation.TreeWalker]::RawViewWalker
         $dialogId = $Dialog.GetRuntimeId() -join ','
+        if (-not $dialogId) { throw 'Dialog identity unavailable' }
+        $edits = @(
+            Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Edit)
+            Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Document) |
+                Where-Object { $_.Current.ClassName -ceq 'Edit' }
+        )
         $candidates = @(
-            foreach ($edit in (Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Edit))) {
+            foreach ($edit in $edits) {
                 $state = $edit.Current
+                $comboParent = $false
+                $nativeEditChain = $false
                 $standardHost = $false
                 $insideDialog = $false
                 $parent = $walker.GetParent($edit)
@@ -151,37 +166,51 @@ public static class PickerWindows
                     if ($parentState.AutomationId -cin @('FileNameControlHost', '1148')) {
                         $standardHost = $true
                     }
+                    if ($depth -eq 0) { $comboParent = $parentState.ClassName -ceq 'ComboBox' }
+                    if ($depth -eq 1 -and $comboParent -and $parentState.ClassName -ceq 'ComboBoxEx32' -and
+                        $state.ClassName -ceq 'Edit') {
+                        $nativeEditChain = $true
+                    }
                     $parent = $walker.GetParent($parent)
                 }
                 if (-not $insideDialog) { continue }
                 $runtimeId = $edit.GetRuntimeId() -join ','
                 if (-not $runtimeId) { continue }
                 $label = $state.LabeledBy
-                $filenameLabel = $state.Name -ceq 'File name:'
+                $knownLabels = @('File name:', 'File name')
+                $filenameLabel = $state.Name -cin $knownLabels
                 if ($label -and $label.Current.ProcessId -eq $AppId) {
-                    $filenameLabel = $filenameLabel -or $label.Current.Name -ceq 'File name:'
+                    $filenameLabel = $filenameLabel -or $label.Current.Name -cin $knownLabels
                 }
                 $value = $null
                 $writable = $edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value) -and
                     -not $value.Current.IsReadOnly
+                $syntheticSavePrefill = $false
+                if ($writable -and $Verb -ceq 'Save') {
+                    # Compare the pinned app's synthetic suggestion in memory. Retain only the match bit.
+                    $syntheticSavePrefill = Test-SyntheticSavePrefill $Verb $value.Current.Value
+                }
                 [pscustomobject]@{
                     RuntimeId = $runtimeId
                     StandardId = $state.AutomationId -ceq '1001'
                     StandardHost = $standardHost
                     FilenameLabel = $filenameLabel
+                    NativeEditChain = $nativeEditChain
+                    SyntheticSavePrefill = $syntheticSavePrefill
                     Writable = $writable
                     Element = $edit
                 }
             }
         )
-        $script:filenameCounts = 'edits={0} id1001={1} host={2} label={3} writable={4}' -f
+        $script:filenameCounts = 'edits={0} id1001={1} host={2} label={3} writable={4} nativeEditChain={5} syntheticSavePrefill={6}' -f
             $candidates.Count,
             @($candidates | Where-Object StandardId).Count,
             @($candidates | Where-Object StandardHost).Count,
             @($candidates | Where-Object FilenameLabel).Count,
-            @($candidates | Where-Object Writable).Count
-        $match = Select-FilenameEdit $candidates
-        if ($match) { return $match.Element }
+            @($candidates | Where-Object Writable).Count,
+            @($candidates | Where-Object NativeEditChain).Count,
+            @($candidates | Where-Object SyntheticSavePrefill).Count
+        Select-FilenameEdit $candidates
     }
 
     function Get-Pattern($Control, $Pattern) {
@@ -228,7 +257,7 @@ public static class PickerWindows
         $script:stage = "native $Verb filename edit discovery"
         $script:filenameCounts = $null
         try {
-            $filename = Wait-For { Get-FilenameEdit $dialog $dialogHandle }
+            $filenameMatch = Wait-For { Get-FilenameEdit $dialog $dialogHandle $Verb }
         } catch {
             if ($script:filenameCounts) {
                 Write-Output "$script:stage structural counts: $script:filenameCounts"
@@ -237,8 +266,12 @@ public static class PickerWindows
         }
         Write-Output "$script:stage`: passed"
 
+        if ($filenameMatch.SyntheticSavePrefill) {
+            Write-Output 'native Save synthetic filename prefill matcher: passed'
+        }
+
         $script:stage = "native $Verb filename ValuePattern"
-        $value = Get-Pattern $filename ([Windows.Automation.ValuePattern]::Pattern)
+        $value = Get-Pattern $filenameMatch.Element ([Windows.Automation.ValuePattern]::Pattern)
         if ($value.Current.IsReadOnly) { throw 'Filename edit is read-only' }
         Write-Output "$script:stage`: passed"
 
