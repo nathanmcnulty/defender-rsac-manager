@@ -12,9 +12,9 @@ separate lab qualifications.
 | Gate | Evidence required | Status |
 | --- | --- | --- |
 | Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Avalonia selected. Comparable macOS total memory remains open. [Decision and evidence](desktop-framework.md) |
-| Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | Passed for the proposed .NET 10 archives, with manual replacement and removal on Windows. [Historical hosted evidence](#hosted-portable-candidate) |
-| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Native picker walkthroughs passed on the retained Windows and Linux archives. The macOS walkthrough is pending. |
-| Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Native XML edit and export passed for the selected Windows archive. Defender accepted the exact exported group and rule files on the qualification host. Policy delivery and observed enforcement on disposable endpoints remain open. |
+| Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | See the [selected candidate](#guided-windows-starter-candidate) for exact archive digests and lifecycle results. |
+| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for the [selected candidate](#guided-windows-starter-candidate). Windows and macOS are pending for those archives. [Earlier picker evidence](#offline-policy-handoff-candidate) |
+| Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Defender accepted the exact [reviewed exception pilot](#reviewed-exception-pilot) XML. Parsing the [guided starter](#guided-windows-starter-candidate) XML and observing endpoint enforcement remain open. |
 | macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | Open |
 | Graph authentication | Test browser authorization code with PKCE and loopback on all three OSes using the authorized tenant and the default Graph PowerShell client, Microsoft Graph Command Line Tools (14d82eec-204b-4c2f-b7e8-296a70dab67e). Check delegated scopes, MFA and Conditional Access. Record successful `form_post` evidence separately from whether Microsoft’s February 23, 2027 service enforcement was in effect. The announced browser response requirement applies to the default client; customer-owned registrations are excluded. If the direct gate fails, verify the process-scoped PowerShell 7 helper with Microsoft.Graph.Authentication 2.37 or later. | Open |
 | Live hunting and exception draft | Execute the Graph v1 hunting presets in the lab, and record a known lab deny event. Require the applicable preset and its exported CSV to contain that event’s device, operation and rule, then convert the same row to a local draft with a target, affected deny rule, operation, specific identifier and wider-match confirmation. | Open |
@@ -37,11 +37,11 @@ passed hosted smoke and same-archive lifecycle on all three platforms.
 then verified timestamped Authenticode on 12 allowlisted binaries and
 exercised the repacked signed Windows archive.
 
-| Selected archive | SHA-256 | Native cross-version replacement |
-| --- | --- | --- |
-| Linux x64 | `93a045f29b1a964b1d48288e3b769d0f28a10fb742f4d8c7400d09a98f8e1205` | Passed from pinned .NET 8 and Preview 3 |
-| Windows x64, signed | `f6256e127cae1615a0d0c46e5e8b3b4e319542f1124bf03227a86555a39c3740` | Passed from pinned .NET 8 using a bounded normal-startup retry |
-| macOS arm64, unsigned and unnotarized | `a422262bd08bb92f6f8392391582d7bce4c3695187189ebafaf71aef87adc30d` | Passed from the exact Preview 3 ZIP |
+| Selected archive | SHA-256 | Native cross-version replacement | Native picker walkthrough |
+| --- | --- | --- | --- |
+| Linux x64 | `93a045f29b1a964b1d48288e3b769d0f28a10fb742f4d8c7400d09a98f8e1205` | Passed from pinned .NET 8 and Preview 3 | Passed on a private X11 display with GTK dialogs |
+| Windows x64, signed | `f6256e127cae1615a0d0c46e5e8b3b4e319542f1124bf03227a86555a39c3740` | Passed from pinned .NET 8 using a bounded normal-startup retry | Pending an authorized desktop session |
+| macOS arm64, unsigned and unnotarized | `a422262bd08bb92f6f8392391582d7bce4c3695187189ebafaf71aef87adc30d` | Passed from the exact Preview 3 ZIP | Pending console operation or authorized desktop control |
 
 Each selected archive matched its build receipt and full installed
 inventory. In each native replacement, both versions completed the same six
