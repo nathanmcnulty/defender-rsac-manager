@@ -71,9 +71,13 @@ internal static class Ui
         WindowStartupLocation = WindowStartupLocation.CenterOwner
     };
 
-    internal static Task<bool> Confirm(Window owner, string title, string message, string action)
+    internal static Task<bool> Confirm(Window owner, string title, string message, string action,
+        string? summary = null)
     {
-        var panel = Stack(new ScrollViewer
+        var panel = Stack();
+        if (summary is not null)
+            panel.Children.Add(Text(summary));
+        panel.Children.Add(new ScrollViewer
         {
             Content = Text(message),
             MaxHeight = 250,

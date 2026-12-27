@@ -131,6 +131,12 @@ internal sealed partial class FixtureApp
             Status(preview, "VID_PID · 1234_ABCD") && Status(preview, "SerialNumberId · SYNTHETIC1") &&
             Status(preview, "1 distinct-identity same-model observations") &&
             Status(preview, "Cloned or reused hardware IDs") && Status(preview, "may still deny"), "Preview did not disclose the complete scope.");
+        var summary = preview.GetVisualDescendants().OfType<TextBlock>()
+            .Single(label => label.Text?.Contains("Reviewed result:", StringComparison.Ordinal) == true);
+        Require(!summary.GetVisualAncestors().OfType<ScrollViewer>().Any() &&
+            summary.Text!.Contains("0 repeat observations on the same endpoint, 1 distinct-identity same-model observations, " +
+                "0 conflicts, 1 incomplete.", StringComparison.Ordinal) && summary.Bounds.Height > 0,
+            "The observation counts must be visible without scrolling.");
         Click(preview, "Cancel");
         await WaitFor(() => !preview.IsVisible);
         Require(ReferenceEquals(project, session.Current), "Cancelling wrote a policy.");
