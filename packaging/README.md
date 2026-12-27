@@ -276,3 +276,11 @@ The pilot covers saving the synthetic offline sample, closing it, and reopening
 it through the native project picker. It checks the reopened status, sample
 JSON, and byte preservation. CSV pickers, other picker paths, and office endpoints
 remain outside this pilot.
+
+When filename metadata yields no match, the hosted pilot can use one Alt+N
+mnemonic to move to the File name edit. Win32 checks verify the exact dialog is
+foreground and that its GUI thread has focus inside the dialog. The mnemonic
+must move UI Automation focus to a previously discovered writable edit in that
+dialog. The path itself is set through UI Automation's ValuePattern.
+[Microsoft Open and Save As shortcuts](https://support.microsoft.com/en-us/accessibility/visio/keyboard-shortcuts-for-visio)
+[Win32 GetGUIThreadInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo)
