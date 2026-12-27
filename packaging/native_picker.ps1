@@ -94,7 +94,7 @@ public static class PickerWindows
     [DllImport("user32.dll")]
     private static extern uint SendInput(uint count, Input[] inputs, int size);
 
-    public static bool HasDialogFocus(IntPtr dialog, IntPtr owner, int process)
+    public static IntPtr GetDialogFocus(IntPtr dialog, IntPtr owner, int process)
     {
         uint pid;
         uint thread = GetWindowThreadProcessId(dialog, out pid);
@@ -103,7 +103,13 @@ public static class PickerWindows
             GetForegroundWindow() == dialog &&
             GetGUIThreadInfo(thread, ref info) && info.Active == dialog &&
             (info.Flags & 0x1E) == 0 && info.Capture == IntPtr.Zero &&
-            BelongsTo(info.Focus, process) && IsChild(dialog, info.Focus);
+            BelongsTo(info.Focus, process) && IsChild(dialog, info.Focus)
+            ? info.Focus : IntPtr.Zero;
+    }
+
+    public static bool HasDialogFocus(IntPtr dialog, IntPtr owner, int process)
+    {
+        return GetDialogFocus(dialog, owner, process) != IntPtr.Zero;
     }
 
     private static Input KeyInput(ushort key, bool release)
@@ -329,9 +335,14 @@ public static class PickerWindows
     function Use-FilenameMnemonic($Dialog, [IntPtr]$DialogHandle, $Candidates, [string]$Verb) {
         # Microsoft documents Alt+N as File name focus in Open and Save As.
         # The chord is attempted once, only in the foreground owned dialog.
+        $script:stage = "native $Verb filename focus baseline ID"
         $beforeId = Get-DialogFocusedId $DialogHandle
+        if (-not $beforeId) { throw 'Cannot read a guarded baseline focus ID' }
+        Write-Host "$script:stage`: passed"
+
         if (Find-EligibleFocusedEdit $Candidates $beforeId) {
             # Move off an initially focused edit without invoking a dialog action.
+            $script:stage = "native $Verb filename focus Cancel SetFocus"
             $cancelButtons = @(
                 Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Button) |
                     Where-Object {
@@ -347,6 +358,9 @@ public static class PickerWindows
                 throw 'Cannot establish a safe focus baseline'
             }
             $cancel.SetFocus()
+            Write-Host "$script:stage`: passed"
+
+            $script:stage = "native $Verb filename focus Cancel ID verification"
             $focusUntil = [Math]::Min(70, $deadline.Elapsed.TotalSeconds + 2)
             do {
                 $beforeId = Get-DialogFocusedId $DialogHandle
@@ -354,26 +368,46 @@ public static class PickerWindows
                 Start-Sleep -Milliseconds 100
             } while ($deadline.Elapsed.TotalSeconds -lt $focusUntil)
             if ($beforeId -cne $cancelId) { throw 'Dialog Cancel button did not receive focus' }
+            Write-Host "$script:stage`: passed"
+        } else {
+            Write-Host "native $Verb filename focus Cancel reset: skipped"
         }
-        if (-not $beforeId -or (Get-DialogFocusedId $DialogHandle) -cne $beforeId -or
+
+        $script:stage = "native $Verb filename focus SendInput"
+        $beforeNative = [PickerWindows]::GetDialogFocus($DialogHandle, $mainHandle, $AppId)
+        if ($beforeNative -eq [IntPtr]::Zero -or (Get-DialogFocusedId $DialogHandle) -cne $beforeId -or
             -not [PickerWindows]::SendFilenameMnemonic($DialogHandle, $mainHandle, $AppId)) {
             throw 'Filename focus mnemonic unavailable'
         }
+        Write-Host "$script:stage`: passed"
+
+        $script:stage = "native $Verb filename focus post-chord outcome"
+        $nativeChanged = $false
+        $uiaChanged = $false
+        $withinWritable = $false
         $until = [Math]::Min(70, $deadline.Elapsed.TotalSeconds + 2)
-        do {
-            $focusedId = Get-DialogFocusedId $DialogHandle
-            $match = Select-MnemonicFilenameEdit $Candidates $beforeId $focusedId
-            if ($match) {
-                $current = @(Get-FilenameCandidates $Dialog $DialogHandle $Verb)
-                $confirmedId = Get-DialogFocusedId $DialogHandle
-                if ($confirmedId -ceq $focusedId) {
-                    $confirmed = Select-MnemonicFilenameEdit $current $beforeId $confirmedId
-                    if ($confirmed) { return $confirmed }
+        try {
+            do {
+                $nativeFocus = [PickerWindows]::GetDialogFocus($DialogHandle, $mainHandle, $AppId)
+                $nativeChanged = $nativeChanged -or ($nativeFocus -ne [IntPtr]::Zero -and $nativeFocus -ne $beforeNative)
+                $focusedId = Get-DialogFocusedId $DialogHandle
+                $uiaChanged = $uiaChanged -or ($focusedId -and $focusedId -cne $beforeId)
+                $withinWritable = $withinWritable -or [bool](Find-EligibleFocusedEdit $Candidates $focusedId)
+                $match = Select-MnemonicFilenameEdit $Candidates $beforeId $focusedId
+                if ($match) {
+                    $current = @(Get-FilenameCandidates $Dialog $DialogHandle $Verb)
+                    $confirmedId = Get-DialogFocusedId $DialogHandle
+                    if ($confirmedId -ceq $focusedId) {
+                        $confirmed = Select-MnemonicFilenameEdit $current $beforeId $confirmedId
+                        if ($confirmed) { return $confirmed }
+                    }
                 }
-            }
-            Start-Sleep -Milliseconds 100
-        } while ($deadline.Elapsed.TotalSeconds -lt $until)
-        throw 'Filename focus did not move to an eligible edit'
+                Start-Sleep -Milliseconds 100
+            } while ($deadline.Elapsed.TotalSeconds -lt $until)
+            throw 'Filename focus did not move to an eligible edit'
+        } finally {
+            Write-Host "native $Verb filename focus observations: nativeChanged=$nativeChanged uiaChanged=$uiaChanged withinWritable=$withinWritable"
+        }
     }
 
     function Get-Pattern($Control, $Pattern) {
@@ -434,7 +468,6 @@ public static class PickerWindows
 
         $usedMnemonic = -not $filenameMatch
         if ($usedMnemonic) {
-            $script:stage = "native $Verb filename focus mnemonic"
             $filenameMatch = Use-FilenameMnemonic $dialog $dialogHandle $candidates $Verb
             Write-Output "$script:stage`: passed"
         }
