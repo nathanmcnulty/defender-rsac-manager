@@ -41,6 +41,94 @@ public static class PickerWindows
     [DllImport("user32.dll")]
     private static extern bool EnumThreadWindows(uint thread, WindowCallback callback, IntPtr parameter);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        public int X, Y;
+        public uint Data, Flags, Time;
+        public UIntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput
+    {
+        public ushort Key, ScanCode;
+        public uint Flags, Time;
+        public UIntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputData
+    {
+        [FieldOffset(0)] public MouseInput Mouse;
+        [FieldOffset(0)] public KeyboardInput Keyboard;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input
+    {
+        public uint Type;
+        public InputData Data;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsChild(IntPtr parent, IntPtr child);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
+
+    [DllImport("user32.dll")]
+    private static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    public static bool HasDialogFocus(IntPtr dialog, IntPtr owner, int process)
+    {
+        uint pid;
+        uint thread = GetWindowThreadProcessId(dialog, out pid);
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf(typeof(GuiThreadInfo)) };
+        return thread != 0 && pid == process && IsOwnedBy(dialog, owner, process) &&
+            GetForegroundWindow() == dialog &&
+            GetGUIThreadInfo(thread, ref info) && info.Active == dialog &&
+            (info.Flags & 0x1E) == 0 && info.Capture == IntPtr.Zero &&
+            BelongsTo(info.Focus, process) && IsChild(dialog, info.Focus);
+    }
+
+    private static Input KeyInput(ushort key, bool release)
+    {
+        return new Input {
+            Type = 1,
+            Data = new InputData { Keyboard = new KeyboardInput {
+                Key = key, Flags = release ? 2u : 0u
+            }}
+        };
+    }
+
+    public static bool SendFilenameMnemonic(IntPtr dialog, IntPtr owner, int process)
+    {
+        const ushort Alt = 0x12, N = 0x4E;
+        foreach (int key in new int[] { 0x10, 0x11, Alt, 0x5B, 0x5C, N })
+            if ((GetAsyncKeyState(key) & 0x8000) != 0)
+                return false;
+
+        var keys = new[] { KeyInput(Alt, false), KeyInput(N, false),
+                           KeyInput(N, true), KeyInput(Alt, true) };
+        return HasDialogFocus(dialog, owner, process) && GetForegroundWindow() == dialog &&
+            SendInput((uint)keys.Length, keys, Marshal.SizeOf(typeof(Input))) == keys.Length;
+    }
+
     public static bool IsOwnedBy(IntPtr window, IntPtr owner, int process)
     {
         return window != owner && BelongsTo(window, process) &&
@@ -135,10 +223,23 @@ public static class PickerWindows
                 }
             }
         }
+        if ($matchesById.Count -gt 1) { throw 'Ambiguous filename edit identity' }
         if ($matchesById.Count -eq 1) { return $matchesById.Values | Select-Object -First 1 }
     }
 
-    function Get-FilenameEdit($Dialog, [IntPtr]$DialogHandle, [string]$Verb) {
+    function Find-EligibleFocusedEdit($Candidates, [string]$FocusedId) {
+        if (-not $FocusedId) { return }
+        foreach ($candidate in $Candidates) {
+            if ($candidate.Writable -and $candidate.RuntimeId -ceq $FocusedId) { return $candidate }
+        }
+    }
+
+    function Select-MnemonicFilenameEdit($Candidates, [string]$BeforeId, [string]$FocusedId) {
+        if (-not $BeforeId -or $BeforeId -ceq $FocusedId) { return }
+        Find-EligibleFocusedEdit $Candidates $FocusedId
+    }
+
+    function Get-FilenameCandidates($Dialog, [IntPtr]$DialogHandle, [string]$Verb) {
         if (-not [PickerWindows]::IsOwnedBy($DialogHandle, $mainHandle, $AppId)) { throw 'Ownership changed' }
         $walker = [Windows.Automation.TreeWalker]::RawViewWalker
         $dialogId = $Dialog.GetRuntimeId() -join ','
@@ -210,7 +311,69 @@ public static class PickerWindows
             @($candidates | Where-Object Writable).Count,
             @($candidates | Where-Object NativeEditChain).Count,
             @($candidates | Where-Object SyntheticSavePrefill).Count
-        Select-FilenameEdit $candidates
+        $candidates
+    }
+
+    function Get-DialogFocusedId([IntPtr]$DialogHandle) {
+        if (-not [PickerWindows]::HasDialogFocus($DialogHandle, $mainHandle, $AppId)) {
+            throw 'Expected owned dialog does not have foreground focus'
+        }
+        $focused = [Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused -and $focused.Current.ProcessId -eq $AppId -and
+            $focused.Current.HasKeyboardFocus -and
+            [PickerWindows]::HasDialogFocus($DialogHandle, $mainHandle, $AppId)) {
+            return ($focused.GetRuntimeId() -join ',')
+        }
+    }
+
+    function Use-FilenameMnemonic($Dialog, [IntPtr]$DialogHandle, $Candidates, [string]$Verb) {
+        # Microsoft documents Alt+N as File name focus in Open and Save As.
+        # The chord is attempted once, only in the foreground owned dialog.
+        $beforeId = Get-DialogFocusedId $DialogHandle
+        if (Find-EligibleFocusedEdit $Candidates $beforeId) {
+            # Move off an initially focused edit without invoking a dialog action.
+            $cancelButtons = @(
+                Get-VisibleControls $Dialog ([Windows.Automation.ControlType]::Button) |
+                    Where-Object {
+                        $_.Current.AutomationId -ceq '2' -and $_.Current.Name -cin @('Cancel', '&Cancel')
+                    }
+            )
+            if ($cancelButtons.Count -ne 1) { throw 'Unique dialog Cancel button unavailable' }
+            $cancel = $cancelButtons[0]
+            $cancelId = $cancel.GetRuntimeId() -join ','
+            if (-not $cancelId -or $cancelId -ceq $beforeId -or
+                $cancel.Current.ProcessId -ne $AppId -or
+                (Get-DialogFocusedId $DialogHandle) -cne $beforeId) {
+                throw 'Cannot establish a safe focus baseline'
+            }
+            $cancel.SetFocus()
+            $focusUntil = [Math]::Min(70, $deadline.Elapsed.TotalSeconds + 2)
+            do {
+                $beforeId = Get-DialogFocusedId $DialogHandle
+                if ($beforeId -ceq $cancelId) { break }
+                Start-Sleep -Milliseconds 100
+            } while ($deadline.Elapsed.TotalSeconds -lt $focusUntil)
+            if ($beforeId -cne $cancelId) { throw 'Dialog Cancel button did not receive focus' }
+        }
+        if (-not $beforeId -or (Get-DialogFocusedId $DialogHandle) -cne $beforeId -or
+            -not [PickerWindows]::SendFilenameMnemonic($DialogHandle, $mainHandle, $AppId)) {
+            throw 'Filename focus mnemonic unavailable'
+        }
+        $until = [Math]::Min(70, $deadline.Elapsed.TotalSeconds + 2)
+        do {
+            $focusedId = Get-DialogFocusedId $DialogHandle
+            $match = Select-MnemonicFilenameEdit $Candidates $beforeId $focusedId
+            if ($match) {
+                $current = @(Get-FilenameCandidates $Dialog $DialogHandle $Verb)
+                $confirmedId = Get-DialogFocusedId $DialogHandle
+                if ($confirmedId -ceq $focusedId) {
+                    $confirmed = Select-MnemonicFilenameEdit $current $beforeId $confirmedId
+                    if ($confirmed) { return $confirmed }
+                }
+            }
+            Start-Sleep -Milliseconds 100
+        } while ($deadline.Elapsed.TotalSeconds -lt $until)
+        throw 'Filename focus did not move to an eligible edit'
     }
 
     function Get-Pattern($Control, $Pattern) {
@@ -257,7 +420,10 @@ public static class PickerWindows
         $script:stage = "native $Verb filename edit discovery"
         $script:filenameCounts = $null
         try {
-            $filenameMatch = Wait-For { Get-FilenameEdit $dialog $dialogHandle $Verb }
+            $candidates = @(Wait-For {
+                Get-FilenameCandidates $dialog $dialogHandle $Verb | Where-Object Writable
+            })
+            $filenameMatch = Select-FilenameEdit $candidates
         } catch {
             if ($script:filenameCounts) {
                 Write-Output "$script:stage structural counts: $script:filenameCounts"
@@ -265,6 +431,13 @@ public static class PickerWindows
             throw
         }
         Write-Output "$script:stage`: passed"
+
+        $usedMnemonic = -not $filenameMatch
+        if ($usedMnemonic) {
+            $script:stage = "native $Verb filename focus mnemonic"
+            $filenameMatch = Use-FilenameMnemonic $dialog $dialogHandle $candidates $Verb
+            Write-Output "$script:stage`: passed"
+        }
 
         if ($filenameMatch.SyntheticSavePrefill) {
             Write-Output 'native Save synthetic filename prefill matcher: passed'
@@ -277,6 +450,9 @@ public static class PickerWindows
 
         $script:stage = "native $Verb filename entry"
         if (-not [PickerWindows]::IsOwnedBy($dialogHandle, $mainHandle, $AppId)) { throw 'Ownership changed' }
+        if ($usedMnemonic -and (Get-DialogFocusedId $dialogHandle) -cne $filenameMatch.RuntimeId) {
+            throw 'Verified filename edit lost focus'
+        }
         $value.SetValue($ProjectPath)
         Write-Output "$script:stage`: passed"
 
