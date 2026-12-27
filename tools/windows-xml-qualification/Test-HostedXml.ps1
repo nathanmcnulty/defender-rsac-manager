@@ -33,10 +33,9 @@ $mpPath = if ($platform) { Join-Path $platform.FullName 'MpCmdRun.exe' }
     else { Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
 $mpCommand = Get-Item -LiteralPath $mpPath -ErrorAction SilentlyContinue
 if ($mpCommand -and !$mpCommand.PSIsContainer) {
-    Write-Evidence "MpCmdRun path: $mpPath"
     Write-Evidence "MpCmdRun file version: $($mpCommand.VersionInfo.FileVersion)"
 } else {
-    Write-Evidence "MpCmdRun unavailable at the selected Defender path: $mpPath"
+    Write-Evidence "MpCmdRun unavailable in the installed Defender platform."
 }
 if (!$mpCommand -or $mpCommand.PSIsContainer) {
     Write-Evidence 'SKIPPED: MpCmdRun is absent from the selected Defender path.'
