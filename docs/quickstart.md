@@ -1,9 +1,9 @@
 # Five-minute offline policy review
 
-Use a [current-source .NET 11 build](../packaging/README.md#current-source-build-and-portable-requirements). If you downloaded Preview 2, use its [sample walkthrough](https://github.com/nathanmcnulty/defender-rsac-manager/blob/v0.1.0-preview.2/docs/admin-guide.md#try-the-offline-workflow).
+Use [Preview 4](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.4) or a [current-source .NET 11 build](../packaging/README.md#current-source-build-and-portable-requirements). If you downloaded Preview 2, use its [sample walkthrough](https://github.com/nathanmcnulty/defender-rsac-manager/blob/v0.1.0-preview.2/docs/admin-guide.md#try-the-offline-workflow).
 
 1. **Open the sample.** Choose **Try the offline sample** and save the project in a local folder. Open **Policies** and select **Sample Windows policy** under **Project policy**. The sample works offline on all three desktop platforms.
-2. **Make a working copy.** Choose **Create working copy** name it `Practice copy`, and select **Create copy**. Select the **Block media** rule, choose **Edit selected item**, and change **Name** to `Block media - practice`. Leave the group selections as they are and choose **Apply**. This is a naming change, with the rule action and device scope preserved.
+2. **Make a working copy.** Choose **Create working copy**, name it `Practice copy`, and select **Create copy**. Select the **Block media** rule, choose **Edit selected item**, and change **Name** to `Block media - practice`. Leave the group selections as they are and choose **Apply**. This is a naming change, with the rule action and device scope preserved.
 3. **Review the change.** On **Practice copy**, choose **Compare** and select **Sample Windows policy** as the baseline. Expect one modified rule and the before-and-after name. Choose **Export compared handoff** and select a parent folder. Keep the generated `Policy-handoff-…` folder together.
 4. **Verify and keep the work.** Read `Review.md` in the handoff folder. From a checkout of this repository with Python 3, run the command below. Then choose **Save**, **Close project**, and **Open project** to confirm both policies are present.
 
