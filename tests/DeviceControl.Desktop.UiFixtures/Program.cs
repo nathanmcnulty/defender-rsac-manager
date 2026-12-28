@@ -711,6 +711,7 @@ internal sealed partial class FixtureApp : Application
         Click(window, "_Open project");
         await WaitFor(() => Status(window, "Project format 2"));
 
+        window.SelectView(1);
         window.SelectPlatform(Platform.Windows);
         var groups = At("Groups.xml");
         var rules = At("Rules.xml");
@@ -998,6 +999,7 @@ internal sealed partial class FixtureApp : Application
         Require(window.Session.RequireProject().Policies.Single(policy => policy.Id == imported.Id).Primary == originalXml &&
             savedBytes.SequenceEqual(File.ReadAllBytes(projectPath)), "Reopening lost the original mobileconfig or wrote the project.");
 
+        window.SelectView(1);
         window.SelectPlatform(Platform.MacOS);
         var sourcePolicy = window.GetVisualDescendants().OfType<ComboBox>()
             .Single(box => box.Items.Any(item => item?.ToString() == imported.Name));
@@ -1097,6 +1099,7 @@ internal sealed partial class FixtureApp : Application
 
         Click(window, "_Close project");
         await WaitFor(() => Status(window, "Project closed."));
+        window.SelectView(1);
         macPreview = await OpenIntune(macFixture);
         Require(Status(macPreview, "Open a local project to enable macOS import."), "Missing project-free preview guidance.");
         RequirePreviewOnly(macPreview);
@@ -2156,6 +2159,9 @@ internal sealed partial class FixtureApp : Application
         var path = Path.Combine(root, closeWindow ? "window-close.dcproject" : "project-close.dcproject");
         window.Session.Create(path, "Close fixture");
         Edit("Before confirmation");
+        if (!closeWindow)
+            window.SelectView(2);
+        var view = window.ActiveView;
         RequestClose();
         var first = Confirmation();
         Edit("During confirmation");
@@ -2166,8 +2172,8 @@ internal sealed partial class FixtureApp : Application
             "The first discard approval discarded a pending edit without fresh consent.");
         Click(Confirmation(), "Cancel");
         await Idle();
-        Require(window.IsVisible && ReferenceEquals(edited, window.Session.Current) && window.Session.IsDirty,
-            "Declining fresh consent lost the project, edit, or window.");
+        Require(window.IsVisible && ReferenceEquals(edited, window.Session.Current) && window.Session.IsDirty &&
+            ReferenceEquals(view, window.ActiveView), "Declining fresh consent lost the project, edit, or workspace.");
 
         RequestClose();
         var pending = Confirmation();
@@ -2198,6 +2204,9 @@ internal sealed partial class FixtureApp : Application
         await Idle();
         Click(Confirmation(), "Discard changes");
         await WaitFor(() => closeWindow ? !window.IsVisible : window.Session.Current is null);
+        if (!closeWindow)
+            Require(window.GetVisualDescendants().OfType<Button>().Any(button => button.IsEffectivelyVisible &&
+                Equals(button.Content, "Try the offline sample")), "Closing a project did not return to Get started.");
         Console.WriteLine($"UI_FIXTURE_OK {(closeWindow ? "WindowCloseContext" : "ProjectCloseContext")}");
 
         Window[] Prompts() => desktop.Windows.Where(dialog => dialog.Owner == window && dialog.Title == "Unsaved project").ToArray();

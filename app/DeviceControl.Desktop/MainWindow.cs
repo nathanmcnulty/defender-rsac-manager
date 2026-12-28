@@ -470,6 +470,7 @@ internal sealed class MainWindow : Window
         if (!await ValidateDiscard(session.OpenInstance, null, "Project changed. Start the close again."))
             return;
         session.Close();
+        navigation.SelectedIndex = 0;
         RefreshContext();
         Report("Project closed.");
     }
