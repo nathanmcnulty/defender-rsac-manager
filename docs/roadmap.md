@@ -11,26 +11,26 @@ exports, and upgrades.
 
 ## Available today
 
-[Preview 2](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2)
-is the public download. It ships a timestamp-signed Windows x64 archive and
-portable Linux x64 and macOS arm64 archives. Its macOS build is unsigned and
-unnotarized. Start with the [release download and sample](../README.md#download-preview-2).
+[Preview 4](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.4)
+is the current .NET 11 preview. It ships a timestamp-signed Windows x64 archive
+and portable Linux x64 and macOS arm64 archives. Its macOS build is unsigned
+and unnotarized. Start with the [five-minute offline policy review](quickstart.md).
 
-The current source includes the readable policy inspector, item-level
+Preview 4 includes the readable policy inspector, item-level
 diagnostics, named group editing, and explicit baseline comparison. It can
 export policy files with a review report and checksums for independent
 verification. The Windows workflow also supports separate policy working
 copies, explicit inventory-to-policy group creation, and a narrowly scoped
 proposal from eligible Hunting evidence. Try the
-[current-source walkthrough](admin-guide.md#try-the-offline-workflow).
+[reviewed exception walkthrough](admin-guide.md#try-the-offline-workflow).
 
-## Next release — Qualify offline review and handoff
+## Preview follow-up — Test the remaining native workflows
 
 | Remaining work | Acceptance criteria |
 | --- | --- |
-| macOS portable walkthrough | Run the exact candidate archive through native pickers. Map and selectively apply a CSV, save and reopen a project, edit and compare a supported policy, export and verify its handoff, and exercise cancellation and recovery from a save conflict. |
+| Windows and macOS portable walkthroughs | Run the exact preview archives through native pickers. Map and selectively apply a CSV, save and reopen a project, edit and compare a supported policy, export and verify its handoff, and exercise cancellation and recovery from a save conflict. |
 | Package trust | Record source, archive hashes, and signing status for each published artifact. Qualify Developer ID signing, notarization, and the downloaded archive on a clean Mac before claiming those properties. |
-| Quickstart and release notes | Point downloads and the sample to the same release. Describe supported platforms, project compatibility, verified workflows, and remaining lab checks. Have a first-time operator follow the instructions. |
+| Quickstart feedback | Have a first-time operator follow the published quickstart and fix any confusing steps. |
 
 Record enforcement evidence separately from offline checks and native parsing.
 Defender accepted the four Windows baseline and candidate XML files in the
