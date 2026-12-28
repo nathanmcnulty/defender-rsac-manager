@@ -18,8 +18,7 @@ macOS arm64 build requires Apple silicon and macOS 15 or later.
 [.NET 11 CPU requirements](https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/11/minimum-hardware-requirements)
 
 These requirements apply to builds from current source. Published and staged
-archive requirements follow their original builds. The macOS signing procedure
-below lists its own tooling requirements.
+archives retain the requirements of their original builds.
 
 From a clean checkout:
 
@@ -190,7 +189,10 @@ against the previous source pin.
 
 ## macOS Developer ID candidate
 
-Run on an Apple Silicon Mac with macOS 14 or later, Python 3.11 or later,
+For current-source .NET 11 candidates, run on an Apple Silicon Mac with macOS
+15 or later. The `finish` phase launches the candidate to verify its native
+portable lifecycle. Previously archived builds retain the OS requirements of
+their original builds. The signing procedure requires Python 3.11 or later,
 Apple developer tools that provide `notarytool` and `stapler`, and a desktop
 session that can run native smoke. Import the **Developer ID Application**
 identity and private key into the signing Mac's Keychain. Set up a local
