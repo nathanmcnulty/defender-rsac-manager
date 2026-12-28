@@ -1,6 +1,6 @@
 # Intune write orchestration
 
-This .NET 10 library previews and applies tenant-bound Intune setting edits through
+This .NET 11 library previews and applies tenant-bound Intune setting edits through
 separate Windows and Mac adapter contracts. The tests use synthetic fixture
 projections and an in-memory transport.
 
