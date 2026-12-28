@@ -1,8 +1,9 @@
 # Device Control Manager administrator guide
 
-The portable installation steps below cover Preview 2. Use the
+The portable installation steps below cover Preview 4. Start with the
+[five-minute offline policy review](quickstart.md), or use the
 [Preview 2 offline sample instructions](https://github.com/nathanmcnulty/defender-rsac-manager/blob/v0.1.0-preview.2/docs/admin-guide.md#try-the-offline-workflow)
-with that release. See the [release gates](release-gates.md) for the scope of
+if you downloaded Preview 2. See the [release gates](release-gates.md) for the scope of
 lab verification.
 
 For current-source .NET 11 portable builds, Windows and Linux x64 require an
@@ -12,7 +13,7 @@ and macOS 15 or later. [Current-source portable requirements](../packaging/READM
 ## Verify and install a portable package
 
 Download the archive and `SHA256SUMS` from the same
-[GitHub release](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.2).
+[GitHub release](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.4).
 From the download directory, run the command for your platform and compare the
 printed digest with the entry for that archive in `SHA256SUMS`.
 If the digests differ, stop before extracting and obtain the matching archive.

@@ -11,8 +11,8 @@ are separate lab qualifications.
 | Gate | Evidence required | Status |
 | --- | --- | --- |
 | Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Avalonia selected. Comparable macOS total memory remains open. [Decision and evidence](desktop-framework.md) |
-| Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | See the [offline review candidate](#offline-review-candidate) for the latest archive digests and lifecycle results. |
-| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for the [offline review candidate](#offline-review-candidate). Its Windows and macOS picker walkthroughs remain open. [Earlier picker evidence](#offline-policy-handoff-candidate) |
+| Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | See [.NET 11 Preview 4](#net-11-preview-4) for the latest archive and lifecycle results. |
+| Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for [.NET 11 Preview 4](#net-11-preview-4). Windows and macOS picker walkthroughs remain open. [Earlier picker evidence](#offline-review-candidate) |
 | Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Defender accepted the exact [reviewed exception pilot](#reviewed-exception-pilot) XML. Parsing the [guided starter](#guided-windows-starter-candidate) XML and observing endpoint enforcement remain open. |
 | macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | The selected Linux package passed independent schema and XML plist checks of its exported macOS formats. Native macOS checks, profile application, and enforcement remain open. |
 | Graph authentication | Test browser authorization code with PKCE and loopback on all three OSes using the authorized tenant and the default Graph PowerShell client, Microsoft Graph Command Line Tools (14d82eec-204b-4c2f-b7e8-296a70dab67e). Check delegated scopes, MFA and Conditional Access. Record successful `form_post` evidence separately from whether Microsoft’s February 23, 2027 service enforcement was in effect. The announced browser response requirement applies to the default client; customer-owned registrations are excluded. If the direct gate fails, verify the process-scoped PowerShell 7 helper with Microsoft.Graph.Authentication 2.37 or later. | Open |
@@ -20,7 +20,23 @@ are separate lab qualifications.
 | Windows Intune | Import native Windows profiles and reusable groups. Preview then create and update disposable, unassigned resources and verify read-back. Check both clone-for-profile and in-place behavior. | Open |
 | macOS Intune | Import a custom macOS configuration. Preview then create and update a disposable, unassigned configuration and verify read-back, including unrelated settings and scope tags. | Open |
 | Intune failure recovery | Verify shared-use warnings, stale-edit rejection, snapshots, stopping on partial failure, and reconciliation after uncertain create. Interrupt one multi-write run, reconcile which writes landed, exercise the documented recovery, and check resulting resources and references by read-back. Keep live write targets disposable. Read back assignments and require an empty collection before each live update and after each live creation, update, or recovery. Run Windows and macOS assigned-profile fixture updates with nonempty known assignments and assert identical before and after assignments. | Open |
-| Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | Preview 2 published. Native picker and lab qualifications for stable release remain separate. [Preview 2 evidence](#published-preview-2) |
+| Public preview | Verify the release's source commit, platform archives, checksums and signing status. Review the administrator guide and release notes against those artifacts. | [Preview 4 published](#net-11-preview-4). Native picker and lab qualifications for stable release remain separate. [Preview 2 evidence](#published-preview-2) |
+
+## .NET 11 Preview 4
+
+[Preview 4](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.4) uses product source
+`aa0f788e8e1862548a87a006d2f2ec7bffa47152` and bundles .NET runtime 11.0.1.
+[Portable smoke](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52213929275)
+passed on Linux, macOS and Windows. The [Windows signing run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52214225394)
+verified 12 timestamped signatures and ran smoke on the repacked signed archive.
+macOS is unsigned and unnotarized. The release includes `SHA256SUMS` for the
+three exact archives.
+
+Preview 2 replacement preserved the synthetic project and lock on Linux x64
+and macOS arm64. The exact Linux archive also passed native GTK project save
+and reopen, selective CSV import, and compared handoff export. The independent
+recipient verifier accepted all three handoff files. Windows and macOS native
+picker walkthroughs and endpoint enforcement for these archives remain open.
 
 ## Offline review candidate
 
@@ -28,7 +44,7 @@ The newer staged product source is
 `b71eb2d644dd411e0a529da3407384c820147f29`. It includes the latest
 offline comparison, handoff report and explicit legacy Groups working
 copy. The earlier guided Windows starter candidate remains recorded below.
-Preview 2 is still the published download.
+Preview 2 was the published download when this candidate was tested.
 
 [Core fixtures](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52079646978)
 and [hosted portable verification](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/52079748133)
