@@ -65,12 +65,16 @@ internal sealed partial class FixtureApp
         Click(dialog, "Create group");
         await WaitFor(() => Status(window, "Policy group created"));
         var withGroup = window.Session.RequireProject().Policies.Single(policy => policy.Id == copy.Id);
+        Require(withGroup.Secondary == copy.Secondary && Status(window, "choose Edit selected item"),
+            "Creating the group changed the rule or failed to show how to change its scope.");
         var editor = OfflinePolicies.Read(withGroup);
         var items = editor.Search(null);
         var narrowGroup = items.Single(item => item.Kind == PolicyItemKind.Group && item.Id != (string?)group.Attribute("Id"));
         var rows = window.ActiveView!.GetVisualDescendants().OfType<ListBox>().Single();
         rows.SelectedItem = rows.Items.Cast<object>().Single(row => row.ToString()!.StartsWith("Rule · ", StringComparison.Ordinal));
         dialog = await OpenDialog("Edit selected item", "Edit policy item");
+        Require(Status(dialog, "match every included group and none of the excluded groups"),
+            "The Windows rule editor did not explain how included and excluded groups affect scope.");
         var includes = dialog.GetVisualDescendants().OfType<ComboBox>()
             .Single(box => AutomationProperties.GetName(box) == "Included groups");
         var membership = dialog.GetVisualDescendants().OfType<Button>()

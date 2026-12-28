@@ -18,3 +18,5 @@ The Windows handoff contains `Groups.xml`, `PolicyRules.xml`, `Review.md`, and `
 To practice CSV import, open **Groups**, select **Windows practice group**, then choose **Try practice CSV**. The preview shows one ready row, one duplicate, and one invalid row. Choose **Select ready rows** and **Apply selected** to add only the ready device to inventory.
 
 Ready to work from an observed denial? Follow the [reviewed exception walkthrough](admin-guide.md#try-the-offline-workflow).
+
+Starting from your own inventory? [Build a Windows policy from a blank project](admin-guide.md#start-a-windows-policy-without-xml).
