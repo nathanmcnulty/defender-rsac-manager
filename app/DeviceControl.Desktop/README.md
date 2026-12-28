@@ -1,6 +1,6 @@
 # Device Control Manager desktop
 
-Build or run `DeviceControl.Desktop.csproj` with the .NET 10 SDK pinned in [global.json](../../global.json). Create or open a local `.dcproject` file and explicitly select Windows or macOS. The desktop reads project versions 1 through 3. A regular save upgrades version 1 to version 2. Saving a new reviewed draft uses version 3, which older apps cannot open. Use **Save a copy** to preserve the original.
+Build or run `DeviceControl.Desktop.csproj` with the .NET 11 SDK pinned in [global.json](../../global.json). Create or open a local `.dcproject` file and explicitly select Windows or macOS. The desktop reads project versions 1 through 3. A regular save upgrades version 1 to version 2. Saving a new reviewed draft uses version 3, which older apps cannot open. Use **Save a copy** to preserve the original.
 
 - Choose **Try the offline sample** on the start screen to create a local practice project. It includes both platforms, example policies, and a built-in CSV exercise. [Walk through the sample](../../docs/admin-guide.md#try-the-offline-workflow).
 - In **Groups**, create a group for the selected platform. Shared inventory can belong to groups on either platform. Choose a group, import a CSV, map name/vendor/product and optionally serial, preview, and check the rows to apply. Invalid rows are disabled. Selecting a duplicate reuses the same inventory identity and adds membership once.

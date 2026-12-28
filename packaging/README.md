@@ -8,8 +8,20 @@ Jobs labeled `fixture` exercise the harness.
 Product evidence requires jobs labeled `product` at a commit containing both
 the Avalonia project and packaging workflow.
 
-From a clean checkout, with the .NET SDK specified in `global.json`
-and Python 3.12 or later:
+### Current-source build and portable requirements
+
+Build current source with the .NET 11 SDK pinned in `global.json` and Python 3.12
+or later. The self-contained archives bundle the .NET 11 runtime. Windows and
+Linux x64 builds require an x86-64-v2 CPU and an OS supported by .NET 11. The
+macOS arm64 build requires Apple silicon and macOS 15 or later.
+[Supported operating systems](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md) ·
+[.NET 11 CPU requirements](https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/11/minimum-hardware-requirements)
+
+These requirements apply to builds from current source. Published and staged
+archive requirements follow their original builds. The macOS signing procedure
+below lists its own tooling requirements.
+
+From a clean checkout:
 
 ```sh
 xvfb-run -a python3 packaging/desktop.py linux-x64 /absolute/empty/output \
@@ -79,7 +91,7 @@ The pinned archives have the older inventory rooted at the executable's
 directory. On macOS their lifecycle file comparison covers `Contents/MacOS`.
 The pinned SHA256 still covers the entire archive.
 
-### Check a new candidate against the pinned .NET 8 build
+### Check a new candidate against the historical .NET 8 baseline
 
 Pass the artifact directory from run 46733211210 first and the candidate
 directory second. Supply both the full source commit SHA and the archive

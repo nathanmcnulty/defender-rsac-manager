@@ -5,6 +5,10 @@ The portable installation steps below cover Preview 2. Use the
 with that release. See the [release gates](release-gates.md) for the scope of
 lab verification.
 
+For current-source .NET 11 portable builds, Windows and Linux x64 require an
+x86-64-v2 CPU and an OS supported by .NET 11. macOS arm64 requires Apple silicon
+and macOS 15 or later. [Current-source portable requirements](../packaging/README.md#current-source-build-and-portable-requirements)
+
 ## Verify and install a portable package
 
 Download the archive and `SHA256SUMS` from the same
