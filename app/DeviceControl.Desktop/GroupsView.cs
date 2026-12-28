@@ -188,7 +188,7 @@ internal sealed class GroupsView : UserControl
                 null => "",
                 _ when project is null => "",
                 _ when platformGroups.Length == 0 =>
-                    $"No groups for {MainWindow.PlatformLabel(platform.Value)} yet. Select Add group to create one.",
+                    $"No groups for {MainWindow.PlatformLabel(platform.Value)} yet. Select Add group to create a CSV import destination.",
                 _ when groups.Length == 0 => "No groups match your search. Clear or change the search.",
                 _ when Group is null => "Select a group to manage its devices or import a CSV.",
                 _ => "Membership changes only this project's inventory."
