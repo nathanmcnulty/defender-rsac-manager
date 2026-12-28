@@ -24,12 +24,11 @@ Download [SHA256SUMS][checksums] from the same [release][release], then follow t
 
 ## Try it offline
 
-Use the [Preview 2 offline sample instructions][preview-sample] with the
-download above. The five-step reviewed exception walkthrough requires a
-current-source build containing **Propose exception**. Live Graph, Intune deployment, and
-endpoint enforcement have separate [qualification requirements](docs/release-gates.md).
+With a current-source .NET 11 build, follow the [five-minute offline policy review](docs/quickstart.md)
+to make a working copy, compare it with the original, and export a verifiable handoff.
+Use the [Preview 2 offline sample instructions][preview-sample] with the download above.
 
-[Reviewed exception walkthrough for current-source builds](docs/admin-guide.md#try-the-offline-workflow) ·
+[Reviewed exception walkthrough](docs/admin-guide.md#try-the-offline-workflow) ·
 [Roadmap](docs/roadmap.md) ·
 [Report an issue](https://github.com/nathanmcnulty/defender-rsac-manager/issues/new/choose)
 

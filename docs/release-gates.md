@@ -2,12 +2,11 @@
 
 Close a gate by recording the tested commit, platform and version, observable outcome, and private evidence link. Use disposable lab targets for live checks. Record interrupted or unavailable runs with the reason and leave their gates open.
 
-The public preview covers the portable offline app. Before publishing,
-identify the exact source commit and archive digests, verify the portable
-lifecycle and native picker workflows for the selected archives, and record
-the signing status and known limitations in the release notes. Live Graph
-and Hunting, Intune writes and recovery, and Defender enforcement remain
-separate lab qualifications.
+The public preview covers the portable offline app. Record its exact source,
+archive digests, portable smoke results, and signing status. In the release
+notes, say which native picker workflows were verified and list any gaps.
+Live Graph and Hunting, Intune writes and recovery, and Defender enforcement
+are separate lab qualifications.
 
 | Gate | Evidence required | Status |
 | --- | --- | --- |
