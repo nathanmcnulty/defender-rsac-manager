@@ -101,23 +101,16 @@ internal static class PolicyComparisonWindow
         foreach (var change in comparison.Changes.Where(change => change.Kind == PolicyChangeKind.Modified))
             AddChangedFields(lines, change);
 
-        if (comparison.Changes.Count > 0)
+        var detailedChanges = comparison.Changes.Where(change => change.Kind != PolicyChangeKind.Modified ||
+            !change.Before!.Inspection.SequenceEqual(change.After!.Inspection)).ToArray();
+        if (detailedChanges.Length > 0)
             lines.Add("Full item details");
-        foreach (var change in comparison.Changes)
+        foreach (var change in detailedChanges)
         {
             var item = change.Item;
             lines.Add($"{change.Kind} · {item.Kind} · {item.Name} · {item.Id}");
-            var before = change.Before?.Inspection ?? [];
-            var after = change.After?.Inspection ?? [];
-            if (change.Before is { } old && change.After is { } current && old.Item.Name != current.Item.Name)
-                lines.Add($"  Name · {old.Item.Name} → {current.Item.Name}");
-            if (before.SequenceEqual(after))
-                lines.Add("  Source differs. Inspect the original fields for this item.");
-            else
-            {
-                AddFields(lines, "Before", before);
-                AddFields(lines, "After", after);
-            }
+            AddFields(lines, "Before", change.Before?.Inspection ?? []);
+            AddFields(lines, "After", change.After?.Inspection ?? []);
             lines.Add("");
         }
 
