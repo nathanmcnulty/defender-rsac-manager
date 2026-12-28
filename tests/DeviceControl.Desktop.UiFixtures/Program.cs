@@ -2530,6 +2530,52 @@ internal sealed partial class FixtureApp : Application
         Require(reopened.Policies.SequenceEqual(new[] { windowsPolicy, macPolicy }),
             "CSV import changed the existing Windows XML or macOS profile, including their rule references.");
         Console.WriteLine("UI_FIXTURE_OK GroupsCsvRoundTrip");
+        SelectGroup("Windows", windowsGroup);
+        await ExerciseSuggestedMapping();
+
+        async Task ExerciseSuggestedMapping()
+        {
+            var path = Path.Combine(root, "suggested-columns.csv");
+            var projectBefore = window.Session.RequireProject();
+            var standard = await OpenImport("Product ID,serial number, Device Name ,Vendor\n00a1,PILOT-01,Pilot drive,12ab");
+            Require(Equals(Picker(standard, "Name (required)").SelectedItem, "Device Name") &&
+                Equals(Picker(standard, "Vendor ID (required)").SelectedItem, "Vendor") &&
+                Equals(Picker(standard, "Product ID (required)").SelectedItem, "Product ID") &&
+                Equals(Picker(standard, "Serial number (optional)").SelectedItem, "serial number") &&
+                Equals(Origin(standard).SelectedItem, "Unclassified") &&
+                standard.GetVisualDescendants().OfType<ListBox>().Single().ItemCount == 0 &&
+                !ApplyButton(standard).IsEnabled && Status(standard, "Review the column mappings"),
+                "Standard headers did not suggest columns with the original labels and an explicit preview.");
+            Click(standard, "Preview rows");
+            Require(Status(standard, "1 ready · 0 duplicate · 0 invalid") && !ApplyButton(standard).IsEnabled,
+                "Suggested columns did not preview the device with no automatic selection.");
+            await Cancel(standard);
+
+            var ambiguous = await OpenImport("Name,Vendor,Vendor ID,Product,Serial,SERIAL\nPilot drive,12ab,5678,00a1,PILOT-01,ALT-01");
+            Require(Picker(ambiguous, "Vendor ID (required)").SelectedIndex == -1 &&
+                Picker(ambiguous, "Serial number (optional)").SelectedIndex == 0 &&
+                Status(ambiguous, "Map the name, vendor ID and product ID"),
+                "More than one matching column was selected automatically.");
+            await Cancel(ambiguous);
+
+            var marked = await OpenImport("Name,Vendor,Product,Serial,DeviceControlHuntingSource\nPilot drive,12ab,00a1,PILOT-01,Hunting");
+            Require(Picker(marked, "Name (required)").SelectedIndex == -1 &&
+                Equals(Origin(marked).SelectedItem, "Unclassified") && Status(marked, "Hunting marker detected"),
+                "A marked Hunting file received inventory column suggestions or changed origin.");
+            await Cancel(marked);
+            Require(ReferenceEquals(projectBefore, window.Session.Current) && !window.Session.IsDirty,
+                "Suggesting or previewing columns changed the project.");
+            Console.WriteLine("UI_FIXTURE_OK GroupsCsvSuggestedMapping");
+
+            async Task<CsvWindow> OpenImport(string contents)
+            {
+                File.WriteAllText(path, contents);
+                pickers.OpenPath = path;
+                Click(window, "Import _CSV");
+                await WaitFor(() => desktop.Windows.OfType<CsvWindow>().Any());
+                return desktop.Windows.OfType<CsvWindow>().Single();
+            }
+        }
 
         ListBox List(string name) => window.GetVisualDescendants().OfType<ListBox>()
             .Single(list => Avalonia.Automation.AutomationProperties.GetName(list) == name);

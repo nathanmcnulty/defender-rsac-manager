@@ -234,8 +234,9 @@ to try the steps with synthetic devices.
 
 1. Choose **New project** and save it. In **Groups**, set **Platform** to
    **Windows**, then choose **Add group**. Select that inventory group and
-   choose **Import CSV**. Map **Name**, **Vendor ID**, **Product ID**, and
-   **Serial number**, choose **Preview rows**, then select the ready device and
+   choose **Import CSV**. Review any suggested columns and map the remaining
+   fields. Use **Name**, **Vendor ID**, **Product ID**, and **Serial number**.
+   Choose **Preview rows**, then select the ready device and
    choose **Apply selected**. The inventory supplies identifiers for the later
    policy edit.
 2. In **Policies**, choose **Create Windows starter**. The starter denies device

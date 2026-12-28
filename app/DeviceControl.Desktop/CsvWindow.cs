@@ -62,14 +62,16 @@ internal sealed class CsvWindow : Window
         ToolTip.SetTip(destinationLabel, destinationLabel.Text);
         var rows = new ListBox { Classes = { "workspace-list" } };
         AutomationProperties.SetName(rows, "CSV preview rows");
-        if (practice)
+        if (!marked)
         {
-            name.SelectedItem = "Name";
-            vendor.SelectedItem = "Vendor";
-            product.SelectedItem = "Product";
-            serial.SelectedItem = "Serial";
+            name.SelectedItem = UniqueHeader(headers, "Name", "Device name");
+            vendor.SelectedItem = UniqueHeader(headers, "Vendor", "Vendor ID");
+            product.SelectedItem = UniqueHeader(headers, "Product", "Product ID");
+            serial.SelectedItem = UniqueHeader(headers, "Serial", "Serial number") ?? "(Unmapped)";
         }
-        status.Text = practice ? "Preview the rows to review them before applying." : MappingPrompt;
+        status.Text = name.SelectedItem is not null && vendor.SelectedItem is not null && product.SelectedItem is not null
+            ? "Review the column mappings, then preview the rows."
+            : MappingPrompt;
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var selectionStatus = Ui.Text("0 rows selected");
         AutomationProperties.SetLiveSetting(selectionStatus, AutomationLiveSetting.Polite);
@@ -314,6 +316,12 @@ internal sealed class CsvWindow : Window
     {
         AutomationProperties.SetName(picker, label);
         return new StackPanel { Spacing = 3, Children = { Ui.Text(label), picker } };
+    }
+
+    private static string? UniqueHeader(IEnumerable<string> headers, params string[] labels)
+    {
+        var matches = headers.Where(header => labels.Contains(header, StringComparer.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     private static ComboBox Picker(IEnumerable<string> headers, bool optional = false) => new()
