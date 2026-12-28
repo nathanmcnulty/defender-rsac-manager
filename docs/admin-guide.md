@@ -228,17 +228,33 @@ for how the app handles occupied destinations.
 
 ## Start a Windows policy without XML
 
-In current-source builds, open or create a project, switch to **Windows**, and
-choose **Policies → Create Windows starter**. Review the scope before choosing
-**Create starter**. The template denies device and file-system writes across
-the removable-media class. It adds no read or execute rule. The endpoint’s
-other policies and default behavior still apply.
+In Preview 4 or later, you can turn a blank project and an inventory CSV into a
+Windows policy handoff. Use the [practice CSV](examples/preview-inventory.csv)
+to try the steps with synthetic devices.
 
-To narrow the rule to a specific drive, keep the starter as a baseline and
-choose **Create working copy**. In the copy, create an inventory-backed group
-for the drive and replace **All removable media** in the rule’s included groups
-with the new group. Save, compare the copy against the starter, and export a
-compared handoff. Use the lab steps in the report before applying a policy.
+1. Choose **New project** and save it. In **Groups**, set **Platform** to
+   **Windows**, then choose **Add group**. Select that inventory group and
+   choose **Import CSV**. Map **Name**, **Vendor ID**, **Product ID**, and
+   **Serial number**, choose **Preview rows**, then select the ready device and
+   choose **Apply selected**. The inventory supplies identifiers for the later
+   policy edit.
+2. In **Policies**, choose **Create Windows starter**. The starter denies device
+   and file-system writes for all removable media. It adds no rule entries for
+   read or execute. Other endpoint policies and defaults still apply.
+3. Keep **Removable media write block** as the baseline. Choose **Create working
+   copy** and name the copy. In the copy, choose **Create group from inventory**,
+   select the imported drive, and review its USB identifiers and serial before
+   choosing **Create group**. The rule continues to use its original group
+   until you edit it.
+4. Select **Block writes to removable media** and choose **Edit selected item**.
+   Under **Included groups**, choose the new group and select **Add group**.
+   Then choose **All removable media** and select **Remove group**. Check that
+   only the new group is listed, then choose **Apply**.
+5. Choose **Compare** and select the original starter. Check for one added group
+   and one modified rule, with **Included groups** changing from **All removable
+   media** to the new group. Choose **Export compared handoff**, then save the
+   project. Run the [recipient verifier](#review-and-hand-off-a-policy) and use
+   the native lab steps in the report before applying the policy.
 
 See [Microsoft’s device control policy reference](https://learn.microsoft.com/en-us/defender-endpoint/device-control-policies)
 and the [GPO group examples](https://github.com/microsoft/mdatp-devicecontrol/tree/main/windows/device/Group%20Policy)
@@ -246,7 +262,7 @@ for the Windows group, rule, and access-mask conventions.
 
 ## Create a Windows policy group from inventory
 
-In current-source builds, open a Windows policy that passes offline checks and
+In Preview 4 or later, open a Windows policy that passes offline checks and
 choose **Create group from inventory**. Select one removable-media device and
 confirm the name and criteria. The resulting group requires all three conditions
 to match: removable media, the displayed USB vendor/product pair, and the
@@ -260,7 +276,7 @@ to verify the device matches in Defender.
 
 ## Review and hand off a policy
 
-Available in current source after Preview 2.
+Available in Preview 4 or later.
 
 1. Select a group or rule in **Policies** to review matching conditions,
    named group references, and configured operations. Scroll to **Source**

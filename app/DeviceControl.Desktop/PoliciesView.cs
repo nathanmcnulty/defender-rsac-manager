@@ -577,7 +577,10 @@ internal sealed class PoliciesView : UserControl
             fields.Add(new("Excluded group IDs (comma or newline separated)", detail.Exclude, Multiline: true,
                 Assist: groups.Length > 0 ? input => NamedGroups("Excluded groups", groups, input) : null,
                 AdvancedLabel: "Advanced excluded group IDs"));
-        var values = await Ui.EditFields(owner, "Edit policy item", fields);
+        var values = await Ui.EditFields(owner, "Edit policy item", fields, description:
+            policy.Platform == Platform.Windows && item.Kind == PolicyItemKind.Rule
+                ? "A device must match every included group and none of the excluded groups for this rule to apply."
+                : null);
         if (values is null)
             return;
         if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) ||
@@ -612,7 +615,7 @@ internal sealed class PoliciesView : UserControl
         owner.RefreshContext();
         search.Text = "";
         items.SelectedItem = items.Items.OfType<ItemChoice>().FirstOrDefault(choice => choice.Item.Id == id);
-        owner.Report("Policy group created. Save the project to keep it. Add the group to a rule when you’re ready to use it.");
+        owner.Report("Policy group created. To change rule scope, select a rule and choose Edit selected item. Save the project to keep your changes.");
     }
 
     private static Control NamedGroups(string label, IReadOnlyList<PolicyItem> groups, TextBox input)
