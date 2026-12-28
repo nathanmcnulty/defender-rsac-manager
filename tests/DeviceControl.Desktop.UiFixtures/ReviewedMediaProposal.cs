@@ -34,6 +34,15 @@ internal sealed partial class FixtureApp
             FormatChange(allowRead, denyExecute, allowWrite).Contains(
                 "Source differs. Review the original fields", StringComparison.Ordinal),
             "Comparison did not distinguish repeated values, relative field order and source-only changes.");
+        var renamed = before with { Item = item with { Name = "Renamed rule" }, Payload = "after" };
+        var renameReport = PolicyComparisonWindow.Format(new([new(PolicyChangeKind.Modified, before, renamed)], false, true));
+        Require(renameReport.Contains("Name: Entry order fixture → Renamed rule", StringComparison.Ordinal) &&
+            !renameReport.Contains("Full item details", StringComparison.Ordinal) &&
+            !renameReport.Contains("Source differs.", StringComparison.Ordinal),
+            "A rename with unchanged inspected fields was repeated or described as a source-only difference.");
+        Require(!FormatChange(allowRead, denyExecute, allowWrite).Contains("Full item details", StringComparison.Ordinal) &&
+            FormatChange(allowWrite, denyExecute, allowRead).Contains("Full item details", StringComparison.Ordinal),
+            "Comparison repeated a source-only change or omitted changed field details.");
 
         var session = window.Session;
         var project = session.RequireProject();
