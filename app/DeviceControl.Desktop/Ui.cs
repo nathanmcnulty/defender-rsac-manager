@@ -93,7 +93,7 @@ internal static class Ui
     }
 
     internal sealed record EditField(string Label, string? Value, bool Multiline = false, string? RequiredMessage = null,
-        Func<TextBox, Control>? Assist = null, string? AdvancedLabel = null);
+        Func<TextBox, Control>? Assist = null, string? AdvancedLabel = null, bool PreserveWhitespace = false);
 
     internal static Task<string[]?> Edit(Window owner, string title, params (string Label, string? Value)[] fields) =>
         EditFields(owner, title, fields.Select(field => new EditField(field.Label, field.Value)).ToArray());
@@ -160,10 +160,11 @@ internal static class Ui
         cancel.IsCancel = true;
         var apply = Button(action, () =>
         {
-            var values = inputs.Select(input => input.Text?.Trim() ?? "").ToArray();
+            var values = inputs.Select((input, index) =>
+                (fields[index].PreserveWhitespace ? input.Text : input.Text?.Trim()) ?? "").ToArray();
             for (var index = 0; index < values.Length; index++)
             {
-                if (values[index].Length > 0 || errors[index] is not { } error)
+                if (!string.IsNullOrWhiteSpace(values[index]) || errors[index] is not { } error)
                     continue;
                 var input = inputs[index];
                 AutomationProperties.SetHelpText(input, error.Text);

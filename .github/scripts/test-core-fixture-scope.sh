@@ -56,6 +56,10 @@ assert_scope core/dotnet/DeviceControl.Hunting/source 'suites=Hunting'
 assert_scope core/dotnet/DeviceControl.Intune.Bridge/fixture 'suites=Intune Intune.Adapters Intune.Bridge'
 assert_scope app/Directory.Build.props ''
 assert_scope tests/README.md ''
+mkdir -p docs/examples
+for sample in preview-inventory.csv preview-groups.xml preview-rules.xml preview-policy-macos.json; do
+  assert_scope "docs/examples/$sample" 'suites=Desktop'
+done
 
 mkdir -p tests/DeviceControl.Desktop.UiFixtures
 assert_scope tests/DeviceControl.Desktop.UiFixtures/.gitignore 'suites=Desktop'
