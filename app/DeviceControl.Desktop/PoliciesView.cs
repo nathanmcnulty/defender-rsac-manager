@@ -568,7 +568,7 @@ internal sealed class PoliciesView : UserControl
             Guid.TryParse(candidate.Id, out _)).ToArray();
         var fields = new List<Ui.EditField>();
         if (detail.CanRename)
-            fields.Add(new("Name", item.Name));
+            fields.Add(new("Name", item.Name, PreserveWhitespace: true));
         if (detail.Include is not null)
             fields.Add(new("Included group IDs (comma or newline separated)", detail.Include, Multiline: true,
                 Assist: groups.Length > 0 ? input => NamedGroups("Included groups", groups, input) : null,

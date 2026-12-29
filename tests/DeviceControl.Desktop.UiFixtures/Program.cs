@@ -693,8 +693,13 @@ internal sealed partial class FixtureApp : Application
             Status(window, "Import a policy or create a Windows starter for removable media."),
             "The empty policy view did not explain the Windows authoring options.");
         var workflows = new OfflinePolicies(window.Session);
-        workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Synthetic Windows", WindowsGroups, WindowsRules);
-        var profile = MacMobileConfig.Create(MacPolicy.Import(MacJson), "example.synthetic.ui", "Synthetic macOS");
+        const string windowsRuleName = " Synthetic Windows rule ";
+        const string macRuleName = " Synthetic macOS rule ";
+        workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Synthetic Windows", WindowsGroups,
+            WindowsRules.Replace("Synthetic Windows rule", windowsRuleName, StringComparison.Ordinal));
+        var profile = MacMobileConfig.Create(
+            MacPolicy.Import(MacJson.Replace("Synthetic macOS rule", macRuleName, StringComparison.Ordinal)),
+            "example.synthetic.ui", "Synthetic macOS");
         workflows.Import(Platform.MacOS, PolicyFileFormat.MacMobileConfig, "Synthetic macOS", profile.Export(), null);
         window.RefreshContext();
 
@@ -705,7 +710,14 @@ internal sealed partial class FixtureApp : Application
         await EditReferences(Platform.MacOS, $"{SecondId}\n{FirstId}");
         Click(window, "_Save");
         await WaitFor(() => Status(window, "Saved legacy.dcproject"));
-        Require(new ProjectStore(projectPath).Load().FormatVersion == 2, "Saving did not upgrade the project.");
+        var editedProject = new ProjectStore(projectPath).Load();
+        Require(editedProject.FormatVersion == 2, "Saving did not upgrade the project.");
+        foreach (var policy in editedProject.Project.Policies)
+        {
+            var rule = OfflinePolicies.Read(policy).Search(null).Single(item => item.Kind == PolicyItemKind.Rule);
+            Require(rule.Name == (policy.Platform == Platform.Windows ? windowsRuleName : macRuleName),
+                "Editing group references changed the untouched rule name.");
+        }
         Click(window, "_Close project");
         await WaitFor(() => Status(window, "Project closed."));
         Click(window, "_Open project");

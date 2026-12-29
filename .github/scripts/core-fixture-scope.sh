@@ -22,7 +22,7 @@ while IFS= read -r -d '' path; do
     continue
   fi
   case "$path" in
-    app/DeviceControl.Desktop/*|app/DeviceControl.Desktop.FilePublication/*|app/DeviceControl.Desktop.Hunting/*|app/DeviceControl.Desktop.Policies/*|tests/DeviceControl.Desktop.UiFixtures/*)
+    docs/examples/*|app/DeviceControl.Desktop/*|app/DeviceControl.Desktop.FilePublication/*|app/DeviceControl.Desktop.Hunting/*|app/DeviceControl.Desktop.Policies/*|tests/DeviceControl.Desktop.UiFixtures/*)
       suites+=(Desktop) ;;
     core/dotnet/DeviceControl.Hunting/*) suites+=(Hunting) ;;
     core/dotnet/DeviceControl.Projects/*) suites+=(Projects) ;;

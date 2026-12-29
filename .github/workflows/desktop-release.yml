@@ -6,6 +6,7 @@ on:
       - 'global.json'
       - 'app/**'
       - 'core/**'
+      - 'docs/examples/**'
       - 'packaging/**'
       - 'Directory.Build.props'
       - 'Directory.Build.targets'
