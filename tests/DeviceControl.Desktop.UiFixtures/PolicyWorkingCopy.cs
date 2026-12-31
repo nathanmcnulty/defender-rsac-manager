@@ -17,8 +17,9 @@ internal sealed partial class FixtureApp
         var setup = new ProjectSession();
         setup.Create(path, "Policy working copies");
         var workflows = new OfflinePolicies(setup);
+        const string xmlDeclaration = "<?xml version=\"1.0\"?>\r\n";
         var windows = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Windows original",
-            "<?xml version=\"1.0\"?>\r\n<!-- Group source -->\r\n" + WindowsGroups, WindowsRules + "\r\n");
+            xmlDeclaration + "<!-- Group source -->\r\n" + WindowsGroups, xmlDeclaration + WindowsRules + "\r\n");
         var invalid = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Invalid original",
             WindowsGroups, WindowsRules.Replace("<AccessMask>18", "<AccessMask>0"));
         var macJson = workflows.Import(Platform.MacOS, PolicyFileFormat.MacJson, "macOS JSON original",
@@ -123,18 +124,19 @@ internal sealed partial class FixtureApp
         search.Text = "";
         await WaitFor(() => compare.IsEnabled);
 
-        var items = view.GetVisualDescendants().OfType<ListBox>().Single();
-        items.SelectedItem = items.Items.Cast<object>().First(item => item.ToString()!.StartsWith("Group · First · ", StringComparison.Ordinal));
-        Click(window, "Edit selected item");
-        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Edit policy item"));
-        var edit = desktop.Windows.Single(candidate => candidate.Title == "Edit policy item");
-        LabelInput(edit).Text = "Edited working group";
-        Click(edit, "Apply");
-        await WaitFor(() => Status(window, "Policy item updated"));
+        await RenameSelectedItem("Group · First · ", "Edited working group");
         var edited = window.Session.RequireProject().Policies.Single(policy => policy.Id == windowsCopy.Id);
-        Require(edited.Primary.Contains("Edited working group", StringComparison.Ordinal) &&
-            window.Session.RequireProject().Policies.Single(policy => policy.Id == windows.Id) == windows,
-            "Editing the working copy changed the original or failed to change the copy.");
+        Require(edited.Primary.Contains("Edited working group", StringComparison.Ordinal) && edited.Secondary == windowsCopy.Secondary,
+            "Editing a Windows group failed to preserve the exact Rules XML in its working copy.");
+
+        var rulesCopy = await Copy(windows, "Rules working copy");
+        await RenameSelectedItem("Rule · Synthetic Windows rule · ", "Edited working rule");
+        var editedRules = window.Session.RequireProject().Policies.Single(policy => policy.Id == rulesCopy.Id);
+        Require(editedRules.Secondary?.Contains("Edited working rule", StringComparison.Ordinal) == true &&
+            editedRules.Primary == rulesCopy.Primary,
+            "Editing a Windows rule failed to preserve the exact Groups XML in its working copy.");
+        Require(window.Session.RequireProject().Policies.Single(policy => policy.Id == windows.Id) == windows,
+            "Editing a working copy changed the original Windows policy.");
 
         SelectPolicy(windows);
         Require(Status(window, "Legacy Groups root"), "The legacy Groups warning was missing.");
@@ -209,6 +211,19 @@ internal sealed partial class FixtureApp
                 $"Applying an unchanged {source.Format} edit modified the project or policy payload.");
         }
 
+        async Task RenameSelectedItem(string prefix, string name)
+        {
+            var items = view.GetVisualDescendants().OfType<ListBox>().Single();
+            items.SelectedItem = items.Items.Cast<object>().Single(item => item.ToString()!.StartsWith(prefix, StringComparison.Ordinal));
+            Click(window, "Edit selected item");
+            await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Edit policy item"));
+            var dialog = desktop.Windows.Single(candidate => candidate.Title == "Edit policy item");
+            dialog.GetVisualDescendants().OfType<TextBox>().Single(box => box.PlaceholderText == "Name").Text = name;
+            window.Report("Editing policy fixture.");
+            Click(dialog, "Apply");
+            await WaitFor(() => Status(window, "Policy item updated"));
+        }
+
         async Task<Window> OpenCopy()
         {
             Click(window, "Create working copy");
@@ -216,13 +231,13 @@ internal sealed partial class FixtureApp
             return desktop.Windows.Single(candidate => candidate.Title == "Create policy working copy");
         }
 
-        async Task<ProjectPolicy> Copy(ProjectPolicy source)
+        async Task<ProjectPolicy> Copy(ProjectPolicy source, string? label = null)
         {
             SelectPolicy(source);
             var copyDialog = await OpenCopy();
             var input = LabelInput(copyDialog);
             Require(input.Text == $"{source.Name} (working copy)", "The suggested label did not identify the original.");
-            var name = $"Candidate for {source.Name}";
+            var name = label ?? $"Candidate for {source.Name}";
             input.Text = name;
             Click(copyDialog, "Create copy");
             await WaitFor(() => chooser.SelectedItem is OfflinePolicies.PolicyChoice choice && choice.Policy.Name == name);
