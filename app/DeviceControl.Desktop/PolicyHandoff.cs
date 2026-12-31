@@ -110,7 +110,7 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
         };
 
         if (report.MacDefaultEnforcement is { } configured)
-            lines.Add($"- Configured macOS default enforcement: {configured}.");
+            lines.Add($"- macOS default enforcement: {configured}.");
 
         if (usesLegacyGroupsRoot)
             lines.Add("- Groups.xml uses the legacy Groups root. Microsoft documents PolicyGroups for Group Policy. Check parser compatibility on your target Defender build.");

@@ -413,12 +413,17 @@ internal sealed partial class FixtureApp : Application
                 Require(defaultChange.Changes.Count == 0 &&
                     PolicyComparisonWindow.Format(defaultChange).Contains("Default enforcement: Allow → Deny", StringComparison.Ordinal),
                     "A settings-only macOS comparison did not explain the default enforcement change.");
-                var omittedDefault = PolicyComparison.Compare(OfflinePolicies.Read(unspecified), macEditor);
+                var unspecifiedEditor = OfflinePolicies.Read(unspecified);
+                var omittedDefault = PolicyComparison.Compare(unspecifiedEditor, macEditor);
                 Require(PolicyComparisonWindow.Format(omittedDefault).Contains("Default enforcement: Unspecified → Deny", StringComparison.Ordinal),
                     "An omitted macOS default was presented as explicitly configured.");
+                var unspecifiedFolder = handoff.Publish(root, unspecified, unspecifiedEditor);
+                Require(File.ReadAllText(Path.Combine(unspecifiedFolder, PolicyHandoff.ReportName))
+                    .Contains("macOS default enforcement: Unspecified.", StringComparison.Ordinal),
+                    "The handoff did not distinguish an omitted macOS default from Allow or Deny.");
                 var comparedFolder = handoff.Publish(root, denied, macEditor, defaultChange, OfflinePolicies.PolicyDigest(macBaseline));
                 var comparedReport = File.ReadAllText(Path.Combine(comparedFolder, PolicyHandoff.ReportName));
-                Require(comparedReport.Contains("Configured macOS default enforcement: Deny.", StringComparison.Ordinal) &&
+                Require(comparedReport.Contains("macOS default enforcement: Deny.", StringComparison.Ordinal) &&
                     comparedReport.Contains("Default enforcement: Allow → Deny.", StringComparison.Ordinal),
                     "The macOS handoff did not report configured and compared default enforcement.");
 
