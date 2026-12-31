@@ -164,15 +164,15 @@ internal sealed partial class FixtureApp
         reviewTabs!.SelectedIndex = 1;
         await WaitFor(() => comparison.GetVisualDescendants().OfType<TextBox>().Count(box => box.IsEffectivelyVisible &&
             box.Bounds.Width > 0 && box.Bounds.Height > 0 &&
-            AutomationProperties.GetName(box) is "Baseline item source" or "Candidate item source") == 2);
+            AutomationProperties.GetName(box) is "Baseline source" or "Candidate source") == 2);
         var changedItems = comparison.GetVisualDescendants().OfType<ComboBox>()
-            .Single(box => AutomationProperties.GetName(box) == "Changed policy item");
+            .Single(box => AutomationProperties.GetName(box) == "Policy source selection");
         changedItems.SelectedItem = changedItems.Items.Cast<object>()
             .Single(choice => choice.ToString()!.StartsWith("Modified · Rule · ", StringComparison.Ordinal));
         var baselineSource = comparison.GetVisualDescendants().OfType<TextBox>()
-            .Single(box => AutomationProperties.GetName(box) == "Baseline item source");
+            .Single(box => AutomationProperties.GetName(box) == "Baseline source");
         var candidateSource = comparison.GetVisualDescendants().OfType<TextBox>()
-            .Single(box => AutomationProperties.GetName(box) == "Candidate item source");
+            .Single(box => AutomationProperties.GetName(box) == "Candidate source");
         Require(baselineSource.IsReadOnly && candidateSource.IsReadOnly &&
             baselineSource.Text?.Contains("<Options>0</Options>", StringComparison.Ordinal) == true &&
             candidateSource.Text?.Contains("<Options>4</Options>", StringComparison.Ordinal) == true,
@@ -213,11 +213,12 @@ internal sealed partial class FixtureApp
             window.Session.RequireProject().Policies.Single(policy => policy.Id == windows.Id) == windows &&
             !Status(window, "Legacy Groups root"),
             "Conversion changed the original, Rules XML, or group contents beyond the root.");
+        await ReviewChangedFile(windows, converted, "Groups.xml");
 
         window.SelectPlatform(Platform.MacOS);
         SelectPolicy(macJson);
         Require(!compare.IsEnabled, "An unreadable JSON policy or a valid profile was offered as a JSON baseline.");
-        await Copy(macJson);
+        var macJsonCopy = await Copy(macJson);
         Click(window, "Compare");
         await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Compare policies"));
         comparison = desktop.Windows.Single(candidate => candidate.Title == "Compare policies");
@@ -225,6 +226,15 @@ internal sealed partial class FixtureApp
         Require(baselines.Items.OfType<OfflinePolicies.PolicyChoice>().Single().Policy == macJson,
             "An unreadable JSON policy or a policy in a different format appeared in JSON comparison.");
         Click(comparison, "Close");
+        await WaitFor(() => !comparison.IsVisible);
+        var changedSettings = macJsonCopy with
+        {
+            Primary = macJsonCopy.Primary.Replace("\"defaultEnforcement\": \"allow\"", "\"defaultEnforcement\": \"deny\"")
+        };
+        var settingsProject = window.Session.RequireProject();
+        window.Session.Update(settingsProject with { Policies = settingsProject.Policies.Replace(macJsonCopy, changedSettings) });
+        window.RefreshContext();
+        await ReviewChangedFile(macJson, changedSettings, "DeviceControl.json");
         await Copy(macProfile);
         window.Session.Save();
         var reopened = new ProjectStore(path).Load().Project;
@@ -235,6 +245,42 @@ internal sealed partial class FixtureApp
 
         void SelectPolicy(ProjectPolicy policy) =>
             chooser.SelectedItem = chooser.Items.OfType<OfflinePolicies.PolicyChoice>().Single(choice => choice.Policy == policy);
+
+        async Task ReviewChangedFile(ProjectPolicy baseline, ProjectPolicy candidate, string fileName)
+        {
+            SelectPolicy(candidate);
+            Click(window, "Compare");
+            await WaitFor(() => desktop.Windows.Any(dialog => dialog.Title == "Compare policies"));
+            var dialog = desktop.Windows.Single(dialog => dialog.Title == "Compare policies");
+            var baselinePicker = dialog.GetVisualDescendants().OfType<ComboBox>()
+                .Single(box => AutomationProperties.GetName(box) == "Baseline policy");
+            baselinePicker.SelectedItem = baselinePicker.Items.OfType<OfflinePolicies.PolicyChoice>().Single(choice => choice.Policy == baseline);
+            Require(dialog.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text?.Contains(
+                "The exported files differ outside the group and rule summaries.", StringComparison.Ordinal) == true),
+                "The comparison did not report a document-only difference.");
+            var tabs = dialog.GetVisualDescendants().OfType<TabControl>().Single();
+            Require(tabs.Items.OfType<TabItem>().ElementAt(1).IsEnabled,
+                "Compare did not offer source review for a document-only difference.");
+            tabs.SelectedIndex = 1;
+            await WaitFor(() => dialog.GetVisualDescendants().OfType<TextBox>().Count(box => box.IsEffectivelyVisible &&
+                AutomationProperties.GetName(box) is "Baseline source" or "Candidate source") == 2);
+            var sourcePicker = dialog.GetVisualDescendants().OfType<ComboBox>()
+                .Single(box => AutomationProperties.GetName(box) == "Policy source selection");
+            var sourceBoxes = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
+            var beforeFile = sourceBoxes.Single(box => AutomationProperties.GetName(box) == "Baseline source");
+            var afterFile = sourceBoxes.Single(box => AutomationProperties.GetName(box) == "Candidate source");
+            Require(Equals(sourcePicker.Items.Cast<object>().Single().ToString(), $"File · {fileName}") &&
+                beforeFile.Text == ExportedFile(baseline, fileName) && afterFile.Text == ExportedFile(candidate, fileName),
+                "Compare did not show the exact exports of the changed file on each side.");
+            Click(dialog, "Close");
+            await WaitFor(() => !dialog.IsVisible);
+
+            static string ExportedFile(ProjectPolicy policy, string name)
+            {
+                var editor = OfflinePolicies.Read(policy);
+                return editor.Export(editor.Report.Format!.Value).Single(file => file.Name == name).Text;
+            }
+        }
 
         async Task ApplyUnchangedEdit(ProjectPolicy source)
         {

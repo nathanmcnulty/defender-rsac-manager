@@ -7,8 +7,11 @@ public sealed record PolicyItemChange(PolicyChangeKind Kind, PolicyDetail? Befor
     public PolicyItem Item => (After ?? Before!).Item;
 }
 
+public sealed record PolicyFileChange(PolicyFile Before, PolicyFile After);
+
 public sealed record PolicyComparison(IReadOnlyList<PolicyItemChange> Changes, bool OrderChanged, bool FilesDiffer)
 {
+    public IReadOnlyList<PolicyFileChange> ChangedFiles { get; init; } = [];
     public static PolicyComparison Compare(PolicyEditorService baseline, PolicyEditorService candidate)
     {
         if (baseline.Report.Format is not { } format || candidate.Report.Format != format ||
@@ -39,8 +42,16 @@ public sealed record PolicyComparison(IReadOnlyList<PolicyItemChange> Changes, b
 
         var retainedBefore = before.Select(Key).Where(newById.ContainsKey);
         var retainedAfter = after.Select(Key).Where(oldById.ContainsKey);
+        var baselineFiles = baseline.Export(format);
+        var candidateFiles = candidate.Export(format);
+        var changedFiles = baselineFiles.Zip(candidateFiles)
+            .Where(pair => pair.First != pair.Second)
+            .Select(pair => new PolicyFileChange(pair.First, pair.Second)).ToArray();
         return new(changes.AsReadOnly(), !retainedBefore.SequenceEqual(retainedAfter),
-            !baseline.Export(format).SequenceEqual(candidate.Export(format)));
+            !baselineFiles.SequenceEqual(candidateFiles))
+        {
+            ChangedFiles = Array.AsReadOnly(changedFiles)
+        };
     }
 
     private static (PolicyItemKind Kind, Guid Id) Key(PolicyDetail detail) =>
