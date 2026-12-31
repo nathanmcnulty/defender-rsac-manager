@@ -176,16 +176,14 @@ internal sealed partial class FixtureApp
         await OpenReview();
         preview = await OpenPreview();
         session.Update(project with { DenyDrafts = [] });
-        Click(preview, "Create working copy");
-        await WaitFor(() => Status(window, "reviewed draft changed"));
+        await ConfirmStalePreview(preview);
         Require(session.RequireProject().Policies.SequenceEqual(project.Policies), "Removing the draft during preview wrote a policy.");
         session.Update(project);
 
         await OpenReview();
         preview = await OpenPreview();
         session.Update(project with { Policies = project.Policies.Replace(original, original with { Primary = original.Primary + "\n" }) });
-        Click(preview, "Create working copy");
-        await WaitFor(() => !preview.IsVisible && Status(window, "reviewed draft changed"));
+        await ConfirmStalePreview(preview);
         Require(session.RequireProject().Policies.Length == project.Policies.Length, "Editing the baseline during preview wrote a policy.");
         session.Update(project);
         session.Save();
@@ -193,8 +191,7 @@ internal sealed partial class FixtureApp
         await OpenReview();
         preview = await OpenPreview();
         session.Open(projectPath);
-        Click(preview, "Create working copy");
-        await WaitFor(() => !preview.IsVisible && Status(window, "reviewed draft changed"));
+        await ConfirmStalePreview(preview);
         Require(!session.IsDirty && session.RequireProject().Policies.SequenceEqual(project.Policies),
             "Reopening the same saved project during preview wrote a policy.");
         window.RefreshContext();
@@ -410,6 +407,14 @@ internal sealed partial class FixtureApp
             Require(list.SelectedIndex == index && propose.IsEnabled,
                 "Pressing the reviewed draft evidence text did not select its row and enable the proposal.");
             Click(review, "Propose exception");
+        }
+
+        async Task ConfirmStalePreview(Window stalePreview)
+        {
+            // Wait for this dialog's rejection rather than a status from an earlier dialog.
+            window.Report("");
+            Click(stalePreview, "Create working copy");
+            await WaitFor(() => !stalePreview.IsVisible && Status(window, "reviewed draft changed"));
         }
 
         Task<Window> OpenPreview() => Dialog("Preview removable-media exception");
