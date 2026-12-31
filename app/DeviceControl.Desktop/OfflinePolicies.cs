@@ -90,8 +90,14 @@ internal sealed class OfflinePolicies(ProjectSession session)
         var editor = Read(policy);
         var current = editor.Search(null).Single(candidate => candidate == item);
         editor.Apply(current, edit);
-        var files = editor.Export(editor.Report.Format!.Value);
-        var updated = policy with { Primary = files[0].Text, Secondary = files.Count == 2 ? files[1].Text : null };
+        var format = editor.Report.Format!.Value;
+        var files = editor.Export(format);
+        var updated = (format, current.Kind) switch
+        {
+            (PolicyFileFormat.WindowsXmlPair, PolicyItemKind.Group) => policy with { Primary = files[0].Text },
+            (PolicyFileFormat.WindowsXmlPair, PolicyItemKind.Rule) => policy with { Secondary = files[1].Text },
+            _ => policy with { Primary = files[0].Text, Secondary = null }
+        };
         session.Update(project with { Policies = project.Policies.Replace(policy, updated) });
     }
 
