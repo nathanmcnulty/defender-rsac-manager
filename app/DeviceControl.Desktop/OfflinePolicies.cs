@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Xml.Linq;
 using DeviceControl.Desktop.Hunting;
 using DeviceControl.Desktop.Policies;
+using DeviceControl.Formats.MacOS;
 using DeviceControl.Formats.Windows;
 using DeviceControl.Hunting;
 using DeviceControl.Projects;
@@ -83,6 +84,10 @@ internal sealed class OfflinePolicies(ProjectSession session)
         var (groups, rules) = WindowsPolicy.CreateRemovableMediaWriteBlock().Export();
         return Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Removable media write block", groups, rules);
     }
+
+    internal ProjectPolicy CreateMacStarter() =>
+        Import(Platform.MacOS, PolicyFileFormat.MacJson, "Removable media write block",
+            MacPolicy.CreateRemovableMediaWriteBlock().Export(), null);
 
     internal void Edit(ProjectPolicy policy, PolicyItem item, PolicyEdit edit)
     {

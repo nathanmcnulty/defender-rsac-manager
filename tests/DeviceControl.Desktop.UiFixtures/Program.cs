@@ -61,6 +61,7 @@ internal sealed partial class FixtureApp : Application
         {
             ExercisePolicyExportArtifactRetention();
             ExercisePolicyHandoff();
+            ExerciseMacStarterExport();
             return 0;
         }
         if (args is ["--hunting-csv-publication"])
@@ -103,6 +104,11 @@ internal sealed partial class FixtureApp : Application
                         window.Height = 600;
                         await ExerciseWindowsStarter(desktop, window, pickers, root);
                         break;
+                    case "--mac-starter":
+                        window.Width = 840;
+                        window.Height = 600;
+                        await ExerciseMacStarter(desktop, window, pickers, root);
+                        break;
                     case "--reviewed-media-proposal":
                         window.Width = 840;
                         window.Height = 600;
@@ -133,6 +139,7 @@ internal sealed partial class FixtureApp : Application
                     default:
                         ExercisePolicyExportArtifactRetention();
                         ExercisePolicyHandoff();
+                        ExerciseMacStarterExport();
                         await ExerciseHuntingCsvPublication();
                         await ExerciseKeyboardWorkflow(desktop, window, root);
                         await ExerciseFirstRun(desktop, window, pickers, root);
@@ -144,6 +151,7 @@ internal sealed partial class FixtureApp : Application
                         await ExerciseInventoryPolicyGroup(desktop, window, pickers, root);
                         await ExercisePolicyWorkingCopy(desktop, window, pickers, root);
                         await ExerciseWindowsStarter(desktop, window, pickers, root);
+                        await ExerciseMacStarter(desktop, window, pickers, root);
                         await ExerciseProjectOpen(desktop, window, pickers, root);
                         await ExerciseProjectCreate(desktop, window, pickers, root);
                         await ExerciseSaveCopy(window, pickers, root);

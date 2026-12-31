@@ -290,7 +290,8 @@ internal sealed class PoliciesView : UserControl
         policies.IsEnabled = policies.ItemCount > 0;
         search.IsEnabled = editor is not null;
         import.IsEnabled = formats.IsEnabled && formats.SelectedItem is PolicyFileFormat;
-        starter.IsVisible = owner.ActivePlatform == Platform.Windows;
+        starter.Content = owner.ActivePlatform == Platform.MacOS ? "Create macOS JSON starter" : "Create Windows starter";
+        starter.IsVisible = owner.ActivePlatform is Platform.Windows or Platform.MacOS;
         starter.IsEnabled = session.Current is not null;
         edit.IsEnabled = selectedDetail?.CanEdit == true;
         edit.IsVisible = selectedDetail is not null;
@@ -343,7 +344,7 @@ internal sealed class PoliciesView : UserControl
         owner.ActivePlatform is null ? "Choose the policy’s platform to see its import formats." :
         policies.ItemCount == 0 ? owner.ActivePlatform == Platform.Windows
             ? "Import a policy or create a Windows starter for removable media."
-            : "Choose an import format, then select Import policy." :
+            : "Import a policy or create a macOS JSON starter for removable media." :
         "Select a project policy to view its groups and rules.";
 
     private async Task PreviewIntune()
@@ -426,27 +427,35 @@ internal sealed class PoliciesView : UserControl
 
     private async Task CreateStarter()
     {
-        if (session.Current is not { } project || owner.ActivePlatform != Platform.Windows)
+        if (session.Current is not { } project || owner.ActivePlatform is not { } platform)
             return;
         var openInstance = session.OpenInstance;
-        if (!await Ui.Confirm(owner, "Windows starter policy",
-                "Block writing to removable media. This rule matches the entire removable-media device class " +
-                "and denies device and file-system writes. It adds no rules for read or execute. " +
-                "Other policies and endpoint defaults still apply.\n\n" +
-                "The starter is added to this project only. Review and narrow its scope before handing it off for a pilot.",
+        var isWindows = platform == Platform.Windows;
+        var platformName = isWindows ? "Windows" : "macOS";
+        var scope = isWindows
+            ? "This rule matches the entire removable-media device class and denies device and file-system writes. " +
+                "It adds no rules for read or execute. Other policies and endpoint defaults still apply."
+            : "This JSON rule denies write access for the entire removable-media device class. " +
+                "The policy enables removable-media Device Control and sets the default for unmatched operations to Allow.";
+        if (!await Ui.Confirm(owner, $"{platformName} starter policy",
+                $"Block writing to removable media. {scope}\n\n" +
+                "The starter is added to this project only. " +
+                (isWindows ? "Review and narrow its scope before handing it off for a pilot."
+                    : "Review its scope before handing it off for a pilot."),
                 "Create starter"))
             return;
         if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) ||
-            owner.ActivePlatform != Platform.Windows)
+            owner.ActivePlatform != platform)
         {
-            owner.Report("The project or platform changed. Start again in the Windows workspace.");
+            owner.Report($"The project or platform changed. Start again in the {platformName} workspace.");
             return;
         }
 
-        var policy = workflows.CreateWindowsStarter();
+        var policy = isWindows ? workflows.CreateWindowsStarter() : workflows.CreateMacStarter();
         owner.RefreshContext();
         Refresh(policy.Id);
-        owner.Report("Windows starter selected. Save the project to keep it, or create a working copy to refine its scope.");
+        owner.Report($"{platformName} starter selected. Save the project to keep it, or create a working copy " +
+            (isWindows ? "to refine its scope." : "to review changes."));
     }
 
     private async Task Import()
