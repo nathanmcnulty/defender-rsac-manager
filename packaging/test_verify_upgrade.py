@@ -390,7 +390,7 @@ class UpgradeTests(unittest.TestCase):
         })
         manifest["installed_payload_file_sha256"].clear()
         manifest_path.write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(RuntimeError, "full extraction-root inventory"):
+        with self.assertRaisesRegex(RuntimeError, "baseline extraction-root inventory"):
             self.run_candidate("--verify-only", *options)
 
     def test_retained_macos_baseline_verifies_links_and_passes_them_to_native_lifecycle(self):
@@ -439,7 +439,7 @@ class UpgradeTests(unittest.TestCase):
         native.assert_not_called()
         lifecycle.assert_not_called()
         for artifact, key, error in (
-            (self.candidate, "installed_payload_file_sha256", "full extraction-root"),
+            (self.candidate, "installed_payload_file_sha256", "candidate extraction-root"),
             (self.later, "reproducibility", "historical executable-root"),
         ):
             path = artifact[0] / "manifest.json"

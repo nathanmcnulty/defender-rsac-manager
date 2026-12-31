@@ -63,7 +63,7 @@ def verify_artifact(directory, pin, rid, staging, *, full_payload=False, include
     return (*result, links) if include_links else result
 
 
-def inspect_payload(snapshot, rid, entry, expected, *, full_payload, links=None):
+def inspect_payload(snapshot, rid, entry, expected, *, full_payload, links=None, role="candidate"):
     # Inspect ZIP links as archive entries so verify-only works without macOS or
     # permission to create symlinks. Native lifecycle verifies ditto's output.
     if rid == "osx-arm64":
@@ -95,7 +95,7 @@ def inspect_payload(snapshot, rid, entry, expected, *, full_payload, links=None)
         if name.startswith(prefix)
     }
     if expected is not None and actual != expected:
-        scope = "full extraction-root" if full_payload else "historical executable-root"
+        scope = f"{role} extraction-root" if full_payload else "historical executable-root"
         raise RuntimeError(f"{snapshot.name}: archive differs from {scope} inventory")
     return inventory
 
@@ -116,14 +116,20 @@ def verify_candidate(args, baseline_pin, candidate_pin, temp, *, retained_baseli
         # inventory only after matching the independently pinned release digest.
         baseline_payload = inspect_payload(baseline, args.rid, entry, None, full_payload=True)
         baseline_reference = {"release_tag": baseline_pin["tag"]}
-    else:
+    elif retained_baseline:
         baseline, digest, entry, expected, baseline_links = verify_artifact(
             args.earlier.resolve(), baseline_pin, args.rid, temp / "baseline-archive",
-            full_payload=retained_baseline, include_links=True,
+            full_payload=True, include_links=True,
         )
         baseline_payload = inspect_payload(baseline, args.rid, entry, expected,
-                                           full_payload=retained_baseline, links=baseline_links)
-        baseline_reference = {} if retained_baseline else {"run_id": baseline_pin["run_id"]}
+                                           full_payload=True, links=baseline_links, role="baseline")
+        baseline_reference = {}
+    else:
+        baseline, digest, entry, legacy_payload = verify_artifact(
+            args.earlier.resolve(), baseline_pin, args.rid, temp / "baseline-archive"
+        )
+        baseline_payload = inspect_payload(baseline, args.rid, entry, legacy_payload, full_payload=False)
+        baseline_reference = {"run_id": baseline_pin["run_id"]}
     candidate, candidate_digest, candidate_entry, candidate_payload, links = verify_artifact(
         args.later.resolve(), candidate_pin, args.rid, temp / "candidate-archive",
         full_payload=True, include_links=True,
