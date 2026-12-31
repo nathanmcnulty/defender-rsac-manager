@@ -579,7 +579,9 @@ internal sealed class PoliciesView : UserControl
             fields.Add(new("Name", item.Name, PreserveWhitespace: true));
         if (detail.Include is not null)
             fields.Add(new("Included group IDs (comma or newline separated)", detail.Include, Multiline: true,
-                Assist: groups.Length > 0 ? input => NamedGroups("Included groups", groups, input) : null,
+                Assist: groups.Length > 0
+                    ? input => NamedGroups("Included groups", groups, input, allowReplacement: policy.Platform == Platform.Windows)
+                    : null,
                 AdvancedLabel: "Advanced included group IDs"));
         if (detail.Exclude is not null)
             fields.Add(new("Excluded group IDs (comma or newline separated)", detail.Exclude, Multiline: true,
@@ -626,7 +628,8 @@ internal sealed class PoliciesView : UserControl
         owner.Report("Policy group created. To change rule scope, select a rule and choose Edit selected item. Save the project to keep your changes.");
     }
 
-    private static Control NamedGroups(string label, IReadOnlyList<PolicyItem> groups, TextBox input)
+    private static Control NamedGroups(string label, IReadOnlyList<PolicyItem> groups, TextBox input,
+        bool allowReplacement = false)
     {
         var chooser = new ComboBox
         {
@@ -648,9 +651,20 @@ internal sealed class PoliciesView : UserControl
         AutomationProperties.SetName(chooser, label);
         var change = Ui.Button("Add group", Toggle);
         AutomationProperties.SetName(change, $"Change {label.ToLowerInvariant()} membership");
-        var actions = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
+        var actions = new Grid { ColumnDefinitions = new(allowReplacement ? "*,Auto,Auto" : "*,Auto"), ColumnSpacing = 8 };
         actions.Place(chooser, 0);
         actions.Place(change, 0, 1);
+        Button? replace = null;
+        if (allowReplacement)
+        {
+            replace = Ui.Button("Use only this group", () =>
+            {
+                if (chooser.SelectedItem is PolicyItem group)
+                    input.Text = group.Id;
+            });
+            ToolTip.SetTip(replace, "Replace the included groups with this group when you apply the edit.");
+            actions.Place(replace, 0, 2);
+        }
 
         chooser.SelectionChanged += (_, _) => Update();
         input.TextChanged += (_, _) => Update();
@@ -664,6 +678,9 @@ internal sealed class PoliciesView : UserControl
             change.IsEnabled = group is not null;
             change.Content = group is not null && references.Any(reference => SameGroup(reference, group))
                 ? "Remove group" : "Add group";
+            if (replace is not null)
+                replace.IsEnabled = group is not null && references.Length > 0 &&
+                    (references.Length != 1 || !SameGroup(references[0], group));
             var names = references.Select(reference =>
             {
                 var matches = groups.Where(candidate => SameGroup(reference, candidate)).Take(2).ToArray();
