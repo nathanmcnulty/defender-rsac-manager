@@ -1,0 +1,9 @@
+<PolicyGroups>
+  <Group Id="{0b229d94-a0be-44f7-971b-3ea8eb50bcbd}" Type="Device">
+    <Name>All removable media</Name>
+    <MatchType>MatchAny</MatchType>
+    <DescriptorIdList>
+      <PrimaryId>RemovableMediaDevices</PrimaryId>
+    </DescriptorIdList>
+  </Group>
+<Group Id="{157065f7-698b-4671-bb07-a984e61e364e}"><Name>Sample USB</Name><MatchType>MatchAll</MatchType><DescriptorIdList><PrimaryId>RemovableMediaDevices</PrimaryId><VID_PID>1234_ABCD</VID_PID><SerialNumberId>SYNTHETIC</SerialNumberId></DescriptorIdList></Group></PolicyGroups>
