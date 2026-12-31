@@ -136,6 +136,28 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public void SavePreservesAnInPlaceEditDuringStaging()
+    {
+        var store = MakeStore();
+        var snapshot = store.Create(MakeProject() with { Name = "Original project" });
+        var externalText = File.ReadAllText(store.Path).Replace("Original project", "External project", StringComparison.Ordinal);
+        var editor = new ProjectStore(store.Path)
+        {
+            BeforeSavePublication = () =>
+            {
+                Assert.Single(Directory.EnumerateFiles(directory, ".device-control-*.tmp"));
+                File.WriteAllText(store.Path, externalText);
+            }
+        };
+
+        Assert.Throws<ProjectConflictException>(() =>
+            editor.Save(snapshot, snapshot.Project with { Name = "Local project" }));
+        Assert.Equal(externalText, File.ReadAllText(store.Path));
+        Assert.Equal("External project", store.Load().Project.Name);
+        Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
+    }
+
+    [Fact]
     public async Task ConcurrentWritersCannotBothCommitDifferentEdits()
     {
         var store = MakeStore();
