@@ -284,6 +284,8 @@ Available in Preview 4 or later.
 1. Select a group or rule in **Policies** to review matching conditions,
    named group references, and configured operations. Scroll to **Source**
    for the XML or JSON and any additional conditions.
+   A Windows document warning names any file with root-level XML the inspector
+   leaves uninterpreted. Review the full file in the handoff.
 2. Before editing, select a policy that passes offline checks and choose
    **Create working copy**. Accept or edit the suggested label, then select
    **Create copy**. The new policy is selected immediately. Its Windows XML

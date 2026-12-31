@@ -112,6 +112,9 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
         if (usesLegacyGroupsRoot)
             lines.Add("- Groups.xml uses the legacy Groups root. Microsoft documents PolicyGroups for Group Policy. Check parser compatibility on your target Defender build.");
 
+        if (report.SourceReviewNote is { } sourceReviewNote)
+            lines.Add($"- {sourceReviewNote}");
+
         lines.AddRange(["", "## Comparison", ""]);
         if (baselineDigest is not null)
         {

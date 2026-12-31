@@ -28,6 +28,7 @@ public sealed record PolicyReport(PolicyPlatform Platform, PolicyFileFormat? For
     IReadOnlyList<PolicyDiagnostic> Diagnostics)
 {
     public bool CanExport => Format.HasValue && Diagnostics.Count == 0;
+    public string? SourceReviewNote { get; init; }
 }
 
 public interface IPolicyReportSource
@@ -260,9 +261,18 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
     private void Refresh(PolicyFileFormat format)
     {
         var diagnostics = windows?.Validate() ?? mac!.Validate();
+        string? sourceReviewNote = null;
         if (windows is not null)
         {
             var (groups, rules) = windows.Snapshot();
+            var filesToReview = new List<string>();
+            if (HasUninspectedRootContent(groups.Root!, "Group"))
+                filesToReview.Add("Groups.xml");
+            if (HasUninspectedRootContent(rules.Root!, "PolicyRule"))
+                filesToReview.Add("PolicyRules.xml");
+            if (filesToReview.Count > 0)
+                sourceReviewNote = $"Review the full XML in {string.Join(" and ", filesToReview)}. Some root-level content is outside the inspector.";
+
             var ruleNodes = rules.Root!.Elements("PolicyRule");
             var ruleItems = XmlRows(ruleNodes, PolicyItemKind.Rule).ToArray();
             items = XmlRows(groups.Root!.Elements("Group"), PolicyItemKind.Group).Concat(ruleItems).ToArray();
@@ -282,9 +292,21 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         groupsById = items.Where(item => item.Kind == PolicyItemKind.Group)
             .ToLookup(item => Guid.TryParse(item.Id, out var id) ? (Guid?)id : null);
         Report = new(Platform, format, items.Count(item => item.Kind == PolicyItemKind.Group),
-            items.Count(item => item.Kind == PolicyItemKind.Rule), Array.AsReadOnly(diagnostics.ToArray()));
+            items.Count(item => item.Kind == PolicyItemKind.Rule), Array.AsReadOnly(diagnostics.ToArray()))
+        {
+            SourceReviewNote = sourceReviewNote
+        };
         ReportChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    private static bool HasUninspectedRootContent(XElement root, XName inspectedItem) =>
+        root.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+        root.Nodes().Any(node => node switch
+        {
+            XElement element => element.Name != inspectedItem,
+            XText text => !string.IsNullOrWhiteSpace(text.Value),
+            _ => false
+        });
 
     private void RequireCurrent(PolicyItem item)
     {

@@ -338,7 +338,12 @@ internal sealed partial class FixtureApp : Application
         {
             var baseline = new ProjectPolicy(Guid.NewGuid(), "Local tenant label should not be exported", Platform.Windows,
                 PolicyFileFormat.WindowsXmlPair.ToString(), WindowsGroups, WindowsRules);
-            var policy = baseline with { Secondary = WindowsRules.Replace(FirstWindowsId, SecondWindowsId) };
+            var policy = baseline with
+            {
+                Primary = WindowsGroups.Replace("<Groups>", "<Groups extension='fixture-private-attribute'>"),
+                Secondary = WindowsRules.Replace(FirstWindowsId, SecondWindowsId).Replace("</PolicyRules>",
+                    "<Extra xmlns='urn:fixture'>fixture-private-element</Extra></PolicyRules>")
+            };
             var editor = OfflinePolicies.Read(policy);
             var comparison = PolicyComparison.Compare(OfflinePolicies.Read(baseline), editor);
             var seen = new List<string>();
@@ -372,6 +377,12 @@ internal sealed partial class FixtureApp : Application
                 !report.Contains(FirstWindowsId, StringComparison.Ordinal) &&
                 !report.Contains(SecondWindowsId, StringComparison.Ordinal),
                 "The report lost useful review guidance or included a project label.");
+
+            Require(report.Contains("Review the full XML in Groups.xml and PolicyRules.xml", StringComparison.Ordinal) &&
+                !report.Contains("fixture-private-", StringComparison.Ordinal) &&
+                File.ReadAllText(Path.Combine(folder, "Groups.xml")).Contains("fixture-private-attribute", StringComparison.Ordinal) &&
+                File.ReadAllText(Path.Combine(folder, "PolicyRules.xml")).Contains("fixture-private-element", StringComparison.Ordinal),
+                "The handoff did not flag XML outside the inspector while retaining it in the policy files.");
 
             var corrupted = new PolicyHandoff(new PolicyExport((source, target) =>
             {
