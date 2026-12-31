@@ -52,7 +52,7 @@ internal sealed class OfflinePolicies(ProjectSession session)
                 if (Read(choice.Policy).Report.CanExport)
                     baselines.Add(choice);
             }
-            catch (Exception error) when (error is FormatException or ArgumentException or JsonException or System.Xml.XmlException)
+            catch (Exception)
             {
                 // Unreadable copies remain available in the Policies view for inspection.
             }

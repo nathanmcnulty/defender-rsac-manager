@@ -93,6 +93,19 @@ internal sealed partial class FixtureApp
             "The original was unavailable as a matching comparison baseline.");
         Click(comparison, "Close");
 
+        var withCopy = window.Session.RequireProject();
+        var search = view.GetVisualDescendants().OfType<TextBox>()
+            .Single(box => box.Watermark == "Search policy groups and rules");
+        window.Session.Update(withCopy with { Policies = withCopy.Policies.Replace(windows, windows with { Primary = "<Groups>" }) });
+        Click(window, "Compare");
+        Require(!desktop.Windows.Any(dialog => dialog.Title == "Compare policies"),
+            "Compare opened with a baseline that became unreadable after policy selection.");
+        search.Text = "First";
+        await WaitFor(() => !compare.IsEnabled);
+        window.Session.Update(withCopy);
+        search.Text = "";
+        await WaitFor(() => compare.IsEnabled);
+
         var items = view.GetVisualDescendants().OfType<ListBox>().Single();
         items.SelectedItem = items.Items.Cast<object>().First(item => item.ToString()!.StartsWith("Group · First · ", StringComparison.Ordinal));
         Click(window, "Edit selected item");
