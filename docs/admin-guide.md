@@ -272,10 +272,16 @@ Available in current-source builds.
    **Create starter**. The template adds one rule denying writes to the
    entire removable-media class. It enables removable-media Device Control
    and sets default enforcement for unmatched operations to Allow.
-3. Save the project. Use **Create working copy** to make edits independently,
-   then **Compare** against the starter. **Export handoff** makes a folder
-   containing the JSON, a review report, and a checksum manifest.
-4. Verify the handoff offline, then validate the JSON on an isolated test
+3. Save the project. Use **Create working copy** to keep the starter as a
+   baseline. In the copy, choose **Create group from inventory** and select
+   a device with USB vendor and product IDs and a literal serial number.
+   Review the preview, then create the group. The rule still has its
+   original scope until you edit it.
+4. Select the write-block rule and choose **Edit selected item**. Under
+   **Included groups**, choose the new group, select **Use only this group**,
+   then select **Apply**. Save and **Compare** against the starter. Use
+   **Export compared handoff** to package the JSON, report, and checksums.
+5. Verify the handoff offline, then validate the JSON on an isolated test
    Mac with Defender before evaluating deployment and endpoint behavior.
    [Microsoft's native policy validation instructions](https://learn.microsoft.com/en-us/defender-endpoint/mac-device-control-configure#create-and-validate-the-device-control-policy)
 
@@ -290,7 +296,9 @@ selected for creation.
 
 Save the project to keep the group. If you want a rule to use it, edit that
 rule’s group references deliberately. Later inventory changes do not update the
-policy group. Use the [native lab procedure](release-gates.md#native-validation)
+policy group. Current-source builds also support macOS JSON and
+mobileconfig. The macOS group requires the removable-media class and separate
+vendor ID, product ID, and serial-number matches. Use the [native lab procedure](release-gates.md#native-validation)
 to verify the device matches in Defender.
 
 ## Review and hand off a policy

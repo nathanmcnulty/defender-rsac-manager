@@ -7,22 +7,12 @@ public sealed class WindowsInventoryMatch
     public string VendorProduct { get; }
     public string SerialNumber { get; }
 
-    private WindowsInventoryMatch(string vendorProduct, string serialNumber)
+    internal WindowsInventoryMatch(UsbInventoryMatch match)
     {
-        VendorProduct = vendorProduct;
-        SerialNumber = serialNumber;
+        VendorProduct = $"{match.VendorId}_{match.ProductId}";
+        SerialNumber = match.SerialNumber;
     }
 
-    public static WindowsInventoryMatch? FromIdentifiers(string vendorId, string productId, string? serialNumber)
-    {
-        if (!IsUsbId(vendorId) || !IsUsbId(productId) || string.IsNullOrEmpty(serialNumber) ||
-            serialNumber.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.')))
-        {
-            return null;
-        }
-
-        return new($"{vendorId.ToUpperInvariant()}_{productId.ToUpperInvariant()}", serialNumber);
-    }
-
-    private static bool IsUsbId(string value) => value.Length == 4 && value.All(char.IsAsciiHexDigit);
+    public static WindowsInventoryMatch? FromIdentifiers(string vendorId, string productId, string? serialNumber) =>
+        UsbInventoryMatch.FromIdentifiers(vendorId, productId, serialNumber) is { } match ? new(match) : null;
 }

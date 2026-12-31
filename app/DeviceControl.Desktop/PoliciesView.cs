@@ -295,7 +295,7 @@ internal sealed class PoliciesView : UserControl
         starter.IsEnabled = session.Current is not null;
         edit.IsEnabled = selectedDetail?.CanEdit == true;
         edit.IsVisible = selectedDetail is not null;
-        addInventoryGroup.IsVisible = Policy is { Platform: Platform.Windows } &&
+        addInventoryGroup.IsVisible = Policy is not null &&
             editor?.Report.CanExport == true && session.Current is { Inventory.IsEmpty: false };
         handoff.IsEnabled = export.IsEnabled = editor?.Report.CanExport == true;
         workingCopy.IsEnabled = export.IsEnabled;
@@ -603,7 +603,7 @@ internal sealed class PoliciesView : UserControl
         if (detail.Include is not null)
             fields.Add(new("Included group IDs (comma or newline separated)", detail.Include, Multiline: true,
                 Assist: groups.Length > 0
-                    ? input => NamedGroups("Included groups", groups, input, allowReplacement: policy.Platform == Platform.Windows)
+                    ? input => NamedGroups("Included groups", groups, input, allowReplacement: true)
                     : null,
                 AdvancedLabel: "Advanced included group IDs"));
         if (detail.Exclude is not null)
@@ -642,11 +642,11 @@ internal sealed class PoliciesView : UserControl
 
     private async Task AddInventoryGroup()
     {
-        if (Policy is not { Platform: Platform.Windows } policy || editor?.Report.CanExport != true)
+        if (Policy is not { } policy || editor?.Report.CanExport != true)
             return;
         var project = session.RequireProject();
         var openInstance = session.OpenInstance;
-        var result = await InventoryPolicyGroupDialog.Show(owner, Choice!.Label, project.Inventory);
+        var result = await InventoryPolicyGroupDialog.Show(owner, Choice!.Label, policy.Platform, project.Inventory);
         if (result is null)
             return;
         if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Policy != policy)

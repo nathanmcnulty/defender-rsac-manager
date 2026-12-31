@@ -205,18 +205,55 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
                 WriteJsonRefs(obj, "excludeGroups", detail.Exclude, edit.Exclude);
             }
 
-            if (profile is not null)
-            {
-                profile = profile.EditPolicy(Update);
-                mac = profile.Policy;
-            }
-            else
-            {
-                mac = mac!.Edit(Update);
-            }
+            EditMacPolicy(Update);
         }
 
         Refresh(Report.Format!.Value);
+    }
+
+    public string AddInventoryGroup(string name, UsbInventoryMatch match)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(match);
+        if (windows is not null)
+            return AddWindowsInventoryGroup(name, new WindowsInventoryMatch(match));
+        if (!Report.CanExport)
+            throw new InvalidOperationException("Select a policy that passes offline checks.");
+
+        var id = Guid.NewGuid().ToString("D");
+        var group = new JsonObject
+        {
+            ["$type"] = "device",
+            ["id"] = id,
+            ["name"] = name.Trim(),
+            ["query"] = new JsonObject
+            {
+                ["$type"] = "all",
+                ["clauses"] = new JsonArray(
+                    Clause("primaryId", "removable_media_devices"),
+                    Clause("vendorId", match.VendorId),
+                    Clause("productId", match.ProductId),
+                    Clause("serialNumber", match.SerialNumber))
+            }
+        };
+        EditMacPolicy(policy => policy["groups"]!.AsArray().Add(group));
+        Refresh(Report.Format!.Value);
+        return id;
+
+        static JsonObject Clause(string type, string value) => new() { ["$type"] = type, ["value"] = value };
+    }
+
+    private void EditMacPolicy(Action<JsonObject> edit)
+    {
+        if (profile is not null)
+        {
+            profile = profile.EditPolicy(edit);
+            mac = profile.Policy;
+        }
+        else
+        {
+            mac = mac!.Edit(edit);
+        }
     }
 
     public string AddWindowsInventoryGroup(string name, WindowsInventoryMatch match)
