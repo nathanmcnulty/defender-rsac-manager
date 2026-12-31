@@ -186,9 +186,15 @@ public sealed class ProjectStore
 
                 if (expected is not null)
                 {
-                    CheckStagedSaveRevision(expected.Revision);
-                    // Keep the lock and original handle through publication. Recheck the
-                    // leaf without following links, including changes to its security metadata.
+                    BeforeSavePublication?.Invoke();
+                    // Keep the lock and original handle through publication. Read through a
+                    // fresh no-follow handle and verify it still identifies the original file.
+                    using (var current = OpenForSave())
+                    {
+                        if (UnixProjectFile.Stat(current.SafeFileHandle) != originalStatus)
+                            throw new ProjectConflictException("The project path changed. Reload it before saving.");
+                        CheckStagedSaveRevision(current, expected.Revision);
+                    }
                     if (UnixProjectFile.StatLeaf(Path) != originalStatus)
                         throw new ProjectConflictException("The project path changed. Reload it before saving.");
                     File.Move(temporaryPath, Path, overwrite: true);
@@ -433,7 +439,9 @@ public sealed class ProjectStore
                         // The exclusive handle blocks data opens during the DACL transition.
                         temporary.SetAccessControl(restore);
                         VerifyWindowsDescriptor(original, temporary.GetAccessControl());
-                        CheckStagedSaveRevision(expectedRevision);
+                        BeforeSavePublication?.Invoke();
+                        using (var current = OpenForSave())
+                            CheckStagedSaveRevision(current, expectedRevision);
                         RenameWindowsFile(temporary.SafeFileHandle, Path, replace: true);
                         published = true;
                     }
@@ -542,10 +550,8 @@ public sealed class ProjectStore
         }
     }
 
-    private void CheckStagedSaveRevision(string expectedRevision)
+    private static void CheckStagedSaveRevision(FileStream current, string expectedRevision)
     {
-        BeforeSavePublication?.Invoke();
-        using var current = OpenForSave();
         if (Convert.ToHexString(SHA256.HashData(current)) != expectedRevision)
             throw new ProjectConflictException("The project changed. Reload it before saving.");
     }
