@@ -50,9 +50,17 @@ internal static class PolicyInspection
                 };
                 var mask = WindowsPolicy.ReadAccessMask(entry);
                 var operations = mask is uint value ? DecodeWindowsOperations(value) : "Uninterpreted access mask";
-                fields.Add(new(action, operations));
+                var details = new List<string> { operations };
+                var user = ReadWindowsScope(entry, "Sid");
+                var computer = ReadWindowsScope(entry, "ComputerSid");
+                if (user is not null)
+                    details.Add($"User or group ID: {user.Value.Trim()}");
+                if (computer is not null)
+                    details.Add($"Computer or group ID: {computer.Value.Trim()}");
+                fields.Add(new(action, string.Join(Environment.NewLine, details)));
                 if (mask is null || (mask.Value & ~127u) != 0 ||
-                    entry.Elements().Any(element => element.Name.LocalName is not ("Type" or "Options" or "AccessMask")))
+                    entry.Elements().Any(element => element.Name != "Type" && element.Name != "Options" &&
+                        element.Name != "AccessMask" && element != user && element != computer))
                 {
                     fields.Add(new("Review entry source", "Additional access bits or entry conditions need manual review.", IsWarning: true));
                 }
@@ -124,6 +132,14 @@ internal static class PolicyInspection
             "FriendlyNameId" => new("Friendly name", condition.Value),
             _ => new($"Uninterpreted condition · {condition.Name}", condition.Value, IsWarning: true)
         };
+    }
+
+    private static XElement? ReadWindowsScope(XElement entry, XName name)
+    {
+        var conditions = entry.Elements(name).Take(2).ToArray();
+        return conditions is [var condition] && !condition.HasAttributes &&
+            condition.Nodes().All(node => node is XText and not XCData) && !string.IsNullOrWhiteSpace(condition.Value)
+            ? condition : null;
     }
 
     private static string DecodeWindowsOperations(uint mask)
