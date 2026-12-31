@@ -1489,7 +1489,12 @@ internal sealed partial class FixtureApp : Application
         secondRule.SetAttributeValue("Id", "{55555555-5555-4555-8555-555555555555}");
         secondRule.Element("Entry")!.SetAttributeValue("Id", "{66666666-6666-4666-8666-666666666666}");
         invalidRules.Add(secondRule);
-        var invalid = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Invalid policy", groups, invalidRules.ToString());
+        var invalidGroups = XElement.Parse(groups);
+        var brokenGroup = invalidGroups.Elements("Group").First();
+        const string unknownGroup = "{ABCDEF01-2345-6789-ABCD-EF0123456789}";
+        brokenGroup.Element("DescriptorIdList")!.Add(new XElement("GroupId", unknownGroup));
+        var invalid = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Invalid policy",
+            invalidGroups.ToString(), invalidRules.ToString());
         var unreadable = valid with { Id = Guid.NewGuid(), Name = "Unreadable", Primary = "<Groups>" };
         var duplicate = valid with { Id = Guid.Parse(FirstId), Name = "Groups.xml" };
         var sibling = duplicate with { Id = Guid.Parse("11111111-1111-4111-8111-111111111112") };
@@ -1619,14 +1624,20 @@ internal sealed partial class FixtureApp : Application
         SelectPolicy(invalid);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         var expected = OfflinePolicies.Read(invalid).Report.Diagnostics;
-        Require(expected.Count == 6 && expected.Select(issue => issue.Message).Distinct().Count() == 3 &&
-            expected.Select(issue => issue.Location).Distinct().Count() == 2,
+        var ruleIssues = expected.Where(issue => issue.Location.StartsWith("PolicyRules.xml/", StringComparison.Ordinal)).ToArray();
+        Require(ruleIssues.Length == 6 && ruleIssues.Select(issue => issue.Message).Distinct().Count() == 3 &&
+            ruleIssues.Select(issue => issue.Location).Distinct().Count() == 2,
             "The diagnostics fixture did not produce repeated messages at different locations.");
         var diagnosticPeer = ControlAutomationPeer.CreatePeerForElement(diagnostics);
         Require(diagnostics.IsVisible && diagnostics.Focus() && diagnosticPeer is IValueProvider { IsReadOnly: true, Value: { } accessibleDiagnostics } &&
             accessibleDiagnostics.Split(Environment.NewLine).SequenceEqual(expected.Select(issue => $"{issue.Location} · {issue.Message}")),
             "Policy diagnostics were unavailable to keyboard or automation, reordered, truncated, or missing locations.");
-        var secondLocation = diagnostics.Text!.IndexOf(expected.Last().Location, StringComparison.Ordinal);
+        var groupIssue = expected.Single(issue => issue.Message.StartsWith("Unknown group reference", StringComparison.Ordinal));
+        diagnostics.CaretIndex = diagnostics.Text!.IndexOf(groupIssue.Location, StringComparison.Ordinal);
+        Click(window, "Inspect affected item");
+        Require(items.SelectedItem?.ToString()?.EndsWith((string)brokenGroup.Attribute("Id")!, StringComparison.Ordinal) == true,
+            "The diagnostic did not select the brace-form group with an unresolved dependency.");
+        var secondLocation = diagnostics.Text.IndexOf(ruleIssues.Last().Location, StringComparison.Ordinal);
         diagnostics.CaretIndex = secondLocation;
         Click(window, "Inspect affected item");
         Require(items.SelectedItem?.ToString()?.Contains("55555555-5555-4555-8555-555555555555", StringComparison.Ordinal) == true,
