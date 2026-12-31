@@ -29,7 +29,7 @@ internal sealed class DeviceWindow : Window
 {
     private const int PageSize = 25;
     private readonly Button import = new() { Content = "Import devices" };
-    private readonly TextBox filter = new() { Watermark = "Filter devices", Width = 260, IsEnabled = false };
+    private readonly TextBox filter = new() { PlaceholderText = "Filter devices", Width = 260, IsEnabled = false };
     private readonly Button previous = new() { Content = "Previous" };
     private readonly Button next = new() { Content = "Next" };
     private readonly TextBlock status = new();

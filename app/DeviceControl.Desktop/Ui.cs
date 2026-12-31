@@ -34,7 +34,7 @@ internal static class Ui
 
     internal static TextBox Input(string label, string? value = null)
     {
-        var input = new TextBox { Watermark = label, Text = value };
+        var input = new TextBox { PlaceholderText = label, Text = value };
         AutomationProperties.SetName(input, label);
         return input;
     }

@@ -79,7 +79,8 @@ internal sealed partial class FixtureApp : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+            throw new InvalidOperationException("The UI fixtures need a desktop application lifetime.");
         var pickers = new ScriptedPicker();
         var window = new MainWindow(pickers.Open, pickers.Save, new PolicyExport(pickers.Move, pickers.MoveBackup),
             pickers.OpenIntune, pickers.OpenPolicy, pickers.NewProjectPath, () => Task.FromResult(pickers.HandoffParent));
@@ -997,6 +998,7 @@ internal sealed partial class FixtureApp : Application
         Require(PreviewText(macPreview).Contains(FirstId) && PreviewText(macPreview).Contains(SecondId) &&
             PreviewText(macPreview).Contains("Unknown (not supplied)"), "macOS provenance or target metadata was missing.");
         Click(macPreview, "Close preview");
+        await WaitFor(IntunePreviewReady);
         Require(ReferenceEquals(beforePreview, window.Session.Current), "Closing preview modified the project.");
         var pendingFixture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         pickers.IntunePickerGate = pendingFixture.Task;
@@ -1147,6 +1149,7 @@ internal sealed partial class FixtureApp : Application
             const string previewTitle = "Intune import preview";
             const string error = "Intune preview or import failed. Check the fixture format, active platform, and policy validation.";
             window.Report("Checking offline Intune fixture.");
+            await WaitFor(IntunePreviewReady);
             pickers.IntuneFixture = "{" + duplicate + "," + fixture.ToJsonString()[1..];
             Click(window, "Preview Intune fixture (offline)");
             await WaitFor(() => Status(window, error) || desktop.Windows.Any(candidate => candidate.Title == previewTitle));
@@ -1155,8 +1158,12 @@ internal sealed partial class FixtureApp : Application
                 $"Expected fixed UI error for duplicate fixture metadata ({duplicate}).");
         }
 
+        bool IntunePreviewReady() => window.GetVisualDescendants().OfType<Button>()
+            .Any(button => Equals(button.Content, "Preview Intune fixture (offline)") && button.IsEffectivelyEnabled);
+
         async Task<Window> OpenIntune(JsonNode fixture)
         {
+            await WaitFor(IntunePreviewReady);
             var previousStatus = window.StatusText;
             pickers.IntuneFixture = fixture.ToJsonString();
             Click(window, "Preview Intune fixture (offline)");
@@ -1192,8 +1199,8 @@ internal sealed partial class FixtureApp : Application
             var advanced = opened.GetVisualDescendants().OfType<Expander>()
                 .Single(section => Equals(section.Header, "Advanced included group IDs"));
             advanced.IsExpanded = true;
-            await WaitFor(() => opened.GetVisualDescendants().OfType<TextBox>().Any(box => box.Watermark == includedIds));
-            var references = opened.GetVisualDescendants().OfType<TextBox>().Single(box => box.Watermark == includedIds);
+            await WaitFor(() => opened.GetVisualDescendants().OfType<TextBox>().Any(box => box.PlaceholderText == includedIds));
+            var references = opened.GetVisualDescendants().OfType<TextBox>().Single(box => box.PlaceholderText == includedIds);
             Require(references.AcceptsReturn, "The reference field does not accept newlines.");
             references.Focus();
             references.SelectAll();
@@ -1561,7 +1568,7 @@ internal sealed partial class FixtureApp : Application
 
         SelectItem("Group · Second · ");
         var dialog = await OpenEdit();
-        Require(dialog.GetVisualDescendants().OfType<TextBox>().Single().Watermark == nameField,
+        Require(dialog.GetVisualDescendants().OfType<TextBox>().Single().PlaceholderText == nameField,
             "The plain group name was not editable.");
         Click(dialog, "Cancel");
 
@@ -1576,10 +1583,10 @@ internal sealed partial class FixtureApp : Application
             "The current named membership was hidden or advanced IDs were expanded by default.");
         foreach (var section in advanced)
             section.IsExpanded = true;
-        await WaitFor(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(field => field.Watermark == refsField));
+        await WaitFor(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(field => field.PlaceholderText == refsField));
         var fields = dialog.GetVisualDescendants().OfType<TextBox>().ToArray();
-        Require(fields.All(field => field.Watermark != nameField) &&
-            fields.Any(field => field.Watermark == "Excluded group IDs (comma or newline separated)"),
+        Require(fields.All(field => field.PlaceholderText != nameField) &&
+            fields.Any(field => field.PlaceholderText == "Excluded group IDs (comma or newline separated)"),
             "The attributed rule name was offered for editing or an advanced reference field was missing.");
         var included = dialog.GetVisualDescendants().OfType<ComboBox>()
             .Single(control => AutomationProperties.GetName(control) == "Included groups");
@@ -1594,7 +1601,7 @@ internal sealed partial class FixtureApp : Application
         included.SelectedItem = availableGroups[1];
         Require(Equals(changeMembership.Content, "Add group"), "The selected group was not available to add.");
         changeMembership.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Require(fields.Single(field => field.Watermark == refsField).Text == SecondWindowsId,
+        Require(fields.Single(field => field.PlaceholderText == refsField).Text == SecondWindowsId,
             "Named editing and advanced group IDs did not stay synchronized.");
         Click(dialog, "Apply");
         await WaitFor(() => Status(window, "Policy item updated in the local project."));
@@ -1938,7 +1945,7 @@ internal sealed partial class FixtureApp : Application
             "The practice CSV did not open directly into a preview with the mapping folded.");
         Click(csv, "Select ready rows");
         Click(csv, "Apply selected");
-        await WaitFor(() => window.Session.IsDirty);
+        await WaitFor(() => !csv.IsVisible && window.Session.IsDirty && Status(window, "CSV results for"));
         Click(window, "_Save");
         var saved = new ProjectStore(path).Load().Project;
         Require(saved.Inventory.Length == 2 &&
@@ -2772,7 +2779,7 @@ internal sealed partial class FixtureApp : Application
             var name = Picker(bulk, "Name (required)");
             var vendor = Picker(bulk, "Vendor ID (required)");
             await WaitFor(() => bulk.FocusManager?.GetFocusedElement() == name);
-            ((IInputRoot)bulk).KeyboardNavigationHandler?.Move(name, NavigationDirection.Next, KeyModifiers.None);
+            name.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Tab });
             Require(bulk.FocusManager?.GetFocusedElement() == vendor, "Tab order did not move from name to vendor ID.");
             Require(Status(bulk, "Serial number (optional)") && Status(bulk, "Leave Unclassified if the source is unknown."),
                 "The mapping labels or source guidance are missing.");

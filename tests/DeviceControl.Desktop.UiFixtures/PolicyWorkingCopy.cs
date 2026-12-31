@@ -95,7 +95,7 @@ internal sealed partial class FixtureApp
 
         var withCopy = window.Session.RequireProject();
         var search = view.GetVisualDescendants().OfType<TextBox>()
-            .Single(box => box.Watermark == "Search policy groups and rules");
+            .Single(box => box.PlaceholderText == "Search policy groups and rules");
         window.Session.Update(withCopy with { Policies = withCopy.Policies.Replace(windows, windows with { Primary = "<Groups>" }) });
         Click(window, "Compare");
         Require(!desktop.Windows.Any(dialog => dialog.Title == "Compare policies"),

@@ -26,14 +26,14 @@
                          TextWrapping="Wrap" />
               <TextBlock Text="Live queries can open your browser for delegated ThreatHunting.Read.All sign-in in the public Microsoft cloud. Cancel stops the helper and may leave the browser open."
                          TextWrapping="Wrap" />
-              <TextBox x:Name="PowerShellBox" Watermark="Absolute path to PowerShell 7 (pwsh)" AutomationProperties.Name="PowerShell executable path" />
-              <TextBox x:Name="TenantBox" Watermark="Tenant GUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)" AutomationProperties.Name="Tenant GUID" />
+              <TextBox x:Name="PowerShellBox" PlaceholderText="Absolute path to PowerShell 7 (pwsh)" AutomationProperties.Name="PowerShell executable path" />
+              <TextBox x:Name="TenantBox" PlaceholderText="Tenant GUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)" AutomationProperties.Name="Tenant GUID" />
             </StackPanel>
             <TextBlock Text="KQL query" FontWeight="SemiBold" />
-            <TextBox x:Name="QueryBox" Watermark="KQL query" AutomationProperties.Name="KQL query"
+            <TextBox x:Name="QueryBox" PlaceholderText="KQL query" AutomationProperties.Name="KQL query"
                      AcceptsReturn="True" Height="130" FontFamily="monospace" TextWrapping="Wrap" />
             <TextBlock Text="Query interval (optional)" FontWeight="SemiBold" />
-            <TextBox x:Name="IntervalBox" Watermark="P7D or 2026-01-01T00:00Z/2026-01-02T00:00Z"
+            <TextBox x:Name="IntervalBox" PlaceholderText="P7D or 2026-01-01T00:00Z/2026-01-02T00:00Z"
                      AutomationProperties.Name="Query interval" />
             <TextBlock Text="Both presets use the last 7 days (P7D). For live queries, enter an ISO 8601 duration or a date range with UTC offsets. Clear the field to omit the interval."
                        TextWrapping="Wrap" />
@@ -45,7 +45,7 @@
               RowSpacing="8">
           <WrapPanel ItemSpacing="8" LineSpacing="8">
             <ComboBox x:Name="FilterColumn" PlaceholderText="Filter column" AutomationProperties.Name="Filter column" />
-            <TextBox x:Name="FilterText" Width="210" Watermark="Contains" AutomationProperties.Name="Filter text" />
+            <TextBox x:Name="FilterText" Width="210" PlaceholderText="Contains" AutomationProperties.Name="Filter text" />
             <Button x:Name="CsvButton" Content="Export filtered CSV" />
             <Button x:Name="GoToDraftButton" Classes="workspace-primary" Content="Go to draft review" IsVisible="False" />
           </WrapPanel>
