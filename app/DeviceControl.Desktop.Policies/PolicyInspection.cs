@@ -80,18 +80,7 @@ internal static class PolicyInspection
         {
             if (String(node["$type"]) is { } kindName)
                 fields.Add(new("Group type", kindName));
-            if (node["query"] is JsonObject query)
-            {
-                var type = String(query["$type"]);
-                fields.Add(new("Matching", type switch
-                {
-                    "all" => "All conditions", "any" => "Any condition",
-                    null or "" => "See source", _ => $"Uninterpreted match type · {type}"
-                }));
-                if (query["clauses"] is JsonArray clauses)
-                    foreach (var clause in clauses)
-                        fields.Add(MacCondition(clause));
-            }
+            fields.Add(MacMatching(node["query"], groupLabel));
         }
         else
         {
@@ -180,21 +169,65 @@ internal static class PolicyInspection
         return new(action, string.Join(Environment.NewLine, details));
     }
 
-    private static PolicyInspectionField MacCondition(JsonNode? clause)
+    private static PolicyInspectionField MacMatching(JsonNode? query, Func<string, string> groupLabel)
     {
-        if (clause is not JsonObject condition || String(condition["$type"]) is not { } type)
-            return new("Uninterpreted condition", "See source", IsWarning: true);
-        var label = type switch
+        var lines = new List<string>();
+        var needsReview = false;
+        Describe(query, "");
+        return new("Matching", string.Join(Environment.NewLine, lines), IsWarning: needsReview);
+
+        void Describe(JsonNode? node, string indent)
         {
-            "primaryId" => "Primary device type",
-            "serialNumber" => "Serial number",
-            "vendorId" => "Vendor ID",
-            "productId" => "Product ID",
-            _ => null
-        };
-        return label is not null && String(condition["value"]) is { } value
-            ? new(label, value)
-            : new($"Uninterpreted condition · {type}", "See source", IsWarning: true);
+            if (node is JsonObject condition && String(condition["$type"]) is { } type)
+            {
+                var heading = type switch
+                {
+                    "all" or "and" => "All conditions",
+                    "any" or "or" => "Any condition",
+                    _ => null
+                };
+                if (heading is not null && condition["clauses"] is JsonArray { Count: > 0 } clauses)
+                {
+                    DescribeBranch(heading, clauses, indent);
+                    return;
+                }
+                if (type == "not" && condition["query"] is JsonObject nested)
+                {
+                    DescribeBranch("Negate", [nested], indent);
+                    return;
+                }
+
+                var label = type switch
+                {
+                    "primaryId" => "Primary device type",
+                    "serialNumber" => "Serial number",
+                    "vendorId" => "Vendor ID",
+                    "productId" => "Product ID",
+                    "encryption" => "Encryption",
+                    "groupId" => "Policy group",
+                    _ => null
+                };
+                if (label is not null && String(condition["value"]) is { } value)
+                {
+                    lines.Add($"{indent}{label}: {(type == "groupId" ? groupLabel(value) : value)}");
+                    return;
+                }
+                lines.Add($"{indent}Review source for condition · {type}");
+            }
+            else
+            {
+                lines.Add($"{indent}Review source for this condition.");
+            }
+            needsReview = true;
+        }
+
+        void DescribeBranch(string heading, IEnumerable<JsonNode?> children, string indent)
+        {
+            lines.Add($"{indent}{heading} (");
+            foreach (var child in children)
+                Describe(child, indent + "  ");
+            lines.Add($"{indent})");
+        }
     }
 
     private static void AddReferences(List<PolicyInspectionField> fields, string label, IEnumerable<string> ids,
