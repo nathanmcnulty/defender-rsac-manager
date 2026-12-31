@@ -18,7 +18,7 @@ internal sealed partial class FixtureApp
         setup.Create(path, "Policy working copies");
         var workflows = new OfflinePolicies(setup);
         var windows = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Windows original",
-            "<!-- Group source -->\r\n" + WindowsGroups, WindowsRules + "\r\n");
+            "<?xml version=\"1.0\"?>\r\n<!-- Group source -->\r\n" + WindowsGroups, WindowsRules + "\r\n");
         var invalid = workflows.Import(Platform.Windows, PolicyFileFormat.WindowsXmlPair, "Invalid original",
             WindowsGroups, WindowsRules.Replace("<AccessMask>18", "<AccessMask>0"));
         var macJson = workflows.Import(Platform.MacOS, PolicyFileFormat.MacJson, "macOS JSON original",
@@ -58,6 +58,12 @@ internal sealed partial class FixtureApp
         Require(!create.IsEnabled && !compare.IsEnabled, "An invalid policy offered a working copy or comparison.");
         SelectPolicy(windows);
         Require(!compare.IsEnabled, "A Windows policy with only unreadable or invalid peers offered comparison.");
+
+        await ApplyUnchangedEdit(windows);
+        await ApplyUnchangedEdit(macJson);
+        await ApplyUnchangedEdit(macProfile);
+        window.SelectPlatform(Platform.Windows);
+        SelectPolicy(windows);
 
         var dialog = await OpenCopy();
         LabelInput(dialog).Text = "Discard this label";
@@ -163,6 +169,34 @@ internal sealed partial class FixtureApp
 
         void SelectPolicy(ProjectPolicy policy) =>
             chooser.SelectedItem = chooser.Items.OfType<OfflinePolicies.PolicyChoice>().Single(choice => choice.Policy == policy);
+
+        async Task ApplyUnchangedEdit(ProjectPolicy source)
+        {
+            window.SelectPlatform(source.Platform);
+            SelectPolicy(source);
+            var list = view.GetVisualDescendants().OfType<ListBox>().Single();
+            list.SelectedItem = list.Items.Cast<object>().First(item =>
+                item.ToString()!.StartsWith("Rule · ", StringComparison.Ordinal));
+            Click(window, "Edit selected item");
+            await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Edit policy item"));
+            var dialog = desktop.Windows.Single(candidate => candidate.Title == "Edit policy item");
+            if (source.Platform == Platform.Windows)
+            {
+                var advanced = dialog.GetVisualDescendants().OfType<Expander>()
+                    .Single(section => Equals(section.Header, "Advanced included group IDs"));
+                advanced.IsExpanded = true;
+                var references = (TextBox)advanced.Content!;
+                references.Text = references.Text + ",\n";
+            }
+            const string pending = "Applying fixture policy edit.";
+            window.Report(pending);
+            Click(dialog, "Apply");
+            await WaitFor(() => !dialog.IsVisible && window.StatusText != pending);
+            Require(ReferenceEquals(window.Session.Current, before) && !window.Session.IsDirty &&
+                window.Session.RequireProject().Policies.Contains(source) && originalFile.SequenceEqual(File.ReadAllBytes(path)) &&
+                window.StatusText == "No policy changes to apply.",
+                $"Applying an unchanged {source.Format} edit modified the project or policy payload.");
+        }
 
         async Task<Window> OpenCopy()
         {
