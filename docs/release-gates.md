@@ -55,6 +55,32 @@ After a simulated save conflict, cancelling **Save a copy** kept the pending
 edit, and retrying saved and reopened the recovery copy while preserving
 the original file bytes. This qualification covers Linux x64.
 
+## Current-source guided Windows starter on Linux
+
+A local, self-contained Linux x64 archive built from
+`9ba3ba66a7e61074d712784dec6d918f56c094f7` had SHA-256
+`9641d0a8fa11bf0f1f816323188b400fee9dcd1d07eaf775f6be11ff4006975b`.
+The two publishes produced matching payload inventories, and all 255 extracted
+files matched the manifest. Native replacement from the published Preview 4
+Linux archive passed smoke on both versions and preserved the external project
+and lock through replacement and removal.
+
+A synthetic run of the [guided Windows starter walkthrough](admin-guide.md#start-a-windows-policy-without-xml)
+used native GTK dialogs on a private Linux desktop. The CSV preview showed one
+ready row, one duplicate and one invalid row. Applying the ready row added one
+inventory device. The working copy kept only the newly created device group
+in the rule’s included list and retained the Write deny entry. Compare showed
+one added group and one modified rule, and Source displayed the baseline and
+candidate export files side by side. Save and native reopen preserved the
+format 2 project and both policies.
+
+The exported handoff passed independent verification of all three files using
+manifest SHA-256 `6c1d938c647869919e5514fd132de4de91a5413db4f93c88e9adc71db6537e72`.
+The baseline and candidate revision digests were recomputed from the saved
+project. This run qualifies the offline walkthrough on Linux x64. Windows and
+macOS picker walkthroughs, Defender parsing of these exact XML exports, and
+endpoint enforcement remain open.
+
 ## Offline review candidate
 
 The newer staged product source is
