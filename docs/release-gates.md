@@ -339,13 +339,14 @@ the display was reactivated. Its native picker walkthrough remains pending.
 attempt 1, succeeded on December 1, 2026. All three product jobs built
 `224e33873d778e04578096cb3fa6e1a98db04522` in self-contained Release
 configuration with .NET SDK 8.0.428. Each downloaded inner archive matched
-both its supplied `SHA256SUMS` and `manifest.json`.
+both its supplied `SHA256SUMS` and `manifest.json`. The archive SHA-256 values
+are recorded under `earlier` in [the upgrade pins](../packaging/upgrade-pins.json).
 
-| Product job | Hosted image and version | Private artifact and archive | Archive SHA-256 |
-| --- | --- | --- | --- |
-| [win-x64 job](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/job/142591754367) | `win25-vs2026` `20261123.321.1` | [`DeviceControl.Desktop-win-x64.zip`](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/artifacts/15479554066) | `3873a6369c217abdb621346e15f6dd65f9036885261b8f6ac2654db23d205f6a` |
-| [osx-arm64 job](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/job/142591754387) | `macos15` `20261123.0558.1` | [`DeviceControl.Desktop-osx-arm64.zip`](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/artifacts/15479881445) | `93eb828a2cf2fc669b6b2a80bd36dcc3185795299537a3d59b192985cd73200c` |
-| [linux-x64 job](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/job/142591754283) | `ubuntu24` `20261122.23.1` | [`DeviceControl.Desktop-linux-x64.tar.gz`](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/artifacts/15479726655) | `5f6f0924e124508f28b8619bddf1b700e520abd9902cd86b939bd48d4af39135` |
+| Product job | Hosted image and version | Private artifact and archive |
+| --- | --- | --- |
+| [win-x64 job](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/job/142591754367) | `win25-vs2026` `20261123.321.1` | [`DeviceControl.Desktop-win-x64.zip`](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/artifacts/15479554066) |
+| [osx-arm64 job](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/job/142591754387) | `macos15` `20261123.0558.1` | [`DeviceControl.Desktop-osx-arm64.zip`](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/artifacts/15479881445) |
+| [linux-x64 job](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/job/142591754283) | `ubuntu24` `20261122.23.1` | [`DeviceControl.Desktop-linux-x64.tar.gz`](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/46632867778/artifacts/15479726655) |
 
 Each job log shows this exact stdout sequence twice, once after fresh extraction
 and once after replacement with a new extraction of the same verified archive.
