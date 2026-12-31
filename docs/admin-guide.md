@@ -42,9 +42,9 @@ for the scope of signing, native installers, and cross-version updates.
 
 ## Try the offline workflow
 
-Use [Preview 4](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.4)
-or a newer build for this walkthrough. It uses the Windows sample and its
-**Propose exception** action.
+The same steps apply to [Preview 4](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.4)
+and current-source builds. They use the Windows sample and its **Propose
+exception** action.
 
 1. On the start screen, choose **Try the offline sample** and save it to a new
    local project file. Keep **Windows** selected. The sample includes the
@@ -66,10 +66,9 @@ or a newer build for this walkthrough. It uses the Windows sample and its
    same VID/PID and a distinct path and serial ending in `SYNTHETIC2&0` and
    `SYNTHETIC2`. Review the returned observation counts and choose **Create working copy**.
 4. The comparison opens with **Sample Windows policy** selected as the baseline.
-   Check for one added group and one modified rule. Find **Excluded groups**
-   in the modified rule and confirm it lists the new group after the change.
-   This is the `ExcludedIdList` in the exported XML. Endpoint policy may still
-   deny Write.
+   Check for one added group and one modified rule. Under the rule’s **After**
+   details, confirm that **Excluded groups** lists the new group. This is the
+   `ExcludedIdList` in the exported XML. Endpoint policy may still deny Write.
    Close the comparison and **Save** to keep the
    copy. Reopen the project and select **Sample Windows policy (reviewed
    exception)** → **Compare**, then select the original baseline again.

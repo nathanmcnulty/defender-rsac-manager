@@ -47,14 +47,13 @@ Repeat publish produced identical payload inventories. Native replacement
 from the published Preview 4 Linux archive passed both smoke launches and
 preserved the external project and lock through replacement and removal.
 
-The same locally built archive passed the offline review quickstart on a
-private X11 display with native GTK pickers. The working-copy edit preserved
+The same locally built archive passed the [policy rename quickstart](quickstart.md)
+on a private X11 display with native GTK pickers. The working copy preserved
 both original policies, and the recipient verifier accepted all three compared
 handoff files. Selective CSV import added one device to the intended group.
 After a simulated save conflict, cancelling **Save a copy** kept the pending
 edit, and retrying saved and reopened the recovery copy while preserving
 the original file bytes. This qualification covers Linux x64.
-[Hosted Avalonia 12 portable smoke](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/53029290473)
 
 ## Offline review candidate
 
