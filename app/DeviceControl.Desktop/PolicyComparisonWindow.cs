@@ -139,6 +139,8 @@ internal static class PolicyComparisonWindow
         var lines = new List<string>();
         if (comparison.DefaultEnforcementChange is { } configured)
             lines.Add($"Default enforcement: {configured.Before} → {configured.After}");
+        foreach (var feature in comparison.MacFeatureChanges)
+            lines.Add($"{feature.Label}: {feature.Before} → {feature.After}");
         if (comparison.OrderChanged)
             lines.Add("The order of existing groups or rules changed.");
         if (comparison.Changes.Count == 0)

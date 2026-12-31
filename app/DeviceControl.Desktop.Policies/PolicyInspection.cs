@@ -69,6 +69,26 @@ internal static class PolicyInspection
         return fields.AsReadOnly();
     }
 
+    internal static IReadOnlyList<PolicyInspectionField> MacFeatureSettings(JsonObject? features)
+    {
+        (string Key, string Label)[] supported =
+        [
+            ("appleDevice", "Apple devices"),
+            ("removableMedia", "Removable media"),
+            ("bluetoothDevice", "Bluetooth devices"),
+            ("portableDevice", "Portable devices"),
+            ("genericDevice", "Generic devices")
+        ];
+        var fields = new List<PolicyInspectionField>();
+        foreach (var (key, label) in supported)
+        {
+            if (features?[key] is JsonObject feature && feature["disable"] is JsonValue value &&
+                value.TryGetValue<bool>(out var disabled))
+                fields.Add(new(label, disabled ? "Disabled" : "Enabled"));
+        }
+        return fields.AsReadOnly();
+    }
+
     public static IReadOnlyList<PolicyInspectionField> Mac(JsonObject? node, PolicyItemKind kind,
         Func<string, string> groupLabel)
     {

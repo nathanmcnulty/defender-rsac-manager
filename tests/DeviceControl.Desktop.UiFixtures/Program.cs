@@ -484,6 +484,36 @@ internal sealed partial class FixtureApp : Application
                     comparedScope.Contains("Vendor ID: 4321", StringComparison.Ordinal),
                     "Compare did not show a change within a nested macOS query.");
 
+                var featureBaselineJson = JsonNode.Parse(MacJson)!;
+                featureBaselineJson["settings"]!["features"] = JsonNode.Parse("""
+                    { "appleDevice": { "disable": true }, "bluetoothDevice": { "disable": true },
+                      "portableDevice": {}, "genericDevice": { "disable": false } }
+                    """);
+                var featureBaseline = MacWithJson(featureBaselineJson.ToJsonString());
+                var featureCandidateJson = featureBaselineJson.DeepClone();
+                var featureSwitches = featureCandidateJson["settings"]!["features"]!.AsObject();
+                featureSwitches["appleDevice"]!["disable"] = false;
+                featureSwitches.Remove("bluetoothDevice");
+                featureSwitches["removableMedia"] = JsonNode.Parse("""{ "disable": true }""");
+                var featureCandidate = MacWithJson(featureCandidateJson.ToJsonString());
+                var featureCandidateEditor = OfflinePolicies.Read(featureCandidate);
+                var featureCompare = PolicyComparison.Compare(OfflinePolicies.Read(featureBaseline), featureCandidateEditor);
+                var comparedFeatures = PolicyComparisonWindow.Format(featureCompare);
+                Require(featureCompare.Changes.Count == 0 &&
+                    comparedFeatures.Contains("Apple devices: Disabled → Enabled", StringComparison.Ordinal) &&
+                    comparedFeatures.Contains("Bluetooth devices: Disabled → Unspecified", StringComparison.Ordinal) &&
+                    comparedFeatures.Contains("Removable media: Unspecified → Disabled", StringComparison.Ordinal) &&
+                    !comparedFeatures.Contains("Portable devices", StringComparison.Ordinal) &&
+                    !comparedFeatures.Contains("Generic devices", StringComparison.Ordinal),
+                    "Compare did not distinguish explicit macOS feature settings from omitted or unchanged switches.");
+                var featureFolder = handoff.Publish(root, featureCandidate, featureCandidateEditor,
+                    featureCompare, OfflinePolicies.PolicyDigest(featureBaseline));
+                var featureReport = File.ReadAllText(Path.Combine(featureFolder, PolicyHandoff.ReportName));
+                Require(featureReport.Contains("Configured macOS features: Apple devices: Enabled, Removable media: Disabled, Generic devices: Enabled.", StringComparison.Ordinal) &&
+                    featureReport.Contains("Bluetooth devices: Disabled → Unspecified.", StringComparison.Ordinal) &&
+                    !featureReport.Contains("Portable devices", StringComparison.Ordinal),
+                    "The macOS handoff omitted the configured feature switches or inferred a state from an empty setting.");
+
                 ProjectPolicy MacWithJson(string json) => mac with
                 {
                     Id = Guid.NewGuid(),
@@ -1526,7 +1556,8 @@ internal sealed partial class FixtureApp : Application
             .Single(box => box.ItemsSource is PolicyFileFormat[]).SelectedItem = PolicyFileFormat.MacJson;
         var invalidJson = Path.Combine(root, "invalid-utf8.json");
         var utf16Json = Path.Combine(root, "utf16.json");
-        var jsonText = MacJson.Replace("Synthetic macOS rule", "Café pilot");
+        var jsonText = MacJson.Replace("Synthetic macOS rule", "Café pilot")
+            .Replace("\"global\":", "\"features\": { \"removableMedia\": { \"disable\": true } }, \"global\":");
         File.WriteAllText(invalidJson, jsonText, Encoding.Latin1);
         File.WriteAllText(utf16Json, jsonText, Encoding.Unicode);
 
@@ -1546,6 +1577,9 @@ internal sealed partial class FixtureApp : Application
         Require(window.ActiveView!.GetVisualDescendants().OfType<TextBlock>().Any(block =>
             block.Text?.Contains("macOS default enforcement: Allow", StringComparison.Ordinal) == true),
             "The Policies view did not show the configured macOS default enforcement.");
+        Require(window.ActiveView!.GetVisualDescendants().OfType<TextBlock>().Any(block =>
+            block.Text?.Contains("Configured macOS features: Removable media: Disabled", StringComparison.Ordinal) == true),
+            "The Policies view did not show the explicitly disabled macOS feature.");
         Click(window, "_Save");
         await WaitFor(() => !window.Session.IsDirty);
         window.SelectPlatform(Platform.Windows);
