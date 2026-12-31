@@ -58,6 +58,17 @@ internal sealed partial class FixtureApp
         Require(!create.IsEnabled && !compare.IsEnabled, "An invalid policy offered a working copy or comparison.");
         SelectPolicy(windows);
         Require(!compare.IsEnabled, "A Windows policy with only unreadable or invalid peers offered comparison.");
+        Require(!Status(window, "Review the full XML in"), "Ordinary XML comments triggered a document warning.");
+        var policyWithExtension = windows with { Primary = windows.Primary.Replace("<Groups>",
+            "<Groups vendor='fixture-private-attribute'>") };
+        window.Session.Update(before with { Policies = before.Policies.Replace(windows, policyWithExtension) });
+        window.RefreshContext();
+        Require(Status(window, "Review the full XML in Groups.xml.") && !Status(window, "fixture-private-attribute") &&
+            view.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Export handoff")).IsEnabled,
+            "The policy view did not show the affected source file or incorrectly blocked the handoff.");
+        window.Session.Update(before);
+        window.RefreshContext();
+        Require(!Status(window, "Review the full XML in"), "The document warning was retained after the policy changed.");
 
         await ApplyUnchangedEdit(windows);
         await ApplyUnchangedEdit(macJson);

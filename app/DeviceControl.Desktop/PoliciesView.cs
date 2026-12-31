@@ -26,6 +26,7 @@ internal sealed class PoliciesView : UserControl
     private readonly TextBox search = Ui.Input("Search policy groups and rules");
     private readonly ListBox items = new();
     private readonly TextBlock diagnosticStatus = Ui.Text("");
+    private readonly TextBlock sourceReviewNote = Ui.Caption("");
     private readonly TextBox diagnostics = new()
     {
         IsReadOnly = true, IsVisible = false, AcceptsReturn = true, MaxHeight = 150, TextWrapping = TextWrapping.Wrap
@@ -146,7 +147,10 @@ internal sealed class PoliciesView : UserControl
         ScrollViewer.SetVerticalScrollBarVisibility(diagnostics, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(policyId, "Local policy ID");
         AutomationProperties.SetName(payload, "Policy item ID and contents");
-        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus, jumpToIssue, policyGroupsCopy), diagnostics), 3);
+        sourceReviewNote.IsVisible = false;
+        AutomationProperties.SetLiveSetting(sourceReviewNote, AutomationLiveSetting.Polite);
+        layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus, jumpToIssue, policyGroupsCopy),
+            sourceReviewNote, diagnostics), 3);
         layout.Place(search, 4);
         var details = new Grid { ColumnDefinitions = new("2*,1,3*"), ColumnSpacing = 14 };
         details.Place(items, 0);
@@ -252,6 +256,8 @@ internal sealed class PoliciesView : UserControl
             }
         }
         catch (Exception error) { diagnosticStatus.Text = Ui.Error(error); }
+        sourceReviewNote.Text = editor?.Report.SourceReviewNote;
+        sourceReviewNote.IsVisible = sourceReviewNote.Text is not null;
         ShowItems(item);
         if (remove.IsVisible)
             diagnosticStatus.Text += drafts.IsEnabled
