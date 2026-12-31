@@ -1919,7 +1919,13 @@ internal sealed partial class FixtureApp : Application
         Click(window, "Review draft");
         hunting.FindControl<CheckBox>("ConfirmBox")!.IsChecked = true;
         Click(window, "Save local draft");
-        await WaitFor(() => hunting.FindControl<Button>("OpenDraftTargetButton")!.IsEffectivelyEnabled);
+        var openTarget = hunting.FindControl<Button>("OpenDraftTargetButton")!;
+        await WaitFor(() => openTarget.IsEffectivelyEnabled);
+        Click(window, "_Save");
+        Require(!window.Session.IsDirty && new ProjectStore(path).Load().Project.DenyDrafts.Length == 1,
+            "Saving the sample project did not persist the reviewed draft.");
+        Require(openTarget.IsEffectivelyEnabled && targetPicker.SelectedIndex == 0,
+            "Saving the project cleared the current Hunting review.");
         Click(window, "Open target policy");
         await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Local reviewed drafts"));
         var reviewDialog = desktop.Windows.Single(candidate => candidate.Title == "Local reviewed drafts");
