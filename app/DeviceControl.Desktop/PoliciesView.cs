@@ -600,10 +600,21 @@ internal sealed class PoliciesView : UserControl
             return;
         }
         var index = 0;
-        workflows.Edit(policy, item, new(detail.CanRename ? values[index++] : item.Name,
-            detail.Include is null ? null : values[index++], detail.Exclude is null ? null : values[index]));
+        var changes = new PolicyEdit(detail.CanRename ? values[index++] : item.Name,
+            detail.Include is null ? null : values[index++], detail.Exclude is null ? null : values[index]);
+        if (changes.Name == item.Name && SameReferences(detail.Include, changes.Include) &&
+            SameReferences(detail.Exclude, changes.Exclude))
+        {
+            owner.Report("No policy changes to apply.");
+            return;
+        }
+
+        workflows.Edit(policy, item, changes);
         owner.RefreshContext();
         owner.Report("Policy item updated in the local project.");
+
+        static bool SameReferences(string? before, string? after) => after is null ||
+            PolicyEditorService.ParseGroupReferences(before ?? "").SequenceEqual(PolicyEditorService.ParseGroupReferences(after));
     }
 
     private async Task AddInventoryGroup()
