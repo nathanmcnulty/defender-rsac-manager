@@ -119,6 +119,23 @@ native extractions before the first launch, then runs product smoke across
 the replacement and verifies that the external project and lock survive
 replacement and removal.
 
+### Check a candidate against a retained modern release
+
+For each build, use a directory containing the archive, its original build
+manifest, and its single-archive `SHA256SUMS`. Supply independently recorded
+source commits and archive digests for both builds.
+
+```sh
+python3 packaging/verify_upgrade.py osx-arm64 /path/to/baseline /path/to/candidate \
+  --baseline-source-sha "$BASELINE_SOURCE_SHA" --baseline-sha256 "$BASELINE_ARCHIVE_SHA256" \
+  --candidate-source-sha "$CANDIDATE_SOURCE_SHA" --candidate-sha256 "$CANDIDATE_ARCHIVE_SHA256" --verify-only
+```
+
+Both archives use their complete installed inventories, including macOS
+bundle symlinks and the installed files from a signed Windows build. Omit
+`--verify-only` on a matching desktop to exercise native replacement and
+project preservation.
+
 ### Check the signed Windows candidate against the public Preview 2 archive
 
 The manual **Hosted Windows preview upgrade** workflow downloads the published
@@ -265,9 +282,9 @@ manifest and a single-archive `SHA256SUMS`. Keep the complete draft directory
 in durable release storage before the Actions artifacts expire. Attach only
 the selected files from `assets/` to the release draft. To qualify a later
 upgrade, gather the retained archive from `assets/` and the two files from
-`upgrade-evidence/<rid>/` into one directory per build and platform. Record
-the baseline source and checksum in the [upgrade pins](upgrade-pins.json)
-before using it as a pinned baseline.
+`upgrade-evidence/<rid>/` into one directory per build and platform. Use the
+[retained modern release check](#check-a-candidate-against-a-retained-modern-release)
+with the independently recorded source commits and archive digests.
 
 To build the portable release archives through GitHub Actions, select the
 **Desktop portable verification** workflow on the intended source ref and
