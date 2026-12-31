@@ -263,6 +263,22 @@ See [Microsoft’s device control policy reference](https://learn.microsoft.com/
 and the [GPO group examples](https://github.com/microsoft/mdatp-devicecontrol/tree/main/windows/device/Group%20Policy)
 for the Windows group, rule, and access-mask conventions.
 
+## Start a macOS policy without JSON
+
+Available in current-source builds.
+
+1. Open or create a project, select **macOS**, and open **Policies**.
+2. Choose **Create macOS JSON starter** and review the scope before selecting
+   **Create starter**. The template adds one rule denying writes to the
+   entire removable-media class. It enables removable-media Device Control
+   and sets default enforcement for unmatched operations to Allow.
+3. Save the project. Use **Create working copy** to make edits independently,
+   then **Compare** against the starter. **Export handoff** makes a folder
+   containing the JSON, a review report, and a checksum manifest.
+4. Verify the handoff offline, then validate the JSON on an isolated test
+   Mac with Defender before evaluating deployment and endpoint behavior.
+   [Microsoft's native policy validation instructions](https://learn.microsoft.com/en-us/defender-endpoint/mac-device-control-configure#create-and-validate-the-device-control-policy)
+
 ## Create a Windows policy group from inventory
 
 In Preview 4 or later, open a Windows policy that passes offline checks and

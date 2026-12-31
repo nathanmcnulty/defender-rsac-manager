@@ -55,8 +55,10 @@ Use the existing policy inspector, working copy, comparison, and handoff.
 **Done when** a first-time operator creates a starter, narrows it in a copy,
 reopens the project, compares the two policies, and verifies the exported
 handoff offline. Run native parser checks separately before qualifying the
-template for a Windows pilot. Build macOS authoring separately after validating
-the supported match criteria and profile formats.
+template for a Windows pilot. The current-source
+[macOS JSON starter](admin-guide.md#start-a-macos-policy-without-json)
+begins a separate authoring workflow. Native Defender validation of its
+exports and endpoint qualification remain open.
 
 The [packaged Linux walkthrough](release-gates.md#current-source-guided-windows-starter-on-linux)
 covers this offline path using synthetic inventory. Hosted Defender accepted

@@ -20,6 +20,39 @@ public sealed class MacPolicy
             throw new FormatException("Expected a macOS Device Control JSON object."));
     }
 
+    public static MacPolicy CreateRemovableMediaWriteBlock()
+    {
+        var groupId = Guid.NewGuid();
+        return Import($$"""
+            {
+              "groups": [{
+                "$type": "device",
+                "id": "{{groupId:D}}",
+                "name": "All removable media",
+                "query": {
+                  "$type": "all",
+                  "clauses": [{ "$type": "primaryId", "value": "removable_media_devices" }]
+                }
+              }],
+              "rules": [{
+                "id": "{{Guid.NewGuid():D}}",
+                "name": "Block writes to removable media",
+                "includeGroups": ["{{groupId:D}}"],
+                "entries": [{
+                  "$type": "removableMedia",
+                  "id": "{{Guid.NewGuid():D}}",
+                  "enforcement": { "$type": "deny" },
+                  "access": ["write"]
+                }]
+              }],
+              "settings": {
+                "features": { "removableMedia": { "disable": false } },
+                "global": { "defaultEnforcement": "allow" }
+              }
+            }
+            """);
+    }
+
     public JsonObject Snapshot() => (JsonObject)policy.DeepClone();
 
     /// <summary>Apply edits to detached JSON. Returns a new policy only if validation succeeds.</summary>
