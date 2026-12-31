@@ -137,6 +137,8 @@ internal static class PolicyComparisonWindow
             return "The exported policy files match.";
 
         var lines = new List<string>();
+        if (comparison.DefaultEnforcementChange is { } configured)
+            lines.Add($"Default enforcement: {configured.Before} → {configured.After}");
         if (comparison.OrderChanged)
             lines.Add("The order of existing groups or rules changed.");
         if (comparison.Changes.Count == 0)

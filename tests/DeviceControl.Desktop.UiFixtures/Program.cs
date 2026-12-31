@@ -403,6 +403,34 @@ internal sealed partial class FixtureApp : Application
                 File.ReadAllText(Path.Combine(macFolder, PolicyHandoff.ReportName)).Contains("mdatp device-control policy validate",
                     StringComparison.Ordinal), "The macOS handoff did not contain its JSON and native validation instructions.");
 
+            foreach (var format in new[] { PolicyFileFormat.MacJson, PolicyFileFormat.MacMobileConfig })
+            {
+                var macBaseline = MacWithDefault(MacJson);
+                var denied = MacWithDefault(MacJson.Replace("\"allow\"", "\"deny\"", StringComparison.Ordinal));
+                var unspecified = MacWithDefault(MacJson.Replace("\"global\": { \"defaultEnforcement\": \"allow\" }", "", StringComparison.Ordinal));
+                var macEditor = OfflinePolicies.Read(denied);
+                var defaultChange = PolicyComparison.Compare(OfflinePolicies.Read(macBaseline), macEditor);
+                Require(defaultChange.Changes.Count == 0 &&
+                    PolicyComparisonWindow.Format(defaultChange).Contains("Default enforcement: Allow → Deny", StringComparison.Ordinal),
+                    "A settings-only macOS comparison did not explain the default enforcement change.");
+                var omittedDefault = PolicyComparison.Compare(OfflinePolicies.Read(unspecified), macEditor);
+                Require(PolicyComparisonWindow.Format(omittedDefault).Contains("Default enforcement: Unspecified → Deny", StringComparison.Ordinal),
+                    "An omitted macOS default was presented as explicitly configured.");
+                var comparedFolder = handoff.Publish(root, denied, macEditor, defaultChange, OfflinePolicies.PolicyDigest(macBaseline));
+                var comparedReport = File.ReadAllText(Path.Combine(comparedFolder, PolicyHandoff.ReportName));
+                Require(comparedReport.Contains("Configured macOS default enforcement: Deny.", StringComparison.Ordinal) &&
+                    comparedReport.Contains("Default enforcement: Allow → Deny.", StringComparison.Ordinal),
+                    "The macOS handoff did not report configured and compared default enforcement.");
+
+                ProjectPolicy MacWithDefault(string json) => mac with
+                {
+                    Id = Guid.NewGuid(),
+                    Format = format.ToString(),
+                    Primary = format == PolicyFileFormat.MacJson ? json :
+                        MacMobileConfig.Create(MacPolicy.Import(json), "example.synthetic.defaults", "Synthetic default").Export()
+                };
+            }
+
             var twoReferences = baseline with
             {
                 Secondary = WindowsRules.Replace("</IncludedIdList>", $"<GroupId>{SecondWindowsId}</GroupId></IncludedIdList>")
@@ -1453,6 +1481,9 @@ internal sealed partial class FixtureApp : Application
         await WaitFor(() => Status(window, "Policy imported into the local project."));
         Require(window.Session.RequireProject().Policies.Single(policy => policy.Platform == Platform.MacOS).Primary == jsonText,
             "The Unicode BOM or original JSON text was lost during import.");
+        Require(window.ActiveView!.GetVisualDescendants().OfType<TextBlock>().Any(block =>
+            block.Text?.Contains("macOS default enforcement: Allow", StringComparison.Ordinal) == true),
+            "The Policies view did not show the configured macOS default enforcement.");
         Click(window, "_Save");
         await WaitFor(() => !window.Session.IsDirty);
         window.SelectPlatform(Platform.Windows);

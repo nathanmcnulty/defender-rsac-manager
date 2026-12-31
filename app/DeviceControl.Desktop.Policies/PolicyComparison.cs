@@ -12,6 +12,7 @@ public sealed record PolicyFileChange(PolicyFile Before, PolicyFile After);
 public sealed record PolicyComparison(IReadOnlyList<PolicyItemChange> Changes, bool OrderChanged, bool FilesDiffer)
 {
     public IReadOnlyList<PolicyFileChange> ChangedFiles { get; init; } = [];
+    public (string Before, string After)? DefaultEnforcementChange { get; init; }
     public static PolicyComparison Compare(PolicyEditorService baseline, PolicyEditorService candidate)
     {
         if (baseline.Report.Format is not { } format || candidate.Report.Format != format ||
@@ -50,7 +51,10 @@ public sealed record PolicyComparison(IReadOnlyList<PolicyItemChange> Changes, b
         return new(changes.AsReadOnly(), !retainedBefore.SequenceEqual(retainedAfter),
             !baselineFiles.SequenceEqual(candidateFiles))
         {
-            ChangedFiles = Array.AsReadOnly(changedFiles)
+            ChangedFiles = Array.AsReadOnly(changedFiles),
+            DefaultEnforcementChange = baseline.Report.MacDefaultEnforcement is { } previousDefault &&
+                candidate.Report.MacDefaultEnforcement is { } currentDefault && previousDefault != currentDefault
+                    ? (previousDefault, currentDefault) : null
         };
     }
 

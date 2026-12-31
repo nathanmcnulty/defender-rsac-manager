@@ -109,6 +109,9 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
             "- Offline checks passed. Native parsing and endpoint behavior still require validation."
         };
 
+        if (report.MacDefaultEnforcement is { } configured)
+            lines.Add($"- Configured macOS default enforcement: {configured}.");
+
         if (usesLegacyGroupsRoot)
             lines.Add("- Groups.xml uses the legacy Groups root. Microsoft documents PolicyGroups for Group Policy. Check parser compatibility on your target Defender build.");
 
@@ -127,6 +130,8 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
             lines.Add("Exported policy files match the selected baseline.");
         else
         {
+            if (comparison.DefaultEnforcementChange is { } defaultChange)
+                lines.Add($"- Default enforcement: {defaultChange.Before} → {defaultChange.After}.");
             foreach (var change in comparison.Changes)
             {
                 lines.Add($"- {change.Kind} {change.Item.Kind} `{Guid.Parse(change.Item.Id):D}`");
