@@ -12,9 +12,9 @@ internal static class PolicyComparisonWindow
 {
     internal sealed record HandoffChoice(OfflinePolicies.PolicyChoice Baseline, PolicyComparison Comparison);
 
-    private sealed record SourceChoice(PolicyItemChange Change)
+    private sealed record SourceChoice(string Label, string Before, string After)
     {
-        public override string ToString() => $"{Change.Kind} · {Change.Item.DisplayName}";
+        public override string ToString() => Label;
     }
 
     internal static Task<HandoffChoice?> Show(Window owner, OfflinePolicies.PolicyChoice candidate,
@@ -24,26 +24,26 @@ internal static class PolicyComparisonWindow
         var choices = new ComboBox { ItemsSource = baselines, PlaceholderText = "Choose a baseline policy" };
         AutomationProperties.SetName(choices, "Baseline policy");
         var report = ReadOnlyBox("Policy comparison");
-        var changedItems = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
-        AutomationProperties.SetName(changedItems, "Changed policy item");
-        var beforeSource = ReadOnlyBox("Baseline item source");
-        var afterSource = ReadOnlyBox("Candidate item source");
+        var sourcePicker = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(sourcePicker, "Policy source selection");
+        var beforeSource = ReadOnlyBox("Baseline source");
+        var afterSource = ReadOnlyBox("Candidate source");
         beforeSource.FontFamily = afterSource.FontFamily = new FontFamily("monospace");
-        changedItems.SelectionChanged += (_, _) =>
+        sourcePicker.SelectionChanged += (_, _) =>
         {
-            var change = (changedItems.SelectedItem as SourceChoice)?.Change;
-            beforeSource.Text = change is null ? "" : change.Before?.Payload ?? "Item absent from baseline.";
-            afterSource.Text = change is null ? "" : change.After?.Payload ?? "Item absent from candidate.";
+            var source = sourcePicker.SelectedItem as SourceChoice;
+            beforeSource.Text = source?.Before ?? "";
+            afterSource.Text = source?.After ?? "";
         };
         var sourceLayout = new Grid { RowDefinitions = new("Auto,Auto,*"), ColumnDefinitions = new("*,*"),
             RowSpacing = 6, ColumnSpacing = 8 };
-        Grid.SetColumnSpan(changedItems, 2);
-        sourceLayout.Place(changedItems, 0);
+        Grid.SetColumnSpan(sourcePicker, 2);
+        sourceLayout.Place(sourcePicker, 0);
         sourceLayout.Place(Ui.Caption("Baseline"), 1);
         sourceLayout.Place(Ui.Caption("Candidate"), 1, 1);
         sourceLayout.Place(beforeSource, 2);
         sourceLayout.Place(afterSource, 2, 1);
-        var sourceTab = new TabItem { Header = "Item source", Content = sourceLayout, IsEnabled = false };
+        var sourceTab = new TabItem { Header = "Source", Content = sourceLayout, IsEnabled = false };
         var tabs = new TabControl
         {
             ItemsSource = new[] { new TabItem { Header = "Changes", Content = report }, sourceTab },
@@ -78,7 +78,7 @@ internal static class PolicyComparisonWindow
             summary.IsVisible = false;
             tabs.SelectedIndex = 0;
             sourceTab.IsEnabled = false;
-            changedItems.ItemsSource = null;
+            sourcePicker.ItemsSource = null;
             report.Text = chooseBaseline;
             if (choices.SelectedItem is not OfflinePolicies.PolicyChoice baseline)
                 return;
@@ -90,10 +90,14 @@ internal static class PolicyComparisonWindow
                 summary.IsVisible = true;
                 selected = new(baseline, comparison);
                 export.IsEnabled = true;
-                if (comparison.Changes.Count > 0)
+                var sources = comparison.Changes.Select(change => new SourceChoice($"{change.Kind} · {change.Item.DisplayName}",
+                        change.Before?.Payload ?? "Item absent from baseline.", change.After?.Payload ?? "Item absent from candidate."))
+                    .Concat(comparison.ChangedFiles.Select(file => new SourceChoice($"File · {file.After.Name}",
+                        file.Before.Text, file.After.Text))).ToArray();
+                if (sources.Length > 0)
                 {
-                    changedItems.ItemsSource = comparison.Changes.Select(change => new SourceChoice(change)).ToArray();
-                    changedItems.SelectedIndex = 0;
+                    sourcePicker.ItemsSource = sources;
+                    sourcePicker.SelectedIndex = 0;
                     sourceTab.IsEnabled = true;
                 }
             }

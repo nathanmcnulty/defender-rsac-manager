@@ -301,8 +301,9 @@ Available in Preview 4 or later.
    by name. The advanced ID fields remain available for direct edits.
 4. With the working copy selected, choose **Compare** and select the original
    as the baseline. You can also import a baseline in the same format. In
-   current-source builds, use **Item source** to see the baseline and candidate
-   XML or JSON for a changed group or rule. Review the differences before
+   current-source builds, use **Source** to review both versions of a changed
+   group, rule, or exported file. This includes document-wide settings and
+   changes to the XML root. Review the differences before
    choosing **Export compared handoff**. For an export without a baseline,
    choose **Export handoff** from the Policies view.
 5. Choose a parent folder. The app creates a new handoff folder with the
