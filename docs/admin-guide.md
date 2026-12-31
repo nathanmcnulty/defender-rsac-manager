@@ -42,8 +42,9 @@ for the scope of signing, native installers, and cross-version updates.
 
 ## Try the offline workflow
 
-This five-step walkthrough requires a current-source build containing
-**Propose exception**.
+The same steps apply to [Preview 4](https://github.com/nathanmcnulty/defender-rsac-manager/releases/tag/v0.1.0-preview.4)
+and current-source builds. They use the Windows sample and its **Propose
+exception** action.
 
 1. On the start screen, choose **Try the offline sample** and save it to a new
    local project file. Keep **Windows** selected. The sample includes the

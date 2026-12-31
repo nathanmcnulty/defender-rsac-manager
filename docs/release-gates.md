@@ -38,6 +38,23 @@ and reopen, selective CSV import, and compared handoff export. The independent
 recipient verifier accepted all three handoff files. Windows and macOS native
 picker walkthroughs and endpoint enforcement for these archives remain open.
 
+## Current-source Avalonia 12 Linux qualification
+
+The local self-contained Linux x64 archive built from source
+`815819ef3c67aeac5b199673c433d4f95af0fcbe` has SHA-256
+`4966b50e4b0c96b891f7d57c368bc4790f3d2e48b3cdafccbc47bc25c89ab4ea`.
+Repeat publish produced identical payload inventories. Native replacement
+from the published Preview 4 Linux archive passed both smoke launches and
+preserved the external project and lock through replacement and removal.
+
+The same locally built archive passed the [policy rename quickstart](quickstart.md)
+on a private X11 display with native GTK pickers. The working copy preserved
+both original policies, and the recipient verifier accepted all three compared
+handoff files. Selective CSV import added one device to the intended group.
+After a simulated save conflict, cancelling **Save a copy** kept the pending
+edit, and retrying saved and reopened the recovery copy while preserving
+the original file bytes. This qualification covers Linux x64.
+
 ## Offline review candidate
 
 The newer staged product source is
