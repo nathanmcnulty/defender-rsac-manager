@@ -1233,8 +1233,11 @@ internal sealed partial class FixtureApp : Application
         var replacement = Path.Combine(root, "policy-import-copy.dcproject");
         var groups = Path.Combine(root, "policy-groups.xml");
         var rules = Path.Combine(root, "policy-rules.xml");
-        File.WriteAllText(groups, WindowsGroups);
-        File.WriteAllText(rules, WindowsRules);
+        const string latin1Declaration = "<?xml version=\"1.0\" encoding=\"iso-8859-1\"?>";
+        var groupsText = latin1Declaration + "\r\n<!-- Périphériques -->\r\n" + WindowsGroups;
+        var rulesText = latin1Declaration + "\r\n" + WindowsRules.Replace("Synthetic Windows rule", "Café pilot");
+        File.WriteAllText(groups, groupsText, Encoding.Latin1);
+        File.WriteAllText(rules, rulesText, Encoding.Latin1);
 
         var setup = new ProjectSession();
         setup.Create(source, "Local policy fixture");
@@ -1317,6 +1320,9 @@ internal sealed partial class FixtureApp : Application
             updated.Policies.Any(policy => policy.Id == existing.Id) &&
             updated.Policies.Any(policy => policy.Id != existing.Id && policy.Platform == Platform.Windows),
             "The Windows pair did not import alongside the existing policy and same-session edit.");
+        var imported = updated.Policies.Single(policy => policy.Id != existing.Id);
+        Require(imported.Primary == groupsText && imported.Secondary == rulesText,
+            "The declared XML encoding or original source text was lost during import.");
         Require(originalBytes.SequenceEqual(File.ReadAllBytes(replacement)), "Import wrote the project before Save.");
         Click(window, "_Save");
         const string savedStatus = "Saved policy-import-copy.dcproject";
@@ -1331,6 +1337,41 @@ internal sealed partial class FixtureApp : Application
             saved.Policies.SequenceEqual(updated.Policies) && originalBytes.SequenceEqual(File.ReadAllBytes(source)),
             "Save did not persist the Windows pair and the same-session edit to the selected project.");
         Console.WriteLine("UI_FIXTURE_OK PolicyImportContext");
+
+        var invalidRules = Path.Combine(root, "invalid-utf8.xml");
+        File.WriteAllText(invalidRules, WindowsRules.Replace("Synthetic Windows rule", "Café pilot"), Encoding.Latin1);
+        pickers.PolicySelection = title => Task.FromResult<string?>(title == groupsTitle ? groups : invalidRules);
+        Click(window, "Import policy");
+        await WaitFor(() => Status(window, "encoding") || window.Session.IsDirty);
+        Require(Status(window, "encoding") && ReferenceEquals(updated, window.Session.Current) && !window.Session.IsDirty,
+            "Malformed UTF-8 in the Rules file changed the project.");
+
+        window.SelectPlatform(Platform.MacOS);
+        window.ActiveView!.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => box.ItemsSource is PolicyFileFormat[]).SelectedItem = PolicyFileFormat.MacJson;
+        var invalidJson = Path.Combine(root, "invalid-utf8.json");
+        var utf16Json = Path.Combine(root, "utf16.json");
+        var jsonText = MacJson.Replace("Synthetic macOS rule", "Café pilot");
+        File.WriteAllText(invalidJson, jsonText, Encoding.Latin1);
+        File.WriteAllText(utf16Json, jsonText, Encoding.Unicode);
+
+        var preImport = window.Session.RequireProject();
+        pickers.PolicySelection = _ => Task.FromResult<string?>(invalidJson);
+        Click(window, "Import policy");
+        await WaitFor(() => Status(window, "Policy file contains invalid text encoding.") || window.Session.IsDirty);
+        Require(Status(window, "Policy file contains invalid text encoding.") &&
+            ReferenceEquals(preImport, window.Session.Current) && !window.Session.IsDirty,
+            "Malformed UTF-8 JSON changed the project.");
+
+        pickers.PolicySelection = _ => Task.FromResult<string?>(utf16Json);
+        Click(window, "Import policy");
+        await WaitFor(() => Status(window, "Policy imported into the local project."));
+        Require(window.Session.RequireProject().Policies.Single(policy => policy.Platform == Platform.MacOS).Primary == jsonText,
+            "The Unicode BOM or original JSON text was lost during import.");
+        Click(window, "_Save");
+        await WaitFor(() => !window.Session.IsDirty);
+        window.SelectPlatform(Platform.Windows);
+        Console.WriteLine("UI_FIXTURE_OK PolicyImportEncoding");
 
         async Task Open(string path)
         {

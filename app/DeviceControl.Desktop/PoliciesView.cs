@@ -441,7 +441,7 @@ internal sealed class PoliciesView : UserControl
             PolicyFileFormat.WindowsXmlPair => "Choose Windows Groups XML",
             PolicyFileFormat.MacJson => "Choose macOS policy JSON",
             _ => "Choose macOS mobileconfig"
-        });
+        }, xml: format != PolicyFileFormat.MacJson);
         if (primary is null)
             return;
         string? secondary = null;
@@ -449,7 +449,7 @@ internal sealed class PoliciesView : UserControl
         {
             if (!ContextIsCurrent())
                 return;
-            var rules = await Pick("Choose Windows Policy Rules XML");
+            var rules = await Pick("Choose Windows Policy Rules XML", xml: true);
             if (rules is null)
                 return;
             secondary = rules.Value.Text;
@@ -470,17 +470,21 @@ internal sealed class PoliciesView : UserControl
         }
     }
 
-    private async Task<(string Name, string Text)?> Pick(string title)
+    private async Task<(string Name, string Text)?> Pick(string title, bool xml)
     {
         if (pickPolicyPath is not null)
-            return await pickPolicyPath(title) is { } path ? (Path.GetFileName(path), await File.ReadAllTextAsync(path)) : null;
+        {
+            if (await pickPolicyPath(title) is not { } path)
+                return null;
+            using var input = File.OpenRead(path);
+            return (Path.GetFileName(path), await PolicyFileText.Read(input, xml));
+        }
 
         var files = await owner.StorageProvider.OpenFilePickerAsync(new() { Title = title });
         if (files.Count == 0)
             return null;
         await using var stream = await files[0].OpenReadAsync();
-        using var reader = new StreamReader(stream);
-        return (files[0].Name, await reader.ReadToEndAsync());
+        return (files[0].Name, await PolicyFileText.Read(stream, xml));
     }
 
     private async Task RemoveInvalid()
