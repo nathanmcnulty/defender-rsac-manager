@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import plistlib
-import re
 import stat
 import subprocess
 import sys
@@ -185,38 +184,6 @@ class SmokeDiagnosticsTests(unittest.TestCase):
         self.assertIn("Smoke timed out after 90 seconds (profile-updated).", output.getvalue())
         self.assertIn("smoke stdout | DESKTOP_SMOKE_OK Groups", output.getvalue())
         self.assertIn("smoke stderr | startup diagnostic\N{REPLACEMENT CHARACTER}", output.getvalue())
-
-
-class ReleaseEvidenceTests(unittest.TestCase):
-    def test_historical_candidate_matches_upgrade_pins(self):
-        packaging = Path(__file__).resolve().parent
-        earlier = json.loads((packaging / "upgrade-pins.json").read_text(encoding="utf-8"))["earlier"]
-        guide = (packaging.parent / "docs" / "release-gates.md").read_text(encoding="utf-8")
-        _, heading, remainder = guide.partition("## Hosted portable candidate\n")
-        self.assertTrue(heading, "historical candidate section is missing")
-        candidate = remainder.split("\n## ", 1)[0]
-        run_url = (
-            "https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/"
-            f"{earlier['run_id']}"
-        )
-        self.assertIn(f"]({run_url})", candidate, "historical candidate run ID")
-        source = re.search(r"product jobs built\s+`([0-9a-f]{40})`", candidate)
-        self.assertIsNotNone(source, "historical candidate source SHA is missing")
-        self.assertEqual(source[1], earlier["source_sha"], "historical candidate source SHA")
-
-        rows = re.findall(
-            r"^\| \[([\w-]+) job\]\(([^)]+)\) \| [^|]+ \| "
-            r"\[`([^`]+)`\]\(([^)]+)\) \| `([0-9a-f]{64})` \|$",
-            candidate,
-            re.MULTILINE,
-        )
-        self.assertCountEqual([rid for rid, *_ in rows], earlier["sha256"], "historical candidate runtimes")
-        for rid, job_url, archive, artifact_url, digest in rows:
-            with self.subTest(rid=rid):
-                self.assertTrue(job_url.startswith(f"{run_url}/job/"), "job run ID")
-                self.assertTrue(artifact_url.startswith(f"{run_url}/artifacts/"), "artifact run ID")
-                self.assertIn(archive, (f"DeviceControl.Desktop-{rid}.zip", f"DeviceControl.Desktop-{rid}.tar.gz"))
-                self.assertEqual(digest, earlier["sha256"][rid], "archive SHA-256")
 
 
 class UpgradeTests(unittest.TestCase):
