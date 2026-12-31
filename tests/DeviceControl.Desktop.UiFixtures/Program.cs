@@ -421,6 +421,46 @@ internal sealed partial class FixtureApp : Application
                 !reorderedReport.Contains(FirstWindowsId, StringComparison.Ordinal) &&
                 !reorderedReport.Contains(SecondWindowsId, StringComparison.Ordinal),
                 "The report did not distinguish reordering from a changed reference without exposing group IDs.");
+
+            const string originalUser = "S-1-5-21-101-102-103-1001";
+            const string changedUser = "S-1-5-21-101-102-103-1002";
+            const string computer = "S-1-5-21-201-202-203-1001";
+            var scoped = WithEntryScope($"<Sid>{originalUser}</Sid><ComputerSid>{computer}</ComputerSid>");
+            var changedScope = scoped with { Secondary = scoped.Secondary!.Replace(originalUser, changedUser) };
+            var scopedEditor = OfflinePolicies.Read(scoped);
+            var inspection = scopedEditor.Read(scopedEditor.Search(null).Single(item => item.Kind == PolicyItemKind.Rule)).Inspection;
+            Require(inspection.Any(field => field.Label == "Deny" &&
+                field.Value.Contains($"User or group ID: {originalUser}", StringComparison.Ordinal) &&
+                field.Value.Contains($"Computer or group ID: {computer}", StringComparison.Ordinal)) &&
+                !inspection.Any(field => field.IsWarning),
+                "The inspector did not show configured Windows entry scope beside its operation.");
+            var changedEditor = OfflinePolicies.Read(changedScope);
+            var scopeComparison = PolicyComparison.Compare(scopedEditor, changedEditor);
+            var scopeDetails = PolicyComparisonWindow.Format(scopeComparison);
+            Require(scopeDetails.Contains(originalUser, StringComparison.Ordinal) && scopeDetails.Contains(changedUser, StringComparison.Ordinal),
+                "The comparison hid the change to a Windows user or group ID.");
+            var scopeFolder = handoff.Publish(root, changedScope, changedEditor, scopeComparison, OfflinePolicies.PolicyDigest(scoped));
+            var scopeReport = File.ReadAllText(Path.Combine(scopeFolder, PolicyHandoff.ReportName));
+            Require(scopeReport.Contains("Configured details changed.", StringComparison.Ordinal) &&
+                !new[] { originalUser, changedUser, computer }.Any(id => scopeReport.Contains(id, StringComparison.Ordinal)),
+                "The recipient report omitted the scope change or exposed the configured principal values.");
+
+            foreach (var markup in new[]
+            {
+                "<Sid><Value>fixture-private</Value></Sid>",
+                "<Sid xmlns='urn:fixture'>fixture-private</Sid>",
+                "<Sid flag='fixture'>fixture-private</Sid>",
+                "<Sid>fixture-private</Sid><Sid>fixture-private</Sid>",
+                "<Parameters><VendorExtension>fixture-private</VendorExtension></Parameters>"
+            })
+            {
+                var uninterpreted = OfflinePolicies.Read(WithEntryScope(markup));
+                var fields = uninterpreted.Read(uninterpreted.Search(null).Single(item => item.Kind == PolicyItemKind.Rule)).Inspection;
+                Require(fields.Any(field => field.IsWarning) && !fields.Any(field => field.Value.Contains("fixture-private", StringComparison.Ordinal)),
+                    "Unsupported entry scope was presented as an interpreted condition.");
+            }
+
+            ProjectPolicy WithEntryScope(string markup) => baseline with { Secondary = WindowsRules.Replace("</Entry>", markup + "</Entry>") };
         }
         finally
         {
