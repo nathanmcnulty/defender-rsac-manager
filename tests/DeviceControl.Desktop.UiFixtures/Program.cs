@@ -405,9 +405,9 @@ internal sealed partial class FixtureApp : Application
 
             foreach (var format in new[] { PolicyFileFormat.MacJson, PolicyFileFormat.MacMobileConfig })
             {
-                var macBaseline = MacWithDefault(MacJson);
-                var denied = MacWithDefault(MacJson.Replace("\"allow\"", "\"deny\"", StringComparison.Ordinal));
-                var unspecified = MacWithDefault(MacJson.Replace("\"global\": { \"defaultEnforcement\": \"allow\" }", "", StringComparison.Ordinal));
+                var macBaseline = MacWithJson(MacJson);
+                var denied = MacWithJson(MacJson.Replace("\"allow\"", "\"deny\"", StringComparison.Ordinal));
+                var unspecified = MacWithJson(MacJson.Replace("\"global\": { \"defaultEnforcement\": \"allow\" }", "", StringComparison.Ordinal));
                 var macEditor = OfflinePolicies.Read(denied);
                 var defaultChange = PolicyComparison.Compare(OfflinePolicies.Read(macBaseline), macEditor);
                 Require(defaultChange.Changes.Count == 0 &&
@@ -427,7 +427,36 @@ internal sealed partial class FixtureApp : Application
                     comparedReport.Contains("Default enforcement: Allow → Deny.", StringComparison.Ordinal),
                     "The macOS handoff did not report configured and compared default enforcement.");
 
-                ProjectPolicy MacWithDefault(string json) => mac with
+                var auditJson = JsonNode.Parse(MacJson)!;
+                var entries = auditJson["rules"]![0]!["entries"]!.AsArray();
+                entries.Add(JsonNode.Parse("""
+                    { "$type": "removableMedia", "access": ["read"],
+                      "enforcement": { "$type": "auditAllow", "options": ["send_event"] } }
+                    """));
+                entries.Add(JsonNode.Parse("""
+                    { "$type": "removableMedia", "access": ["write"],
+                      "enforcement": { "$type": "auditDeny", "options": ["send_event", "show_notification"] } }
+                    """));
+                var auditBaseline = MacWithJson(auditJson.ToJsonString());
+                var auditEditor = OfflinePolicies.Read(auditBaseline);
+                var auditRule = auditEditor.Search(null).Single(item => item.Kind == PolicyItemKind.Rule);
+                var auditFields = auditEditor.Read(auditRule).Inspection;
+                Require(auditFields.Any(field => field.Label == "Audit allowed access" &&
+                        field.Value.Contains("Removable media", StringComparison.Ordinal) &&
+                        field.Value.Contains("Send event", StringComparison.Ordinal)) &&
+                    auditFields.Any(field => field.Label == "Audit denied access" &&
+                        field.Value.Contains("Send event, Show notification", StringComparison.Ordinal)),
+                    "The macOS policy inspector did not explain the audit entries and their configured options.");
+                entries[2]!["enforcement"]!["options"] = JsonNode.Parse("""["send_event"]""");
+                var auditCandidate = MacWithJson(auditJson.ToJsonString());
+                var auditComparison = PolicyComparison.Compare(auditEditor, OfflinePolicies.Read(auditCandidate));
+                var auditReport = PolicyComparisonWindow.Format(auditComparison);
+                Require(auditComparison.Changes.Count == 1 &&
+                    auditReport.Contains("Options: Send event, Show notification →", StringComparison.Ordinal) &&
+                    auditReport.Contains("Options: Send event", StringComparison.Ordinal),
+                    "Compare did not explain an options-only macOS audit change.");
+
+                ProjectPolicy MacWithJson(string json) => mac with
                 {
                     Id = Guid.NewGuid(),
                     Format = format.ToString(),

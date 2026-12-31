@@ -100,16 +100,7 @@ internal static class PolicyInspection
             if (node["entries"] is JsonArray entries)
             {
                 foreach (var entry in entries.OfType<JsonObject>())
-                {
-                    var type = entry["enforcement"] is JsonObject enforcement ? String(enforcement["$type"]) : null;
-                    var action = type switch
-                    {
-                        "allow" => "Allow", "deny" => "Deny", "audit" => "Audit",
-                        null or "" => "Uninterpreted action", _ => $"Uninterpreted action · {type}"
-                    };
-                    var operations = string.Join(", ", Strings(entry["access"]));
-                    fields.Add(new(action, operations.Length == 0 ? "See source" : operations));
-                }
+                    fields.Add(MacEntry(entry));
             }
         }
         return fields.AsReadOnly();
@@ -150,6 +141,43 @@ internal static class PolicyInspection
         if (unknown != 0)
             operations.Add($"Uninterpreted bits 0x{unknown:X}");
         return operations.Count == 0 ? "No operations specified" : string.Join(", ", operations);
+    }
+
+    private static PolicyInspectionField MacEntry(JsonObject entry)
+    {
+        var enforcement = entry["enforcement"] as JsonObject;
+        var action = String(enforcement?["$type"]) switch
+        {
+            "allow" => "Allow",
+            "deny" => "Deny",
+            "auditAllow" => "Audit allowed access",
+            "auditDeny" => "Audit denied access",
+            string type => $"Uninterpreted action · {type}",
+            _ => "Uninterpreted action"
+        };
+        var device = String(entry["$type"]) switch
+        {
+            "removableMedia" => "Removable media",
+            "appleDevice" => "Apple device",
+            "bluetoothDevice" => "Bluetooth device",
+            "portableDevice" => "Portable device",
+            "generic" => "Generic device",
+            string type => type,
+            _ => "See source"
+        };
+        var operations = string.Join(", ", Strings(entry["access"]));
+        var details = new List<string> { operations.Length == 0 ? "See source" : operations, $"Entry type: {device}" };
+        var options = string.Join(", ", Strings(enforcement?["options"]).Select(option => option switch
+        {
+            "send_event" => "Send event",
+            "show_notification" => "Show notification",
+            "disable_audit_allow" => "Disable allow auditing",
+            "disable_audit_deny" => "Disable deny auditing",
+            _ => option
+        }));
+        if (options.Length > 0)
+            details.Add($"Options: {options}");
+        return new(action, string.Join(Environment.NewLine, details));
     }
 
     private static PolicyInspectionField MacCondition(JsonNode? clause)

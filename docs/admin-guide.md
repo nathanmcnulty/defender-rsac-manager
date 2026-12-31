@@ -289,6 +289,8 @@ Available in Preview 4 or later.
    Current-source builds show the configured macOS default enforcement for
    JSON policies and configuration profiles. **Unspecified** means the policy
    omits the setting. Compare and the handoff report show changes to it.
+   The macOS rule inspector also shows each entry’s device type, operations,
+   audit action, and configured options.
 2. Before editing, select a policy that passes offline checks and choose
    **Create working copy**. Accept or edit the suggested label, then select
    **Create copy**. The new policy is selected immediately. Its Windows XML
