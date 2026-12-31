@@ -244,7 +244,8 @@ internal sealed class PoliciesView : UserControl
                 if (report.Diagnostics.Count == 0)
                     diagnosticStatus.Text = $"{report.Groups} {(report.Groups == 1 ? "group" : "groups")} · " +
                         $"{report.Rules} {(report.Rules == 1 ? "rule" : "rules")} · Offline checks passed · Native validation pending" +
-                        (editor.UsesLegacyWindowsGroupsRoot ? " · Legacy Groups root" : "");
+                        (editor.UsesLegacyWindowsGroupsRoot ? " · Legacy Groups root" : "") +
+                        (report.MacDefaultEnforcement is { } configured ? $" · macOS default enforcement: {configured}" : "");
                 else
                 {
                     diagnosticStatus.Text = $"Export blocked · {report.Diagnostics.Count} offline checks need attention";

@@ -29,6 +29,7 @@ public sealed record PolicyReport(PolicyPlatform Platform, PolicyFileFormat? For
 {
     public bool CanExport => Format.HasValue && Diagnostics.Count == 0;
     public string? SourceReviewNote { get; init; }
+    public string? MacDefaultEnforcement { get; init; }
 }
 
 public interface IPolicyReportSource
@@ -262,6 +263,7 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
     {
         var diagnostics = windows?.Validate() ?? mac!.Validate();
         string? sourceReviewNote = null;
+        string? macDefaultEnforcement = null;
         if (windows is not null)
         {
             var (groups, rules) = windows.Snapshot();
@@ -286,6 +288,16 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         else
         {
             var json = mac!.Snapshot();
+            if (diagnostics.Count == 0)
+            {
+                var global = (json["settings"] as JsonObject)?["global"] as JsonObject;
+                macDefaultEnforcement = JsonString(global?["defaultEnforcement"]) switch
+                {
+                    "allow" => "Allow",
+                    "deny" => "Deny",
+                    _ => "Unspecified"
+                };
+            }
             items = JsonRows(json, PolicyItemKind.Group).Concat(JsonRows(json, PolicyItemKind.Rule)).ToArray();
         }
 
@@ -294,7 +306,8 @@ public sealed class PolicyEditorService(PolicyPlatform platform) : IPolicyReport
         Report = new(Platform, format, items.Count(item => item.Kind == PolicyItemKind.Group),
             items.Count(item => item.Kind == PolicyItemKind.Rule), Array.AsReadOnly(diagnostics.ToArray()))
         {
-            SourceReviewNote = sourceReviewNote
+            SourceReviewNote = sourceReviewNote,
+            MacDefaultEnforcement = macDefaultEnforcement
         };
         ReportChanged?.Invoke(this, EventArgs.Empty);
     }

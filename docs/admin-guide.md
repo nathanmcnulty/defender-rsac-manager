@@ -286,6 +286,9 @@ Available in Preview 4 or later.
    for the XML or JSON and any additional conditions.
    A Windows document warning names any file with root-level XML the inspector
    leaves uninterpreted. Review the full file in the handoff.
+   Current-source builds show the configured macOS default enforcement for
+   JSON policies and configuration profiles. **Unspecified** means the policy
+   omits the setting. Compare and the handoff report show changes to it.
 2. Before editing, select a policy that passes offline checks and choose
    **Create working copy**. Accept or edit the suggested label, then select
    **Create copy**. The new policy is selected immediately. Its Windows XML
