@@ -9,18 +9,18 @@ namespace DeviceControl.Desktop;
 
 internal static class InventoryPolicyGroupDialog
 {
-    internal sealed record Result(string Name, WindowsInventoryMatch Match);
+    internal sealed record Result(string Name, UsbInventoryMatch Match);
 
     private sealed record DeviceChoice(Peripheral Device)
     {
-        internal WindowsInventoryMatch? Match { get; } =
-            WindowsInventoryMatch.FromIdentifiers(Device.VendorId, Device.ProductId, Device.SerialNumber);
+        internal UsbInventoryMatch? Match { get; } =
+            UsbInventoryMatch.FromIdentifiers(Device.VendorId, Device.ProductId, Device.SerialNumber);
 
         public override string ToString() =>
             $"{Device.Name} · {Device.VendorId}:{Device.ProductId} · {Device.SerialNumber ?? "No serial number"}";
     }
 
-    internal static Task<Result?> Show(Window owner, string policyLabel, IEnumerable<Peripheral> inventory)
+    internal static Task<Result?> Show(Window owner, string policyLabel, Platform platform, IEnumerable<Peripheral> inventory)
     {
         var devices = new ComboBox
         {
@@ -65,13 +65,17 @@ internal static class InventoryPolicyGroupDialog
             if (useSuggestion)
                 name.Text = suggestedName;
             matchText.Text = selected?.Match is { } match
-                ? $"All conditions must match\nRemovable media\nUSB vendor and product: {match.VendorProduct}\nSerial number: {match.SerialNumber}"
+                ? $"All conditions must match\nRemovable media\n{VendorAndProduct(match)}\nSerial number: {match.SerialNumber}"
                 : "Choose a device with four-digit USB vendor and product IDs and a literal serial number. Serial numbers can use letters, digits, periods, underscores and hyphens.";
             UpdateCreate();
         };
         name.TextChanged += (_, _) => UpdateCreate();
         dialog.Opened += (_, _) => devices.Focus(NavigationMethod.Tab);
         return dialog.ShowDialog<Result?>(owner);
+
+        string VendorAndProduct(UsbInventoryMatch match) => platform == Platform.Windows
+            ? $"USB vendor and product: {match.VendorId}_{match.ProductId}"
+            : $"USB vendor ID: {match.VendorId}\nUSB product ID: {match.ProductId}";
 
         void UpdateCreate() => create.IsEnabled = devices.SelectedItem is DeviceChoice { Match: not null } &&
             !string.IsNullOrWhiteSpace(name.Text);

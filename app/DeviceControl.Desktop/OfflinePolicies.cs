@@ -106,13 +106,13 @@ internal sealed class OfflinePolicies(ProjectSession session)
         session.Update(project with { Policies = project.Policies.Replace(policy, updated) });
     }
 
-    internal string AddInventoryGroup(ProjectPolicy policy, string name, WindowsInventoryMatch match)
+    internal string AddInventoryGroup(ProjectPolicy policy, string name, UsbInventoryMatch match)
     {
         var project = session.RequireProject();
         var editor = Read(policy);
-        var id = editor.AddWindowsInventoryGroup(name, match);
-        var groups = editor.Export(PolicyFileFormat.WindowsXmlPair)[0];
-        var updated = policy with { Primary = groups.Text };
+        var id = editor.AddInventoryGroup(name, match);
+        var primary = editor.Export(editor.Report.Format!.Value)[0];
+        var updated = policy with { Primary = primary.Text };
         session.Update(project with { Policies = project.Policies.Replace(policy, updated) });
         return id;
     }
