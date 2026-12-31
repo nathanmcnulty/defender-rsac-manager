@@ -79,14 +79,14 @@ public sealed class WindowsPolicy
         var groupIds = new HashSet<Guid>();
         var ruleIds = new HashSet<Guid>();
         var entryIds = new HashSet<Guid>();
-        var dependencies = new Dictionary<Guid, List<Guid>>();
+        var dependencies = new Dictionary<Guid, (string Path, List<Guid> References)>();
         foreach (var group in groups.Root!.Elements("Group"))
         {
             var path = $"Groups.xml/Group[{(string?)group.Attribute("Id")}]";
             var id = ValidateId(group, path, groupIds, diagnostics);
             var references = ReadReferences(group.Elements("DescriptorIdList").Elements("GroupId"), path, diagnostics);
             if (id is { } groupId)
-                dependencies[groupId] = references;
+                dependencies[groupId] = (path, references);
 
             var match = group.Element("MatchType");
             var matchAttribute = group.Attribute("MatchType");
@@ -105,8 +105,8 @@ public sealed class WindowsPolicy
             }
         }
 
-        foreach (var (groupId, references) in dependencies)
-            ValidateTargets(references, groupIds, $"Groups.xml/Group[{groupId}]", diagnostics);
+        foreach (var (path, references) in dependencies.Values)
+            ValidateTargets(references, groupIds, path, diagnostics);
 
         CheckDependencyCycles(dependencies, diagnostics);
 
@@ -211,11 +211,11 @@ public sealed class WindowsPolicy
             diagnostics.Add(new(path, $"Unknown group reference {reference}."));
     }
 
-    private static void CheckDependencyCycles(Dictionary<Guid, List<Guid>> dependencies,
+    private static void CheckDependencyCycles(Dictionary<Guid, (string Path, List<Guid> References)> dependencies,
         List<PolicyDiagnostic> diagnostics)
     {
         var incoming = dependencies.Keys.ToDictionary(id => id, _ => 0);
-        foreach (var reference in dependencies.Values.SelectMany(references => references))
+        foreach (var reference in dependencies.Values.SelectMany(group => group.References))
         {
             if (incoming.ContainsKey(reference))
                 incoming[reference]++;
@@ -226,7 +226,7 @@ public sealed class WindowsPolicy
         while (pending.TryDequeue(out var id))
         {
             visited++;
-            foreach (var reference in dependencies[id])
+            foreach (var reference in dependencies[id].References)
             {
                 if (incoming.ContainsKey(reference) && --incoming[reference] == 0)
                     pending.Enqueue(reference);
