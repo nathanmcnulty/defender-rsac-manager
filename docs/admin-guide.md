@@ -300,9 +300,11 @@ Available in Preview 4 or later.
 3. Use **Edit selected item** to add or remove included and excluded groups
    by name. The advanced ID fields remain available for direct edits.
 4. With the working copy selected, choose **Compare** and select the original
-   as the baseline. You can also import a baseline in the same format. Inspect
-   the differences before choosing **Export compared handoff**. For an export
-   without a baseline, choose **Export handoff** from the Policies view.
+   as the baseline. You can also import a baseline in the same format. In
+   current-source builds, use **Item source** to see the baseline and candidate
+   XML or JSON for a changed group or rule. Review the differences before
+   choosing **Export compared handoff**. For an export without a baseline,
+   choose **Export handoff** from the Policies view.
 5. Choose a parent folder. The app creates a new handoff folder with the
    policy files, `Review.md`, and `manifest.json`. A compared report
    identifies the baseline revision and summarizes changed group references.

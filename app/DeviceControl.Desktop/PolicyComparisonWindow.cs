@@ -12,26 +12,49 @@ internal static class PolicyComparisonWindow
 {
     internal sealed record HandoffChoice(OfflinePolicies.PolicyChoice Baseline, PolicyComparison Comparison);
 
+    private sealed record SourceChoice(PolicyItemChange Change)
+    {
+        public override string ToString() => $"{Change.Kind} · {Change.Item.DisplayName}";
+    }
+
     internal static Task<HandoffChoice?> Show(Window owner, OfflinePolicies.PolicyChoice candidate,
         PolicyEditorService candidateEditor, IReadOnlyList<OfflinePolicies.PolicyChoice> baselines,
         OfflinePolicies.PolicyChoice? initialBaseline = null)
     {
         var choices = new ComboBox { ItemsSource = baselines, PlaceholderText = "Choose a baseline policy" };
         AutomationProperties.SetName(choices, "Baseline policy");
-        var report = new TextBox
+        var report = ReadOnlyBox("Policy comparison");
+        var changedItems = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(changedItems, "Changed policy item");
+        var beforeSource = ReadOnlyBox("Baseline item source");
+        var afterSource = ReadOnlyBox("Candidate item source");
+        beforeSource.FontFamily = afterSource.FontFamily = new FontFamily("monospace");
+        changedItems.SelectionChanged += (_, _) =>
         {
-            IsReadOnly = true,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap
+            var change = (changedItems.SelectedItem as SourceChoice)?.Change;
+            beforeSource.Text = change is null ? "" : change.Before?.Payload ?? "Item absent from baseline.";
+            afterSource.Text = change is null ? "" : change.After?.Payload ?? "Item absent from candidate.";
         };
-        AutomationProperties.SetName(report, "Policy comparison");
-        ScrollViewer.SetVerticalScrollBarVisibility(report, ScrollBarVisibility.Auto);
+        var sourceLayout = new Grid { RowDefinitions = new("Auto,Auto,*"), ColumnDefinitions = new("*,*"),
+            RowSpacing = 6, ColumnSpacing = 8 };
+        Grid.SetColumnSpan(changedItems, 2);
+        sourceLayout.Place(changedItems, 0);
+        sourceLayout.Place(Ui.Caption("Baseline"), 1);
+        sourceLayout.Place(Ui.Caption("Candidate"), 1, 1);
+        sourceLayout.Place(beforeSource, 2);
+        sourceLayout.Place(afterSource, 2, 1);
+        var sourceTab = new TabItem { Header = "Item source", Content = sourceLayout, IsEnabled = false };
+        var tabs = new TabControl
+        {
+            ItemsSource = new[] { new TabItem { Header = "Changes", Content = report }, sourceTab },
+            SelectedIndex = 0
+        };
         var summary = Ui.Caption("");
         summary.IsVisible = false;
         AutomationProperties.SetLiveSetting(summary, AutomationLiveSetting.Polite);
         var layout = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 12, Margin = new(20) };
         layout.Place(Ui.Stack(Ui.Text($"Candidate · {candidate.Label}", 16, true), choices, summary), 0);
-        layout.Place(report, 1);
+        layout.Place(tabs, 1);
         var dialog = new Window
         {
             Title = "Compare policies",
@@ -53,6 +76,9 @@ internal static class PolicyComparisonWindow
             selected = null;
             export.IsEnabled = false;
             summary.IsVisible = false;
+            tabs.SelectedIndex = 0;
+            sourceTab.IsEnabled = false;
+            changedItems.ItemsSource = null;
             report.Text = chooseBaseline;
             if (choices.SelectedItem is not OfflinePolicies.PolicyChoice baseline)
                 return;
@@ -64,6 +90,12 @@ internal static class PolicyComparisonWindow
                 summary.IsVisible = true;
                 selected = new(baseline, comparison);
                 export.IsEnabled = true;
+                if (comparison.Changes.Count > 0)
+                {
+                    changedItems.ItemsSource = comparison.Changes.Select(change => new SourceChoice(change)).ToArray();
+                    changedItems.SelectedIndex = 0;
+                    sourceTab.IsEnabled = true;
+                }
             }
             catch (Exception exception)
             {
@@ -73,6 +105,14 @@ internal static class PolicyComparisonWindow
         choices.SelectedItem = baselines.FirstOrDefault(baseline => baseline.Policy.Id == initialBaseline?.Policy.Id);
         dialog.Opened += (_, _) => choices.Focus(NavigationMethod.Tab);
         return dialog.ShowDialog<HandoffChoice?>(owner);
+    }
+
+    private static TextBox ReadOnlyBox(string name)
+    {
+        var box = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetName(box, name);
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        return box;
     }
 
     private static string Summarize(PolicyComparison comparison)
