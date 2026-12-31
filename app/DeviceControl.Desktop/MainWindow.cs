@@ -568,7 +568,7 @@ internal sealed class MainWindow : Window
                 saveCopy.Focus(NavigationMethod.Tab);
                 return Task.CompletedTask;
             }
-            RefreshContext();
+            RefreshContext(resetHunting: false);
             Report($"Saved {Path.GetFileName(session.Path)}");
         }
         return Task.CompletedTask;
