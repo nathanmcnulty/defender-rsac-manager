@@ -51,20 +51,24 @@ dotnet run --project (Join-Path $PSScriptRoot 'ExportFixture.csproj') --configur
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture export failed.' }
 
 $packagedHashes = [ordered]@{
-    'legacy-copy/Groups.xml' = 'a5272a831da32dd89417327e038926405b5ea5c981294957b2c2d9a3d7a871a7'
-    'legacy-copy/PolicyRules.xml' = '56f94268331a86dda56bfc1ccec149336ae4ad294e19b787cbaf27c7a1d0ad5a'
-    'reviewed-exception/Groups.xml' = '144621ac64fcce6126762c5b4c87a66dc071a8d0c1ddfc875dca6e99f7c5dd11'
-    'reviewed-exception/PolicyRules.xml' = '57f793d8f4baff75a58684daf5718472b863653f23ac872890f3c9c107e79305'
+    'packaged-b71eb2d/legacy-copy/Groups.xml' = 'a5272a831da32dd89417327e038926405b5ea5c981294957b2c2d9a3d7a871a7'
+    'packaged-b71eb2d/legacy-copy/PolicyRules.xml' = '56f94268331a86dda56bfc1ccec149336ae4ad294e19b787cbaf27c7a1d0ad5a'
+    'packaged-b71eb2d/reviewed-exception/Groups.xml' = '144621ac64fcce6126762c5b4c87a66dc071a8d0c1ddfc875dca6e99f7c5dd11'
+    'packaged-b71eb2d/reviewed-exception/PolicyRules.xml' = '57f793d8f4baff75a58684daf5718472b863653f23ac872890f3c9c107e79305'
+    'packaged-9ba3ba6/Groups.xml' = '0c42d02494f602922532810ade85d218f6d2abd1f2187e8dc85320fa73ee78b7'
+    'packaged-9ba3ba6/PolicyRules.xml' = '844f82b9955d03ab78cd4cad3ff22e568a17ab1232b70c3fd35e0570330ba57d'
 }
-$packagedName = 'packaged-b71eb2d'
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot $packagedName) -Destination $directory -Recurse
+foreach ($packagedName in @('packaged-b71eb2d', 'packaged-9ba3ba6')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $packagedName) -Destination $directory -Recurse
+}
 foreach ($file in $packagedHashes.Keys) {
-    $path = Join-Path (Join-Path $directory $packagedName) $file
+    $path = Join-Path $directory $file
     if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $packagedHashes[$file]) {
         throw "Packaged fixture does not match its retained export hash: $file"
     }
 }
 Write-Evidence 'Packaged fixture source: b71eb2d644dd411e0a529da3407384c820147f29, Linux native handoffs'
+Write-Evidence 'Guided starter fixture source: 9ba3ba66a7e61074d712784dec6d918f56c094f7, Linux native handoff'
 
 $allPassed = $true
 $cliRejectedCount = 0
@@ -76,7 +80,7 @@ $fixtures = [ordered]@{
     'starter/PolicyRules.xml' = '-Rules'
 }
 foreach ($file in $packagedHashes.Keys) {
-    $fixtures["$packagedName/$file"] = if ($file.EndsWith('/Groups.xml')) { '-Groups' } else { '-Rules' }
+    $fixtures[$file] = if ($file.EndsWith('/Groups.xml')) { '-Groups' } else { '-Rules' }
 }
 foreach ($file in $fixtures.Keys) {
     $path = Join-Path $directory $file

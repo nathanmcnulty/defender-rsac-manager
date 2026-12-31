@@ -1,0 +1,11 @@
+<PolicyRules>
+  <PolicyRule Id="{462f9a5e-8781-42b0-bb0c-a31f9aaf43c9}">
+    <Name>Block writes to removable media</Name>
+    <IncludedIdList><GroupId>{157065f7-698b-4671-bb07-a984e61e364e}</GroupId></IncludedIdList>
+    <Entry Id="{02045daf-96a1-41c9-80b5-9f06384421ff}">
+      <Type>Deny</Type>
+      <Options>0</Options>
+      <AccessMask>18</AccessMask>
+    </Entry>
+  </PolicyRule>
+</PolicyRules>
