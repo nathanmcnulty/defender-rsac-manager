@@ -31,7 +31,14 @@ internal sealed partial class FixtureApp
         {
             Provenance = new(OfflinePolicies.PolicyDigest(windows), new string('A', 64))
         };
-        setup.Update(setup.RequireProject() with { DenyDrafts = [draft] });
+        var project = setup.RequireProject();
+        var unreadableXml = windows with { Id = Guid.NewGuid(), Name = "Unreadable XML", Primary = "<Groups>" };
+        var unreadableJson = macJson with { Id = Guid.NewGuid(), Name = "Unreadable JSON", Primary = "{" };
+        setup.Update(project with
+        {
+            Policies = project.Policies.Add(unreadableXml).Add(unreadableJson),
+            DenyDrafts = [draft]
+        });
         setup.Save();
         var originalFile = File.ReadAllBytes(path);
 
@@ -46,9 +53,11 @@ internal sealed partial class FixtureApp
             .Single(box => AutomationProperties.GetName(box) == "Project policy");
         var create = view.GetVisualDescendants().OfType<Button>()
             .Single(button => Equals(button.Content, "Create working copy"));
+        var compare = view.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Compare"));
         SelectPolicy(invalid);
-        Require(!create.IsEnabled, "An invalid policy offered a working copy.");
+        Require(!create.IsEnabled && !compare.IsEnabled, "An invalid policy offered a working copy or comparison.");
         SelectPolicy(windows);
+        Require(!compare.IsEnabled, "A Windows policy with only unreadable or invalid peers offered comparison.");
 
         var dialog = await OpenCopy();
         LabelInput(dialog).Text = "Discard this label";
@@ -77,10 +86,25 @@ internal sealed partial class FixtureApp
         await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Compare policies"));
         var comparison = desktop.Windows.Single(candidate => candidate.Title == "Compare policies");
         var baselines = comparison.GetVisualDescendants().OfType<ComboBox>().Single();
-        baselines.SelectedItem = baselines.Items.OfType<OfflinePolicies.PolicyChoice>().Single(choice => choice.Policy == windows);
+        var eligible = baselines.Items.OfType<OfflinePolicies.PolicyChoice>().Single();
+        Require(eligible.Policy == windows, "An unreadable or invalid Windows baseline was listed.");
+        baselines.SelectedItem = eligible;
         Require(comparison.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text == "The exported policy files match."),
             "The original was unavailable as a matching comparison baseline.");
         Click(comparison, "Close");
+
+        var withCopy = window.Session.RequireProject();
+        var search = view.GetVisualDescendants().OfType<TextBox>()
+            .Single(box => box.Watermark == "Search policy groups and rules");
+        window.Session.Update(withCopy with { Policies = withCopy.Policies.Replace(windows, windows with { Primary = "<Groups>" }) });
+        Click(window, "Compare");
+        Require(!desktop.Windows.Any(dialog => dialog.Title == "Compare policies"),
+            "Compare opened with a baseline that became unreadable after policy selection.");
+        search.Text = "First";
+        await WaitFor(() => !compare.IsEnabled);
+        window.Session.Update(withCopy);
+        search.Text = "";
+        await WaitFor(() => compare.IsEnabled);
 
         var items = view.GetVisualDescendants().OfType<ListBox>().Single();
         items.SelectedItem = items.Items.Cast<object>().First(item => item.ToString()!.StartsWith("Group · First · ", StringComparison.Ordinal));
@@ -119,7 +143,16 @@ internal sealed partial class FixtureApp
             "Conversion changed the original, Rules XML, or group contents beyond the root.");
 
         window.SelectPlatform(Platform.MacOS);
+        SelectPolicy(macJson);
+        Require(!compare.IsEnabled, "An unreadable JSON policy or a valid profile was offered as a JSON baseline.");
         await Copy(macJson);
+        Click(window, "Compare");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Compare policies"));
+        comparison = desktop.Windows.Single(candidate => candidate.Title == "Compare policies");
+        baselines = comparison.GetVisualDescendants().OfType<ComboBox>().Single();
+        Require(baselines.Items.OfType<OfflinePolicies.PolicyChoice>().Single().Policy == macJson,
+            "An unreadable JSON policy or a policy in a different format appeared in JSON comparison.");
+        Click(comparison, "Close");
         await Copy(macProfile);
         window.Session.Save();
         var reopened = new ProjectStore(path).Load().Project;

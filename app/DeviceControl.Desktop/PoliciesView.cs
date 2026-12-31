@@ -58,6 +58,8 @@ internal sealed class PoliciesView : UserControl
     private long loadedInstance = -1;
     private Guid? loadedPolicy;
     private PolicyEditorService? editor;
+    private (Project Project, ProjectPolicy Candidate)? comparisonContext;
+    private OfflinePolicies.PolicyChoice[] comparisonBaselines = [];
     private PolicyDetail? selectedDetail;
 
     private OfflinePolicies.PolicyChoice? Choice => policies.SelectedItem as OfflinePolicies.PolicyChoice;
@@ -222,6 +224,8 @@ internal sealed class PoliciesView : UserControl
         loadedPolicy = Policy?.Id;
         items.ItemsSource = null;
         editor = null;
+        comparisonContext = null;
+        comparisonBaselines = [];
         policyId.Text = Policy is { } selected ? $"Policy ID · {selected.Id}" : "";
         policyId.IsVisible = Policy is not null;
         diagnosticStatus.Text = Policy is null ? EmptyPolicyGuidance() : "";
@@ -281,10 +285,10 @@ internal sealed class PoliciesView : UserControl
         handoff.IsEnabled = export.IsEnabled = editor?.Report.CanExport == true;
         workingCopy.IsEnabled = export.IsEnabled;
         policyGroupsCopy.IsVisible = export.IsEnabled && editor?.UsesLegacyWindowsGroupsRoot == true;
-        compare.IsEnabled = export.IsEnabled && ComparisonBaselines().Length > 0;
+        compare.IsEnabled = export.IsEnabled && CurrentComparisonBaselines().Length > 0;
         ToolTip.SetTip(compare, compare.IsEnabled
             ? "Compare this policy with another policy in the project."
-            : "Add another policy in the same format to compare.");
+            : "Compare requires two policies in the same format that pass offline checks.");
         detailHint.IsVisible = selectedDetail is null && items.ItemCount > 0;
         UpdateDiagnosticNavigation();
         drafts.IsEnabled = Policy is { } policy && session.Current?.DenyDrafts.Any(draft => draft.PolicyId == policy.Id) == true;
@@ -685,14 +689,18 @@ internal sealed class PoliciesView : UserControl
             Guid.TryParse(reference, out var id) && id == Guid.Parse(group.Id);
     }
 
-    private OfflinePolicies.PolicyChoice[] ComparisonBaselines()
+    private OfflinePolicies.PolicyChoice[] CurrentComparisonBaselines()
     {
-        if (Policy is not { } candidate)
+        if (session.Current is not { } project || Policy is not { } candidate)
             return [];
 
-        return workflows.Choices(owner.ActivePlatform)
-            .Where(choice => choice.Policy.Id != candidate.Id && choice.Policy.Format == candidate.Format)
-            .ToArray();
+        if (comparisonContext is not { } context || !ReferenceEquals(context.Project, project) ||
+            context.Candidate != candidate)
+        {
+            comparisonBaselines = project.Policies.Contains(candidate) ? workflows.ComparisonBaselines(candidate) : [];
+            comparisonContext = (project, candidate);
+        }
+        return comparisonBaselines;
     }
 
     private async Task Compare(OfflinePolicies.PolicyChoice? baseline = null)
@@ -700,9 +708,13 @@ internal sealed class PoliciesView : UserControl
         if (Choice is not { } candidate || editor is not { Report.CanExport: true } candidateEditor)
             return;
 
+        var baselines = CurrentComparisonBaselines();
+        if (baselines.Length == 0)
+            return;
+
         var project = session.RequireProject();
         var openInstance = session.OpenInstance;
-        var choice = await PolicyComparisonWindow.Show(owner, candidate, candidateEditor, ComparisonBaselines(), baseline);
+        var choice = await PolicyComparisonWindow.Show(owner, candidate, candidateEditor, baselines, baseline);
         if (choice is null)
             return;
         if (session.OpenInstance != openInstance || !ReferenceEquals(session.Current, project) || Policy != candidate.Policy)
