@@ -362,7 +362,7 @@ internal sealed partial class FixtureApp : Application
             }
             var report = File.ReadAllText(Path.Combine(folder, PolicyHandoff.ReportName));
             Require(report.Contains($"Baseline revision: `{OfflinePolicies.PolicyDigest(baseline)}`.", StringComparison.Ordinal) &&
-                report.Contains("Included group references changed (1 before, 1 after).", StringComparison.Ordinal) &&
+                report.Contains("Included group references changed (1 added, 1 removed).", StringComparison.Ordinal) &&
                 !report.Contains("Excluded group references changed", StringComparison.Ordinal) &&
                 report.Contains("MpCmdRun.exe", StringComparison.Ordinal) &&
                 report.Contains("Groups.xml uses the legacy Groups root", StringComparison.Ordinal) &&
@@ -390,6 +390,25 @@ internal sealed partial class FixtureApp : Application
             Require(File.Exists(Path.Combine(macFolder, "DeviceControl.json")) &&
                 File.ReadAllText(Path.Combine(macFolder, PolicyHandoff.ReportName)).Contains("mdatp device-control policy validate",
                     StringComparison.Ordinal), "The macOS handoff did not contain its JSON and native validation instructions.");
+
+            var twoReferences = baseline with
+            {
+                Secondary = WindowsRules.Replace("</IncludedIdList>", $"<GroupId>{SecondWindowsId}</GroupId></IncludedIdList>")
+            };
+            var reordering = twoReferences with
+            {
+                Secondary = twoReferences.Secondary!.Replace($"<GroupId>{FirstWindowsId}</GroupId><GroupId>{SecondWindowsId}</GroupId>",
+                    $"<GroupId>{SecondWindowsId}</GroupId><GroupId>{FirstWindowsId}</GroupId>")
+            };
+            var reorderedFolder = new PolicyHandoff(new PolicyExport()).Publish(root, reordering, OfflinePolicies.Read(reordering),
+                PolicyComparison.Compare(OfflinePolicies.Read(twoReferences), OfflinePolicies.Read(reordering)),
+                OfflinePolicies.PolicyDigest(twoReferences));
+            var reorderedReport = File.ReadAllText(Path.Combine(reorderedFolder, PolicyHandoff.ReportName));
+            Require(reorderedReport.Contains("Included group reference order changed.", StringComparison.Ordinal) &&
+                !reorderedReport.Contains("group references changed (", StringComparison.Ordinal) &&
+                !reorderedReport.Contains(FirstWindowsId, StringComparison.Ordinal) &&
+                !reorderedReport.Contains(SecondWindowsId, StringComparison.Ordinal),
+                "The report did not distinguish reordering from a changed reference without exposing group IDs.");
         }
         finally
         {

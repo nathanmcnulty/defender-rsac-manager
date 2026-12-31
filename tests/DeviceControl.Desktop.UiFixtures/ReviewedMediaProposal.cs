@@ -349,7 +349,7 @@ internal sealed partial class FixtureApp
         var folder = Directory.GetDirectories(parent).Single();
         Require(File.Exists(Path.Combine(folder, PolicyHandoff.ManifestName)), "Explicit handoff did not publish a completion manifest.");
         var handoffReport = File.ReadAllText(Path.Combine(folder, PolicyHandoff.ReportName));
-        Require(handoffReport.Contains("Excluded group references changed (0 before, 1 after).", StringComparison.Ordinal) &&
+        Require(handoffReport.Contains("Excluded group references changed (1 added, 0 removed).", StringComparison.Ordinal) &&
             !handoffReport.Contains("Included group references changed", StringComparison.Ordinal) &&
             !handoffReport.Contains(draft.Identifier, StringComparison.Ordinal) &&
             !handoffReport.Contains("SYNTHETIC1", StringComparison.Ordinal),

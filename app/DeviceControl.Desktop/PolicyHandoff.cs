@@ -169,9 +169,19 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
             return;
         }
 
-        var beforeCount = PolicyEditorService.ParseGroupReferences(before).Length;
-        var afterCount = PolicyEditorService.ParseGroupReferences(after).Length;
-        lines.Add($"  - {kind} group references changed ({beforeCount} before, {afterCount} after).");
+        var beforeIds = PolicyEditorService.ParseGroupReferences(before).Select(Guid.Parse).ToArray();
+        var afterIds = PolicyEditorService.ParseGroupReferences(after).Select(Guid.Parse).ToArray();
+        var afterCounts = afterIds.CountBy(id => id).ToDictionary();
+        var retained = beforeIds.CountBy(id => id)
+            .Sum(pair => Math.Min(pair.Value, afterCounts.GetValueOrDefault(pair.Key)));
+        var added = afterIds.Length - retained;
+        var removed = beforeIds.Length - retained;
+        if (added != 0 || removed != 0)
+            lines.Add($"  - {kind} group references changed ({added} added, {removed} removed).");
+        else if (!beforeIds.SequenceEqual(afterIds))
+            lines.Add($"  - {kind} group reference order changed.");
+        else
+            lines.Add($"  - {kind} group reference spelling changed.");
     }
 
     private static string NativeChecks(PolicyFileFormat format) => format switch
