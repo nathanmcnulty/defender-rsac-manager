@@ -59,8 +59,9 @@ template for a Windows pilot. Build macOS authoring separately after validating
 the supported match criteria and profile formats.
 
 The [packaged Linux walkthrough](release-gates.md#current-source-guided-windows-starter-on-linux)
-now covers this offline path using synthetic inventory. First-time operator
-feedback and Windows parser validation of those exact XML exports remain open.
+covers this offline path using synthetic inventory. Hosted Defender accepted
+both XML exports from that handoff. First-time operator feedback and endpoint
+enforcement remain open.
 
 ## Later, qualify live read-only integration
 

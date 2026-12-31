@@ -13,7 +13,7 @@ are separate lab qualifications.
 | Desktop framework | Same 10,000-device workflow on packaged Tauri and Avalonia builds on Windows, macOS, and Linux. Record package bytes, cold startup, whole process-tree memory, and import and filter timings. Record unavailable measurements separately. | Avalonia selected. Comparable macOS total memory remains open. [Decision and evidence](desktop-framework.md) |
 | Packages and smoke | Launch the release-candidate portable archive and exercise Groups, Policies, Hunting, CSV and project reopen on each OS. Verify the external smoke project survives replacement and portable removal. Record the runner or host and archive checksum. | See [.NET 11 Preview 4](#net-11-preview-4) for the latest archive and lifecycle results. |
 | Local projects and CSV | Map a CSV, review invalid and duplicate rows, add selected devices to a group in each platform, save, close, and reopen the project. Check that references and unrelated data survive. | Linux native pickers passed for [.NET 11 Preview 4](#net-11-preview-4). Windows and macOS picker walkthroughs remain open. [Earlier picker evidence](#offline-review-candidate) |
-| Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Defender accepted the exact [reviewed exception pilot](#reviewed-exception-pilot) XML. Parsing the [guided starter](#guided-windows-starter-candidate) XML and observing endpoint enforcement remain open. |
+| Windows XML | Import and export the groups and rules with GUIDs and references intact. Capture MpCmdRun validation for both exported files on a disposable Windows lab device. | Defender accepted the exact XML from the [reviewed exception pilot](#reviewed-exception-pilot) and the [current-source Linux guided starter handoff](#current-source-guided-windows-starter-on-linux). Earlier guided starter exports and endpoint enforcement remain open. |
 | macOS local formats and enforcement | Validate v2 JSON against the Microsoft schema, round trip the mobileconfig and confirm unrelated settings survive, load the profile on the disposable onboarded Mac, and observe one allowed and one denied operation. | The selected Linux package passed independent schema and XML plist checks of its exported macOS formats. Native macOS checks, profile application, and enforcement remain open. |
 | Graph authentication | Test browser authorization code with PKCE and loopback on all three OSes using the authorized tenant and the default Graph PowerShell client, Microsoft Graph Command Line Tools (14d82eec-204b-4c2f-b7e8-296a70dab67e). Check delegated scopes, MFA and Conditional Access. Record successful `form_post` evidence separately from whether Microsoft’s February 23, 2027 service enforcement was in effect. The announced browser response requirement applies to the default client; customer-owned registrations are excluded. If the direct gate fails, verify the process-scoped PowerShell 7 helper with Microsoft.Graph.Authentication 2.37 or later. | Open |
 | Live hunting and exception draft | Execute the Graph v1 hunting presets in the lab, and record a known lab deny event. Require the applicable preset and its exported CSV to contain that event’s device, operation and rule, then convert the same row to a local draft with a target, affected deny rule, operation, specific identifier and wider-match confirmation. | Open |
@@ -77,9 +77,21 @@ format 2 project and both policies.
 The exported handoff passed independent verification of all three files using
 manifest SHA-256 `6c1d938c647869919e5514fd132de4de91a5413db4f93c88e9adc71db6537e72`.
 The baseline and candidate revision digests were recomputed from the saved
-project. This run qualifies the offline walkthrough on Linux x64. Windows and
-macOS picker walkthroughs, Defender parsing of these exact XML exports, and
-endpoint enforcement remain open.
+project. This run qualifies the offline walkthrough on Linux x64.
+
+The [hosted native parser run](https://github.com/nathanmcnulty/defender-rsac-manager/actions/runs/53040118659)
+used Windows Server 2025 and Defender `4.18.26100.4` at workflow checkout
+`1dd0e8e4d8bd896682ad603061abe16bb9a32174`. The job verified both file hashes
+before `MpCmdRun -DeviceControl -TestPolicyXml`. Both commands exited `0`, and
+Groups validation reported no dependency loop.
+
+| Exact export | SHA-256 |
+| --- | --- |
+| Groups.xml | `0c42d02494f602922532810ade85d218f6d2abd1f2187e8dc85320fa73ee78b7` |
+| PolicyRules.xml | `844f82b9955d03ab78cd4cad3ff22e568a17ab1232b70c3fd35e0570330ba57d` |
+
+The runner validated the two synthetic XML files from this Linux handoff.
+Windows and macOS picker walkthroughs and endpoint enforcement remain open.
 
 ## Offline review candidate
 
