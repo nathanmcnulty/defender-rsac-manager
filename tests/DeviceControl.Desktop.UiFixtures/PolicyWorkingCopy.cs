@@ -138,6 +138,59 @@ internal sealed partial class FixtureApp
         Require(window.Session.RequireProject().Policies.Single(policy => policy.Id == windows.Id) == windows,
             "Editing a working copy changed the original Windows policy.");
 
+        var withSourceEdit = editedRules with
+        {
+            Primary = editedRules.Primary.Replace("</Groups>", """
+                <Group Id="{66666666-6666-4666-8666-666666666666}"><Name>Added comparison group</Name>
+                  <MatchType>MatchAny</MatchType><DescriptorIdList><PrimaryId>RemovableMediaDevices</PrimaryId></DescriptorIdList>
+                </Group></Groups>
+                """),
+            Secondary = editedRules.Secondary!.Replace("<Options>0</Options>", "<Options>4</Options>")
+        };
+        var sourceProject = window.Session.RequireProject();
+        window.Session.Update(sourceProject with { Policies = sourceProject.Policies.Replace(editedRules, withSourceEdit) });
+        window.RefreshContext();
+        SelectPolicy(withSourceEdit);
+        Click(window, "Compare");
+        await WaitFor(() => desktop.Windows.Any(candidate => candidate.Title == "Compare policies"));
+        comparison = desktop.Windows.Single(candidate => candidate.Title == "Compare policies");
+        baselines = comparison.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Baseline policy");
+        baselines.SelectedItem = baselines.Items.OfType<OfflinePolicies.PolicyChoice>().Single(choice => choice.Policy == windows);
+        Require(comparison.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text?.Contains("Name: Synthetic Windows rule → Edited working rule", StringComparison.Ordinal) == true),
+            "The summary did not retain the inspected name change.");
+        var reviewTabs = comparison.GetVisualDescendants().OfType<TabControl>().SingleOrDefault();
+        Require(reviewTabs is not null, "Compare did not provide access to the full source of the changed rule.");
+        reviewTabs!.SelectedIndex = 1;
+        await WaitFor(() => comparison.GetVisualDescendants().OfType<TextBox>().Count(box => box.IsEffectivelyVisible &&
+            box.Bounds.Width > 0 && box.Bounds.Height > 0 &&
+            AutomationProperties.GetName(box) is "Baseline item source" or "Candidate item source") == 2);
+        var changedItems = comparison.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Changed policy item");
+        changedItems.SelectedItem = changedItems.Items.Cast<object>()
+            .Single(choice => choice.ToString()!.StartsWith("Modified · Rule · ", StringComparison.Ordinal));
+        var baselineSource = comparison.GetVisualDescendants().OfType<TextBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Baseline item source");
+        var candidateSource = comparison.GetVisualDescendants().OfType<TextBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Candidate item source");
+        Require(baselineSource.IsReadOnly && candidateSource.IsReadOnly &&
+            baselineSource.Text?.Contains("<Options>0</Options>", StringComparison.Ordinal) == true &&
+            candidateSource.Text?.Contains("<Options>4</Options>", StringComparison.Ordinal) == true,
+            "Compare did not show both versions of the uninspected options change as read-only source.");
+        changedItems.SelectedItem = changedItems.Items.Cast<object>()
+            .Single(choice => choice.ToString()!.StartsWith("Added · Group · ", StringComparison.Ordinal));
+        Require(baselineSource.Text == "Item absent from baseline." &&
+            candidateSource.Text?.Contains("Added comparison group", StringComparison.Ordinal) == true,
+            "Switching items did not show that the group was absent from the baseline.");
+        Require(comparison.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, "Export compared handoff")).IsEnabled,
+            "Reviewing changed item source disabled the compared handoff.");
+        baselines.SelectedIndex = -1;
+        Require(reviewTabs.SelectedIndex == 0 && baselineSource.Text == "" && candidateSource.Text == "",
+            "Clearing the baseline left stale item source available.");
+        Click(comparison, "Close");
+        await WaitFor(() => !comparison.IsVisible);
+
         SelectPolicy(windows);
         Require(Status(window, "Legacy Groups root"), "The legacy Groups warning was missing.");
         Click(window, "Create PolicyGroups copy");
