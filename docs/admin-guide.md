@@ -248,9 +248,10 @@ to try the steps with synthetic devices.
    choosing **Create group**. The rule continues to use its original group
    until you edit it.
 4. Select **Block writes to removable media** and choose **Edit selected item**.
-   Under **Included groups**, choose the new group and select **Add group**.
-   Then choose **All removable media** and select **Remove group**. Check that
-   only the new group is listed, then choose **Apply**.
+   Under **Included groups**, choose the new group and select **Use only this
+   group**. In Preview 4, choose **Add group** for the new group, then choose
+   **All removable media** and select **Remove group**. Check that only the
+   new group is listed, then choose **Apply**.
 5. Choose **Compare** and select the original starter. Check for one added group
    and one modified rule, with **Included groups** changing from **All removable
    media** to the new group. Choose **Export compared handoff**, then save the

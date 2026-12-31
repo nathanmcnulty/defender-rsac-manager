@@ -75,14 +75,16 @@ internal sealed partial class FixtureApp
         dialog = await OpenDialog("Edit selected item", "Edit policy item");
         Require(Status(dialog, "match every included group and none of the excluded groups"),
             "The Windows rule editor did not explain how included and excluded groups affect scope.");
-        var includes = dialog.GetVisualDescendants().OfType<ComboBox>()
-            .Single(box => AutomationProperties.GetName(box) == "Included groups");
-        var membership = dialog.GetVisualDescendants().OfType<Button>()
-            .Single(button => AutomationProperties.GetName(button) == "Change included groups membership");
-        includes.SelectedItem = includes.Items.OfType<PolicyItem>().Single(item => item.Id == narrowGroup.Id);
-        membership.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        includes.SelectedItem = includes.Items.OfType<PolicyItem>().Single(item => item.Id != narrowGroup.Id);
-        membership.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var beforeReplacement = window.Session.RequireProject();
+        ChooseReplacement(dialog);
+        Require(ReferenceEquals(beforeReplacement, window.Session.Current),
+            "Choosing the replacement changed the project before Apply.");
+        Click(dialog, "Cancel");
+        await WaitFor(() => !dialog.IsVisible);
+        Require(ReferenceEquals(beforeReplacement, window.Session.Current), "Canceling changed the existing scope.");
+
+        dialog = await OpenDialog("Edit selected item", "Edit policy item");
+        ChooseReplacement(dialog);
         Click(dialog, "Apply");
         await WaitFor(() => Status(window, "Policy item updated"));
         window.Session.Save();
@@ -112,10 +114,26 @@ internal sealed partial class FixtureApp
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, PolicyHandoff.ManifestName)))!;
         Require((string?)manifest["baselineRevision"] == OfflinePolicies.PolicyDigest(baseline),
             "The handoff lost its starter baseline.");
+        Require(File.ReadAllText(Path.Combine(folder, PolicyHandoff.ReportName))
+            .Contains("Included group references changed (1 added, 1 removed).", StringComparison.Ordinal),
+            "The handoff did not describe the replaced rule scope.");
         Require(XNode.DeepEquals(XElement.Load(Path.Combine(folder, "Groups.xml")), XElement.Parse(narrowed.Primary)) &&
             XNode.DeepEquals(XElement.Load(Path.Combine(folder, "PolicyRules.xml")), XElement.Parse(narrowed.Secondary!)),
             "The exported XML did not match the reopened, narrowed policy.");
         Console.WriteLine($"DESKTOP_UI_OK Windows starter scope, cancellation, save and compared handoff. {folder}");
+
+        void ChooseReplacement(Window edit)
+        {
+            var includes = edit.GetVisualDescendants().OfType<ComboBox>()
+                .Single(box => AutomationProperties.GetName(box) == "Included groups");
+            var replace = edit.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(button.Content, "Use only this group"));
+            Require(!replace.IsEnabled, "The replacement control was enabled before a group was selected.");
+            includes.SelectedItem = includes.Items.OfType<PolicyItem>().Single(item => item.Id == (string?)group.Attribute("Id"));
+            Require(!replace.IsEnabled, "The existing sole group offered a redundant replacement.");
+            includes.SelectedItem = includes.Items.OfType<PolicyItem>().Single(item => item.Id == narrowGroup.Id);
+            Click(edit, "Use only this group");
+        }
 
         async Task<Window> OpenDialog(string action, string title)
         {
