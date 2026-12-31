@@ -15,6 +15,8 @@ namespace DeviceControl.Desktop;
 
 internal sealed class CsvWindow : Window
 {
+    internal sealed record ApplyResult(int DevicesAdded, int MembershipsAdded, int UnchangedRows);
+
     internal const string ContextChanged = "Project or platform changed. Start the CSV import again.";
 
     private const string MappingPrompt = "Map the name, vendor ID and product ID before previewing.";
@@ -89,9 +91,12 @@ internal sealed class CsvWindow : Window
             Run(() =>
             {
                 var destination = RequireDestination();
+                var inventoryCount = session.RequireProject().Inventory.Length;
                 session.Apply(preview, previewRows.Where(row => row.IsSelected).Select(row => row.Import.Line),
                     destination.Platform, destination.Id);
-                Close(selectedCount);
+                var devicesAdded = session.RequireProject().Inventory.Length - inventoryCount;
+                var membershipsAdded = RequireDestination().MemberIds.Length - destination.MemberIds.Length;
+                Close(new ApplyResult(devicesAdded, membershipsAdded, selectedCount - membershipsAdded));
             });
         });
         apply.Classes.Add("workspace-primary");
@@ -231,7 +236,7 @@ internal sealed class CsvWindow : Window
         // Bound wrapped controls so the virtualized preview always has its own viewport.
         layout.Place(new ScrollViewer { Content = mappingControls, MaxHeight = 230 }, 1);
         layout.Place(rows, 2);
-        var cancel = Ui.Button("Cancel", () => Close(0));
+        var cancel = Ui.Button("Cancel", () => Close());
         cancel.Classes.Add("workspace-quiet");
         cancel.IsCancel = true;
         selectionStatus.VerticalAlignment = VerticalAlignment.Center;
