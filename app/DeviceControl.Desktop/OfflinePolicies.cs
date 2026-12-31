@@ -39,6 +39,27 @@ internal sealed class OfflinePolicies(ProjectSession session)
         }).ToArray();
     }
 
+    internal PolicyChoice[] ComparisonBaselines(ProjectPolicy candidate)
+    {
+        var baselines = new List<PolicyChoice>();
+        foreach (var choice in Choices(candidate.Platform))
+        {
+            if (choice.Policy.Id == candidate.Id || choice.Policy.Format != candidate.Format)
+                continue;
+
+            try
+            {
+                if (Read(choice.Policy).Report.CanExport)
+                    baselines.Add(choice);
+            }
+            catch (Exception error) when (error is FormatException or ArgumentException or JsonException or System.Xml.XmlException)
+            {
+                // Unreadable copies remain available in the Policies view for inspection.
+            }
+        }
+        return baselines.ToArray();
+    }
+
     internal static PolicyEditorService Read(ProjectPolicy policy)
     {
         var editor = new PolicyEditorService(policy.Platform == Platform.Windows ? PolicyPlatform.Windows : PolicyPlatform.MacOS);
