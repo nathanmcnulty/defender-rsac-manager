@@ -82,6 +82,8 @@ public sealed class ProjectStore
 
     public string Path { get; }
 
+    internal Action? BeforeSavePublication { get; init; }
+
     public ProjectSnapshot Load()
     {
         using var stream = OpenProject();
@@ -149,7 +151,7 @@ public sealed class ProjectStore
         if (OperatingSystem.IsWindows())
         {
             original?.Dispose();
-            PublishWindows(temporaryPath, bytes, replacing);
+            PublishWindows(temporaryPath, bytes, expected?.Revision);
         }
         else
         {
@@ -182,12 +184,21 @@ public sealed class ProjectStore
                     identity = UnixProjectFile.Stat(temporary.SafeFileHandle).FileIdentity;
                 }
 
-                // Keep the lock and original handle through publication. Recheck the
-                // leaf without following links, including changes to its security metadata.
-                if (originalStatus is { } before && UnixProjectFile.StatLeaf(Path) != before)
-                    throw new ProjectConflictException("The project path changed. Reload it before saving.");
-                if (replacing)
+                if (expected is not null)
+                {
+                    BeforeSavePublication?.Invoke();
+                    // Keep the lock and original handle through publication. Read through a
+                    // fresh no-follow handle and verify it still identifies the original file.
+                    using (var current = OpenForSave())
+                    {
+                        if (UnixProjectFile.Stat(current.SafeFileHandle) != originalStatus)
+                            throw new ProjectConflictException("The project path changed. Reload it before saving.");
+                        CheckStagedSaveRevision(current, expected.Revision);
+                    }
+                    if (UnixProjectFile.StatLeaf(Path) != originalStatus)
+                        throw new ProjectConflictException("The project path changed. Reload it before saving.");
                     File.Move(temporaryPath, Path, overwrite: true);
+                }
                 else
                     UnixProjectFile.PublishNew(temporaryPath, Path);
             }
@@ -371,7 +382,7 @@ public sealed class ProjectStore
     private static extern int openx_np([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, IntPtr security);
 
     [SupportedOSPlatform("windows")]
-    private void PublishWindows(string temporaryPath, byte[] bytes, bool replacing)
+    private void PublishWindows(string temporaryPath, byte[] bytes, string? expectedRevision)
     {
         const AccessControlSections sections = AccessControlSections.Access |
             AccessControlSections.Owner | AccessControlSections.Group;
@@ -400,7 +411,7 @@ public sealed class ProjectStore
                 temporary.Write(bytes);
                 temporary.Flush(flushToDisk: true);
 
-                if (replacing)
+                if (expectedRevision is not null)
                 {
                     var original = new FileInfo(Path).GetAccessControl(sections);
                     var restoreSections = AccessControlSections.Access;
@@ -428,7 +439,10 @@ public sealed class ProjectStore
                         // The exclusive handle blocks data opens during the DACL transition.
                         temporary.SetAccessControl(restore);
                         VerifyWindowsDescriptor(original, temporary.GetAccessControl());
-                        RenameWindowsFile(temporary.SafeFileHandle, Path, replacing);
+                        BeforeSavePublication?.Invoke();
+                        using (var current = OpenForSave())
+                            CheckStagedSaveRevision(current, expectedRevision);
+                        RenameWindowsFile(temporary.SafeFileHandle, Path, replace: true);
                         published = true;
                     }
                     finally
@@ -444,7 +458,7 @@ public sealed class ProjectStore
                 }
                 else
                 {
-                    RenameWindowsFile(temporary.SafeFileHandle, Path, replacing);
+                    RenameWindowsFile(temporary.SafeFileHandle, Path, replace: false);
                     published = true;
                 }
             }
@@ -534,6 +548,12 @@ public sealed class ProjectStore
         {
             throw new ProjectConflictException("The project file was removed.");
         }
+    }
+
+    private static void CheckStagedSaveRevision(FileStream current, string expectedRevision)
+    {
+        if (Convert.ToHexString(SHA256.HashData(current)) != expectedRevision)
+            throw new ProjectConflictException("The project changed. Reload it before saving.");
     }
 
     private static byte[] ReadFile(FileStream stream)

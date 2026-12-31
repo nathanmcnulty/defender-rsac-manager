@@ -136,6 +136,28 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public void SavePreservesAnInPlaceEditDuringStaging()
+    {
+        var store = MakeStore();
+        var snapshot = store.Create(MakeProject() with { Name = "Original project" });
+        var externalText = File.ReadAllText(store.Path).Replace("Original project", "External project", StringComparison.Ordinal);
+        var editor = new ProjectStore(store.Path)
+        {
+            BeforeSavePublication = () =>
+            {
+                Assert.Single(Directory.EnumerateFiles(directory, ".device-control-*.tmp"));
+                File.WriteAllText(store.Path, externalText);
+            }
+        };
+
+        Assert.Throws<ProjectConflictException>(() =>
+            editor.Save(snapshot, snapshot.Project with { Name = "Local project" }));
+        Assert.Equal(externalText, File.ReadAllText(store.Path));
+        Assert.Equal("External project", store.Load().Project.Name);
+        Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
+    }
+
+    [Fact]
     public async Task ConcurrentWritersCannotBothCommitDifferentEdits()
     {
         var store = MakeStore();
@@ -295,8 +317,10 @@ public sealed class ProjectTests : IDisposable
         Assert.False(File.Exists(alias.Path + ".lock"));
     }
 
-    [Fact]
-    public void UnixSaveRejectsLeafSwappedForSymlinkWithIdenticalBytes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnixSaveRejectsLeafSwappedForSymlinkWithIdenticalBytes(bool duringStaging)
     {
         if (OperatingSystem.IsWindows())
             return;
@@ -306,14 +330,21 @@ public sealed class ProjectTests : IDisposable
         var originalBytes = File.ReadAllBytes(store.Path);
         var originalMode = File.GetUnixFileMode(store.Path);
         var target = Path.Combine(directory, "original.project.json");
-        File.Move(store.Path, target);
-        File.CreateSymbolicLink(store.Path, target);
+        var editor = new ProjectStore(store.Path) { BeforeSavePublication = duringStaging ? SwapLeaf : null };
+        if (!duringStaging)
+            SwapLeaf();
 
-        Assert.ThrowsAny<IOException>(() => store.Save(snapshot, snapshot.Project with { Name = "Changed" }));
+        Assert.ThrowsAny<IOException>(() => editor.Save(snapshot, snapshot.Project with { Name = "Changed" }));
         Assert.Equal(target, new FileInfo(store.Path).LinkTarget);
         Assert.Equal(originalBytes, File.ReadAllBytes(target));
         Assert.Equal(originalMode, File.GetUnixFileMode(target));
         Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
+
+        void SwapLeaf()
+        {
+            File.Move(store.Path, target);
+            File.CreateSymbolicLink(store.Path, target);
+        }
     }
 
     [Fact]
