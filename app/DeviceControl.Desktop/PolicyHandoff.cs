@@ -111,6 +111,8 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
 
         if (report.MacDefaultEnforcement is { } configured)
             lines.Add($"- macOS default enforcement: {configured}.");
+        if (report.MacFeatureSettings.Count > 0)
+            lines.Add($"- Configured macOS features: {string.Join(", ", report.MacFeatureSettings.Select(field => $"{field.Label}: {field.Value}"))}.");
 
         if (usesLegacyGroupsRoot)
             lines.Add("- Groups.xml uses the legacy Groups root. Microsoft documents PolicyGroups for Group Policy. Check parser compatibility on your target Defender build.");
@@ -132,6 +134,8 @@ internal sealed class PolicyHandoff(PolicyExport publisher)
         {
             if (comparison.DefaultEnforcementChange is { } defaultChange)
                 lines.Add($"- Default enforcement: {defaultChange.Before} → {defaultChange.After}.");
+            foreach (var feature in comparison.MacFeatureChanges)
+                lines.Add($"- {feature.Label}: {feature.Before} → {feature.After}.");
             foreach (var change in comparison.Changes)
             {
                 lines.Add($"- {change.Kind} {change.Item.Kind} `{Guid.Parse(change.Item.Id):D}`");

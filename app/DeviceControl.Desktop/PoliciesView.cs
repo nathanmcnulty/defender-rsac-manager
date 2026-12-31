@@ -27,6 +27,7 @@ internal sealed class PoliciesView : UserControl
     private readonly ListBox items = new();
     private readonly TextBlock diagnosticStatus = Ui.Text("");
     private readonly TextBlock sourceReviewNote = Ui.Caption("");
+    private readonly TextBlock macFeatureSettings = Ui.Caption("");
     private readonly TextBox diagnostics = new()
     {
         IsReadOnly = true, IsVisible = false, AcceptsReturn = true, MaxHeight = 150, TextWrapping = TextWrapping.Wrap
@@ -148,9 +149,10 @@ internal sealed class PoliciesView : UserControl
         AutomationProperties.SetName(policyId, "Local policy ID");
         AutomationProperties.SetName(payload, "Policy item ID and contents");
         sourceReviewNote.IsVisible = false;
+        macFeatureSettings.IsVisible = false;
         AutomationProperties.SetLiveSetting(sourceReviewNote, AutomationLiveSetting.Polite);
         layout.Place(Ui.Stack(Ui.Actions(policyId, diagnosticStatus, jumpToIssue, policyGroupsCopy),
-            sourceReviewNote, diagnostics), 3);
+            macFeatureSettings, sourceReviewNote, diagnostics), 3);
         layout.Place(search, 4);
         var details = new Grid { ColumnDefinitions = new("2*,1,3*"), ColumnSpacing = 14 };
         details.Place(items, 0);
@@ -257,6 +259,11 @@ internal sealed class PoliciesView : UserControl
             }
         }
         catch (Exception error) { diagnosticStatus.Text = Ui.Error(error); }
+        var features = editor?.Report.MacFeatureSettings;
+        macFeatureSettings.Text = features is { Count: > 0 }
+            ? $"Configured macOS features: {string.Join(", ", features.Select(field => $"{field.Label}: {field.Value}"))}"
+            : null;
+        macFeatureSettings.IsVisible = macFeatureSettings.Text is not null;
         sourceReviewNote.Text = editor?.Report.SourceReviewNote;
         sourceReviewNote.IsVisible = sourceReviewNote.Text is not null;
         ShowItems(item);

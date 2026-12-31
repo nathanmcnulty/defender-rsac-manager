@@ -288,7 +288,9 @@ Available in Preview 4 or later.
    leaves uninterpreted. Review the full file in the handoff.
    Current-source builds show the configured macOS default enforcement for
    JSON policies and configuration profiles. **Unspecified** means the policy
-   omits the setting. Compare and the handoff report show changes to it.
+   omits the setting. The inspector also lists explicitly enabled or disabled
+   device features. Compare and the handoff report show changes to those
+   settings, including when a switch is added or removed.
    The macOS rule inspector also shows each entry’s device type, operations,
    audit action, and configured options.
    The macOS group inspector keeps nested matching conditions together and

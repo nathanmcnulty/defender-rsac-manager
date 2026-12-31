@@ -13,6 +13,7 @@ public sealed record PolicyComparison(IReadOnlyList<PolicyItemChange> Changes, b
 {
     public IReadOnlyList<PolicyFileChange> ChangedFiles { get; init; } = [];
     public (string Before, string After)? DefaultEnforcementChange { get; init; }
+    public IReadOnlyList<(string Label, string Before, string After)> MacFeatureChanges { get; init; } = [];
     public static PolicyComparison Compare(PolicyEditorService baseline, PolicyEditorService candidate)
     {
         if (baseline.Report.Format is not { } format || candidate.Report.Format != format ||
@@ -48,10 +49,17 @@ public sealed record PolicyComparison(IReadOnlyList<PolicyItemChange> Changes, b
         var changedFiles = baselineFiles.Zip(candidateFiles)
             .Where(pair => pair.First != pair.Second)
             .Select(pair => new PolicyFileChange(pair.First, pair.Second)).ToArray();
+        var oldFeatures = baseline.Report.MacFeatureSettings.ToDictionary(field => field.Label, field => field.Value);
+        var newFeatures = candidate.Report.MacFeatureSettings.ToDictionary(field => field.Label, field => field.Value);
+        var featureChanges = oldFeatures.Keys.Union(newFeatures.Keys)
+            .Select(label => (Label: label, Before: oldFeatures.GetValueOrDefault(label, "Unspecified"),
+                After: newFeatures.GetValueOrDefault(label, "Unspecified")))
+            .Where(change => change.Before != change.After).ToArray();
         return new(changes.AsReadOnly(), !retainedBefore.SequenceEqual(retainedAfter),
             !baselineFiles.SequenceEqual(candidateFiles))
         {
             ChangedFiles = Array.AsReadOnly(changedFiles),
+            MacFeatureChanges = Array.AsReadOnly(featureChanges),
             DefaultEnforcementChange = baseline.Report.MacDefaultEnforcement is { } previousDefault &&
                 candidate.Report.MacDefaultEnforcement is { } currentDefault && previousDefault != currentDefault
                     ? (previousDefault, currentDefault) : null
