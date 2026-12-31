@@ -456,6 +456,34 @@ internal sealed partial class FixtureApp : Application
                     auditReport.Contains("Options: Send event", StringComparison.Ordinal),
                     "Compare did not explain an options-only macOS audit change.");
 
+                var scopedJson = JsonNode.Parse(MacJson)!;
+                var secondGroup = scopedJson["groups"]![1]!;
+                secondGroup["query"] = JsonNode.Parse($$"""
+                    { "$type": "and", "clauses": [
+                        { "$type": "groupId", "value": "{{FirstId}}" },
+                        { "$type": "not", "query": { "$type": "or", "clauses": [
+                            { "$type": "vendorId", "value": "1234" },
+                            { "$type": "encryption", "value": "apfs" }
+                        ] } }
+                    ] }
+                    """);
+                var groupEditor = OfflinePolicies.Read(MacWithJson(scopedJson.ToJsonString()));
+                var groupItem = groupEditor.Search(null).Single(item => item.Id == SecondId);
+                var matching = groupEditor.Read(groupItem).Inspection.Single(field => field.Label == "Matching");
+                var expectedQuery = string.Join(Environment.NewLine, [
+                    "All conditions (", $"  Policy group: First · {FirstId}", "  Negate (", "    Any condition (",
+                    "      Vendor ID: 1234", "      Encryption: apfs", "    )", "  )", ")"
+                ]);
+                Require(groupEditor.Report.CanExport && matching.Value == expectedQuery && !matching.IsWarning,
+                    "The macOS group inspector lost the nested scope or the named group reference.");
+                secondGroup["query"]!["clauses"]![1]!["query"]!["clauses"]![0]!["value"] = "4321";
+                var groupCompare = PolicyComparison.Compare(groupEditor, OfflinePolicies.Read(MacWithJson(scopedJson.ToJsonString())));
+                var comparedScope = PolicyComparisonWindow.Format(groupCompare);
+                Require(groupCompare.Changes.Count == 1 && comparedScope.Contains("Matching: All conditions (", StringComparison.Ordinal) &&
+                    comparedScope.Contains("Vendor ID: 1234", StringComparison.Ordinal) &&
+                    comparedScope.Contains("Vendor ID: 4321", StringComparison.Ordinal),
+                    "Compare did not show a change within a nested macOS query.");
+
                 ProjectPolicy MacWithJson(string json) => mac with
                 {
                     Id = Guid.NewGuid(),
