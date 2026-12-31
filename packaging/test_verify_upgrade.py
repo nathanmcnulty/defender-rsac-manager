@@ -1,5 +1,6 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -361,6 +362,71 @@ class UpgradeTests(unittest.TestCase):
                     self.run_cli(*options, directories=(archive, directory))
             inspect.assert_not_called()
 
+    def test_retained_baseline_requires_its_own_pins_and_candidate_pins(self):
+        self.candidate = self.artifact("candidate", "c" * 40)
+        digest = self.later[1]["sha256"][RID]
+        pin_options = ["--baseline-source-sha", "b" * 40, "--baseline-sha256", digest]
+        for options in (pin_options[:2], pin_options[2:],
+                        ["--baseline-source-sha", "c" * 40, *pin_options[2:]],
+                        ["--baseline-source-sha", "b" * 40, "--baseline-sha256", self.candidate[1]["sha256"][RID]],
+                        [*pin_options, "--windows-preview-2"]):
+            with self.subTest(options=options), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                self.run_candidate("--verify-only", *options)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("--verify-only", *pin_options)
+
+    def test_retained_windows_baseline_uses_installed_inventory(self):
+        self.candidate = self.artifact("candidate", "c" * 40)
+        directory, pin = self.later
+        options = ["--baseline-source-sha", pin["source_sha"], "--baseline-sha256", pin["sha256"][RID]]
+        manifest_path = directory / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        # Signing changes the installed bytes without rewriting the reproducibility inventory.
+        manifest["reproducibility"]["payload_file_sha256"][ENTRY.name] = "0" * 64
+        manifest_path.write_text(json.dumps(manifest))
+        receipt = self.run_candidate("--verify-only", *options)
+        self.assertEqual(receipt["artifacts"]["baseline"], {
+            "source_sha": pin["source_sha"], "sha256": pin["sha256"][RID],
+        })
+        manifest["installed_payload_file_sha256"].clear()
+        manifest_path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(RuntimeError, "full extraction-root inventory"):
+            self.run_candidate("--verify-only", *options)
+
+    def test_retained_macos_baseline_verifies_links_and_passes_them_to_native_lifecycle(self):
+        rid = "osx-arm64"
+        entry = Path("DeviceControl.Desktop.app", "Contents", "MacOS", "DeviceControl.Desktop")
+        self.later = self.artifact("mac-baseline", "b" * 40, rid=rid, entry=entry, bundle=True)
+        self.candidate = self.artifact("mac-candidate", "c" * 40, rid=rid, entry=entry, bundle=True)
+        directory, pin = self.later
+        manifest_path = directory / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        archive = directory / manifest["archive"]
+        alias = ZipInfo((entry.parents[1] / "Resources/runtime.dylib").as_posix())
+        alias.create_system = 3
+        alias.external_attr = (stat.S_IFLNK | 0o777) << 16
+        target = "../MacOS/runtime.dylib"
+        runtime = entry.with_name("runtime.dylib").as_posix()
+        native_bytes = b"runtime"
+        with ZipFile(archive, "a") as package:
+            package.writestr(runtime, native_bytes)
+            package.writestr(alias, target)
+        digest = sha256(archive)
+        manifest["installed_payload_file_sha256"][runtime] = hashlib.sha256(native_bytes).hexdigest()
+        manifest["installed_payload_symlinks"] = {alias.filename: target}
+        manifest.update(sha256=digest, archive_size_bytes=archive.stat().st_size)
+        manifest_path.write_text(json.dumps(manifest))
+        (directory / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+        options = ["--baseline-source-sha", pin["source_sha"], "--baseline-sha256", digest]
+        with patch("verify_upgrade.verify_lifecycle", return_value={}) as lifecycle:
+            self.run_candidate(*options, rid=rid, host="darwin", machine="arm64")
+            self.assertEqual(lifecycle.call_args.kwargs["links"], {alias.filename: target})
+            self.assertIn(runtime, lifecycle.call_args.args[6])
+        del manifest["installed_payload_symlinks"]
+        manifest_path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(RuntimeError, "Bundle symlinks differ"):
+            self.run_candidate("--verify-only", *options, rid=rid, host="linux")
+
     def test_candidate_verify_only_checks_macos_inventories_on_another_host(self):
         rid = "osx-arm64"
         entry = Path("DeviceControl.Desktop.app", "Contents", "MacOS", "DeviceControl.Desktop")
@@ -373,7 +439,7 @@ class UpgradeTests(unittest.TestCase):
         native.assert_not_called()
         lifecycle.assert_not_called()
         for artifact, key, error in (
-            (self.candidate, "installed_payload_file_sha256", "candidate extraction-root"),
+            (self.candidate, "installed_payload_file_sha256", "full extraction-root"),
             (self.later, "reproducibility", "historical executable-root"),
         ):
             path = artifact[0] / "manifest.json"
