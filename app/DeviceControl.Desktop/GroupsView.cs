@@ -334,14 +334,19 @@ internal sealed class GroupsView : UserControl
             owner.Report(CsvWindow.ContextChanged);
             return;
         }
-        var count = await new CsvWindow(owner, session, destination, csv.Source, csv.Text, ResolveDestination, practice)
-            .ShowDialog<int>(owner);
-        if (count > 0)
-        {
+        var result = await new CsvWindow(owner, session, destination, csv.Source, csv.Text, ResolveDestination, practice)
+            .ShowDialog<CsvWindow.ApplyResult?>(owner);
+        if (result is null)
+            return;
+
+        if (result.MembershipsAdded > 0)
             owner.RefreshContext();
-            var name = ResolveDestination()?.Name ?? destination.Name;
-            owner.Report($"Imported {count} selected CSV {(count == 1 ? "row" : "rows")} into {name}.");
-        }
+        var name = ResolveDestination()?.Name ?? destination.Name;
+        var devices = result.DevicesAdded == 1 ? "device" : "devices";
+        var memberships = result.MembershipsAdded == 1 ? "membership" : "memberships";
+        var rows = result.UnchangedRows == 1 ? "row" : "rows";
+        owner.Report($"CSV results for {name} · {result.DevicesAdded} new {devices} · " +
+            $"{result.MembershipsAdded} {memberships} added · {result.UnchangedRows} unchanged {rows}.");
 
         PeripheralGroup? ResolveDestination() =>
             session.OpenInstance == openInstance && owner.ActivePlatform == group.Platform

@@ -2532,7 +2532,7 @@ internal sealed partial class FixtureApp : Application
             "A fresh preview did not use the current destination.");
         await ShowRow(dialog, 0);
         Row(dialog, "Line 2 · Ready").IsChecked = true;
-        await Apply(dialog, $"Imported 1 selected CSV row into {editedDestinationName}.");
+        await Apply(dialog, $"CSV results for {editedDestinationName} · 1 new device · 1 membership added · 0 unchanged rows.");
         Console.WriteLine("UI_FIXTURE_OK GroupsCsvSameSessionEdits");
 
         SelectGroup("macOS", macGroup);
@@ -2546,7 +2546,7 @@ internal sealed partial class FixtureApp : Application
         Row(dialog, "Line 2 · Duplicate · Device: Windows reader · 12AB:00A1 · WIN-01").IsChecked = true;
         await ShowRow(dialog, 3);
         Row(dialog, "Line 5 · Ready · Device: Mác, \"reader\" · 12AB:00A3 · '-M\"AC").IsChecked = true;
-        await Apply(dialog, "Imported 2 selected CSV rows into Mac destination.");
+        await Apply(dialog, "CSV results for Mac destination · 1 new device · 2 memberships added · 0 unchanged rows.");
         Require(Status(window, "Unsaved changes") && editedBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
             "Applying selected rows did not leave the file unchanged until Save.");
 
@@ -2584,6 +2584,23 @@ internal sealed partial class FixtureApp : Application
             "CSV import changed the existing Windows XML or macOS profile, including their rule references.");
         Console.WriteLine("UI_FIXTURE_OK GroupsCsvRoundTrip");
         SelectGroup("Windows", windowsGroup);
+        var duplicateCsv = Path.Combine(root, "existing-group-device.csv");
+        File.WriteAllText(duplicateCsv,
+            "asset_serial,product_code,asset_label,vendor_code\nWIN-01,00a1,Windows reader,12ab\n");
+        var beforeDuplicate = window.Session.RequireProject();
+        var beforeDuplicateBytes = File.ReadAllBytes(projectPath);
+        pickers.OpenPath = duplicateCsv;
+        Click(window, "Import _CSV");
+        dialog = await MapHeaders("Windows", reopened.Groups.Single(group => group.Id == windowsGroup.Id));
+        Click(dialog, "Preview rows");
+        Require(Status(dialog, "0 ready · 1 duplicate · 0 invalid"), "The existing group member was not a duplicate.");
+        await ShowRow(dialog, 0);
+        Row(dialog, "Line 2 · Duplicate").IsChecked = true;
+        await Apply(dialog, $"CSV results for {editedDestinationName} · 0 new devices · 0 memberships added · 1 unchanged row.");
+        Require(ReferenceEquals(beforeDuplicate, window.Session.Current) && !window.Session.IsDirty &&
+            beforeDuplicateBytes.SequenceEqual(File.ReadAllBytes(projectPath)),
+            "Applying an existing group member changed the project.");
+        Console.WriteLine("UI_FIXTURE_OK GroupsCsvUnchangedSelection");
         await ExerciseSuggestedMapping();
 
         async Task ExerciseSuggestedMapping()
