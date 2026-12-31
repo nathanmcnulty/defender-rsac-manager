@@ -426,12 +426,18 @@ internal sealed partial class FixtureApp : Application
             const string changedUser = "S-1-5-21-101-102-103-1002";
             const string computer = "S-1-5-21-201-202-203-1001";
             var scoped = WithEntryScope($"<Sid>{originalUser}</Sid><ComputerSid>{computer}</ComputerSid>");
+            scoped = scoped with { Secondary = scoped.Secondary!.Replace("</PolicyRule>", """
+                <Entry Id="{55555555-5555-4555-8555-555555555555}">
+                  <Type>Allow</Type><Options>0</Options><AccessMask>9</AccessMask>
+                </Entry></PolicyRule>
+                """) };
             var changedScope = scoped with { Secondary = scoped.Secondary!.Replace(originalUser, changedUser) };
             var scopedEditor = OfflinePolicies.Read(scoped);
             var inspection = scopedEditor.Read(scopedEditor.Search(null).Single(item => item.Kind == PolicyItemKind.Rule)).Inspection;
             Require(inspection.Any(field => field.Label == "Deny" &&
                 field.Value.Contains($"User or group ID: {originalUser}", StringComparison.Ordinal) &&
                 field.Value.Contains($"Computer or group ID: {computer}", StringComparison.Ordinal)) &&
+                inspection.Single(field => field.Label == "Allow").Value == "Device read, File read" &&
                 !inspection.Any(field => field.IsWarning),
                 "The inspector did not show configured Windows entry scope beside its operation.");
             var changedEditor = OfflinePolicies.Read(changedScope);
@@ -451,6 +457,8 @@ internal sealed partial class FixtureApp : Application
                 "<Sid xmlns='urn:fixture'>fixture-private</Sid>",
                 "<Sid flag='fixture'>fixture-private</Sid>",
                 "<Sid>fixture-private</Sid><Sid>fixture-private</Sid>",
+                "<Sid> </Sid>",
+                "<ComputerSid><![CDATA[fixture-private]]></ComputerSid>",
                 "<Parameters><VendorExtension>fixture-private</VendorExtension></Parameters>"
             })
             {
